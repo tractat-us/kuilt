@@ -226,8 +226,8 @@ class StaleDetectorEvictionTest {
                 presenceRandom = Random(1L),
             )
         }
-        val aDeferred = async { backgroundScope.gameJoin(aRaw, raftConfig = fastRaftConfig(seed = 2L), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(2L)) }
-        val xDeferred = async { backgroundScope.gameJoin(xRaw, raftConfig = fastRaftConfig(seed = 3L), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(3L)) }
+        val aDeferred = async { backgroundScope.gameJoin(aRaw, raftConfig = fastRaftConfig(seed = 2L), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(2L), presenceWallClock = virtualWallClock()) }
+        val xDeferred = async { backgroundScope.gameJoin(xRaw, raftConfig = fastRaftConfig(seed = 3L), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(3L), presenceWallClock = virtualWallClock()) }
         val host = within("the host seats everyone") { hostDeferred.await() }
         within("Ada is admitted") { aDeferred.await() }
         val xSession = within("Xavier is admitted") { xDeferred.await() }
@@ -284,9 +284,9 @@ class StaleDetectorEvictionTest {
                 presenceRandom = Random(1L),
             )
         }
-        val aDeferred = async { backgroundScope.gameJoin(aRaw, raftConfig = fastRaftConfig(seed = 2L), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(2L)) }
+        val aDeferred = async { backgroundScope.gameJoin(aRaw, raftConfig = fastRaftConfig(seed = 2L), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(2L), presenceWallClock = virtualWallClock()) }
         val x = FaultySeam(xRaw, backgroundScope)
-        val xDeferred = async { backgroundScope.gameJoin(x, raftConfig = fastRaftConfig(seed = 3L), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(3L)) }
+        val xDeferred = async { backgroundScope.gameJoin(x, raftConfig = fastRaftConfig(seed = 3L), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(3L), presenceWallClock = virtualWallClock()) }
         val host = within("the host seats a quorum") { hostDeferred.await() }
         within("Ada is admitted") { aDeferred.await() }
         within("Xavier is admitted") { xDeferred.await() }
@@ -309,7 +309,7 @@ class StaleDetectorEvictionTest {
         // (#3114). The eviction loop is still waiting for a replacement of its own, and Yasmin ends that.
         within("the latecomer loop readmits Xavier") { host.node.membership.first { voter in it.voters } }
         val yRaw = loom.join(InMemoryTag("yasmin"))
-        backgroundScope.launch { backgroundScope.gameJoin(yRaw, raftConfig = fastRaftConfig(seed = 4L), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(4L)) }
+        backgroundScope.launch { backgroundScope.gameJoin(yRaw, raftConfig = fastRaftConfig(seed = 4L), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(4L), presenceWallClock = virtualWallClock()) }
         within("Yasmin takes the last seat") { host.node.membership.first { it.voters.size == SEATS } }
         var current: Job? = null
         repeat(REGISTRATION_STEPS) {

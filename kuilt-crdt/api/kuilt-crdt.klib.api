@@ -807,7 +807,7 @@ final class <#A: kotlin/Any?> us.tractat.kuilt.crdt/MovableTree : us.tractat.kui
     final val moveLogSize // us.tractat.kuilt.crdt/MovableTree.moveLogSize|{}moveLogSize[0]
         final fun <get-moveLogSize>(): kotlin/Int // us.tractat.kuilt.crdt/MovableTree.moveLogSize.<get-moveLogSize>|<get-moveLogSize>(){}[0]
 
-    final fun addNode(us.tractat.kuilt.crdt/ReplicaId, kotlin/Long, kotlin/String, #A): us.tractat.kuilt.crdt/AddNodeResult<#A> // us.tractat.kuilt.crdt/MovableTree.addNode|addNode(us.tractat.kuilt.crdt.ReplicaId;kotlin.Long;kotlin.String;1:0){}[0]
+    final fun addNode(us.tractat.kuilt.crdt/ReplicaId, kotlin/Long = ..., kotlin/String, #A): us.tractat.kuilt.crdt/AddNodeResult<#A> // us.tractat.kuilt.crdt/MovableTree.addNode|addNode(us.tractat.kuilt.crdt.ReplicaId;kotlin.Long;kotlin.String;1:0){}[0]
     final fun applyCompact(us.tractat.kuilt.crdt/MoveTreeCompact): us.tractat.kuilt.crdt/MovableTree<#A> // us.tractat.kuilt.crdt/MovableTree.applyCompact|applyCompact(us.tractat.kuilt.crdt.MoveTreeCompact){}[0]
     final fun causalDots(): kotlin.collections/Set<us.tractat.kuilt.crdt/Dot> // us.tractat.kuilt.crdt/MovableTree.causalDots|causalDots(){}[0]
     final fun childrenOf(kotlin/String): kotlin.collections/Set<kotlin/String> // us.tractat.kuilt.crdt/MovableTree.childrenOf|childrenOf(kotlin.String){}[0]
@@ -817,7 +817,7 @@ final class <#A: kotlin/Any?> us.tractat.kuilt.crdt/MovableTree : us.tractat.kui
     final fun hasPathToRoot(kotlin/String): kotlin/Boolean // us.tractat.kuilt.crdt/MovableTree.hasPathToRoot|hasPathToRoot(kotlin.String){}[0]
     final fun hashCode(): kotlin/Int // us.tractat.kuilt.crdt/MovableTree.hashCode|hashCode(){}[0]
     final fun isAncestor(kotlin/String, kotlin/String): kotlin/Boolean // us.tractat.kuilt.crdt/MovableTree.isAncestor|isAncestor(kotlin.String;kotlin.String){}[0]
-    final fun move(us.tractat.kuilt.crdt/ReplicaId, kotlin/Long, kotlin/String, kotlin/String): kotlin/Pair<us.tractat.kuilt.crdt/MovableTree<#A>, us.tractat.kuilt.crdt/Patch<us.tractat.kuilt.crdt/MovableTree<#A>>> // us.tractat.kuilt.crdt/MovableTree.move|move(us.tractat.kuilt.crdt.ReplicaId;kotlin.Long;kotlin.String;kotlin.String){}[0]
+    final fun move(us.tractat.kuilt.crdt/ReplicaId, kotlin/Long = ..., kotlin/String, kotlin/String): kotlin/Pair<us.tractat.kuilt.crdt/MovableTree<#A>, us.tractat.kuilt.crdt/Patch<us.tractat.kuilt.crdt/MovableTree<#A>>> // us.tractat.kuilt.crdt/MovableTree.move|move(us.tractat.kuilt.crdt.ReplicaId;kotlin.Long;kotlin.String;kotlin.String){}[0]
     final fun parentOf(kotlin/String): kotlin/String? // us.tractat.kuilt.crdt/MovableTree.parentOf|parentOf(kotlin.String){}[0]
     final fun piece(us.tractat.kuilt.crdt/MovableTree<#A>): us.tractat.kuilt.crdt/MovableTree<#A> // us.tractat.kuilt.crdt/MovableTree.piece|piece(us.tractat.kuilt.crdt.MovableTree<1:0>){}[0]
     final fun toString(): kotlin/String // us.tractat.kuilt.crdt/MovableTree.toString|toString(){}[0]
@@ -1683,15 +1683,13 @@ final class us.tractat.kuilt.crdt/JsonCrdt : us.tractat.kuilt.crdt/Quilted<us.tr
     final val keys // us.tractat.kuilt.crdt/JsonCrdt.keys|{}keys[0]
         final fun <get-keys>(): kotlin.collections/Set<kotlin/String> // us.tractat.kuilt.crdt/JsonCrdt.keys.<get-keys>|<get-keys>(){}[0]
 
+    final fun edit(us.tractat.kuilt.crdt/ReplicaId, kotlin/Function1<us.tractat.kuilt.crdt/JsonEditor, kotlin/Unit>): us.tractat.kuilt.crdt/Patch<us.tractat.kuilt.crdt/JsonCrdt> // us.tractat.kuilt.crdt/JsonCrdt.edit|edit(us.tractat.kuilt.crdt.ReplicaId;kotlin.Function1<us.tractat.kuilt.crdt.JsonEditor,kotlin.Unit>){}[0]
     final fun elements(us.tractat.kuilt.crdt/JsonPath): kotlin.collections/List<us.tractat.kuilt.crdt/ElementId> // us.tractat.kuilt.crdt/JsonCrdt.elements|elements(us.tractat.kuilt.crdt.JsonPath){}[0]
     final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.crdt/JsonCrdt.equals|equals(kotlin.Any?){}[0]
     final fun get(kotlin/String): us.tractat.kuilt.crdt/JsonContent? // us.tractat.kuilt.crdt/JsonCrdt.get|get(kotlin.String){}[0]
     final fun get(us.tractat.kuilt.crdt/JsonPath): us.tractat.kuilt.crdt/JsonContent? // us.tractat.kuilt.crdt/JsonCrdt.get|get(us.tractat.kuilt.crdt.JsonPath){}[0]
     final fun hashCode(): kotlin/Int // us.tractat.kuilt.crdt/JsonCrdt.hashCode|hashCode(){}[0]
-    final fun insert(us.tractat.kuilt.crdt/ReplicaId, us.tractat.kuilt.crdt/JsonPath, us.tractat.kuilt.crdt/ElementId?, us.tractat.kuilt.crdt/JsonContent): us.tractat.kuilt.crdt/Patch<us.tractat.kuilt.crdt/JsonCrdt> // us.tractat.kuilt.crdt/JsonCrdt.insert|insert(us.tractat.kuilt.crdt.ReplicaId;us.tractat.kuilt.crdt.JsonPath;us.tractat.kuilt.crdt.ElementId?;us.tractat.kuilt.crdt.JsonContent){}[0]
     final fun piece(us.tractat.kuilt.crdt/JsonCrdt): us.tractat.kuilt.crdt/JsonCrdt // us.tractat.kuilt.crdt/JsonCrdt.piece|piece(us.tractat.kuilt.crdt.JsonCrdt){}[0]
-    final fun remove(us.tractat.kuilt.crdt/ReplicaId, us.tractat.kuilt.crdt/JsonPath): us.tractat.kuilt.crdt/Patch<us.tractat.kuilt.crdt/JsonCrdt> // us.tractat.kuilt.crdt/JsonCrdt.remove|remove(us.tractat.kuilt.crdt.ReplicaId;us.tractat.kuilt.crdt.JsonPath){}[0]
-    final fun set(us.tractat.kuilt.crdt/ReplicaId, us.tractat.kuilt.crdt/JsonPath, us.tractat.kuilt.crdt/JsonContent): us.tractat.kuilt.crdt/Patch<us.tractat.kuilt.crdt/JsonCrdt> // us.tractat.kuilt.crdt/JsonCrdt.set|set(us.tractat.kuilt.crdt.ReplicaId;us.tractat.kuilt.crdt.JsonPath;us.tractat.kuilt.crdt.JsonContent){}[0]
     final fun toString(): kotlin/String // us.tractat.kuilt.crdt/JsonCrdt.toString|toString(){}[0]
 
     final object Companion { // us.tractat.kuilt.crdt/JsonCrdt.Companion|null[0]
@@ -1701,6 +1699,18 @@ final class us.tractat.kuilt.crdt/JsonCrdt : us.tractat.kuilt.crdt/Quilted<us.tr
         final fun empty(): us.tractat.kuilt.crdt/JsonCrdt // us.tractat.kuilt.crdt/JsonCrdt.Companion.empty|empty(){}[0]
         final fun serializer(): kotlinx.serialization/KSerializer<us.tractat.kuilt.crdt/JsonCrdt> // us.tractat.kuilt.crdt/JsonCrdt.Companion.serializer|serializer(){}[0]
     }
+}
+
+final class us.tractat.kuilt.crdt/JsonEditor { // us.tractat.kuilt.crdt/JsonEditor|null[0]
+    final val content // us.tractat.kuilt.crdt/JsonEditor.content|{}content[0]
+        final fun <get-content>(): us.tractat.kuilt.crdt/JsonContent.Object // us.tractat.kuilt.crdt/JsonEditor.content.<get-content>|<get-content>(){}[0]
+
+    final fun elements(us.tractat.kuilt.crdt/JsonPath): kotlin.collections/List<us.tractat.kuilt.crdt/ElementId> // us.tractat.kuilt.crdt/JsonEditor.elements|elements(us.tractat.kuilt.crdt.JsonPath){}[0]
+    final fun get(kotlin/String): us.tractat.kuilt.crdt/JsonContent? // us.tractat.kuilt.crdt/JsonEditor.get|get(kotlin.String){}[0]
+    final fun get(us.tractat.kuilt.crdt/JsonPath): us.tractat.kuilt.crdt/JsonContent? // us.tractat.kuilt.crdt/JsonEditor.get|get(us.tractat.kuilt.crdt.JsonPath){}[0]
+    final fun insert(us.tractat.kuilt.crdt/JsonPath, us.tractat.kuilt.crdt/ElementId?, us.tractat.kuilt.crdt/JsonContent): us.tractat.kuilt.crdt/ElementId // us.tractat.kuilt.crdt/JsonEditor.insert|insert(us.tractat.kuilt.crdt.JsonPath;us.tractat.kuilt.crdt.ElementId?;us.tractat.kuilt.crdt.JsonContent){}[0]
+    final fun remove(us.tractat.kuilt.crdt/JsonPath) // us.tractat.kuilt.crdt/JsonEditor.remove|remove(us.tractat.kuilt.crdt.JsonPath){}[0]
+    final fun set(us.tractat.kuilt.crdt/JsonPath, us.tractat.kuilt.crdt/JsonContent) // us.tractat.kuilt.crdt/JsonEditor.set|set(us.tractat.kuilt.crdt.JsonPath;us.tractat.kuilt.crdt.JsonContent){}[0]
 }
 
 final class us.tractat.kuilt.crdt/JsonPath { // us.tractat.kuilt.crdt/JsonPath|null[0]

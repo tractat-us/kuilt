@@ -29,8 +29,8 @@ import kotlin.test.assertTrue
  * `StaleDetectorEvictionTest` covers the same board taking its own vacate back. The new board starts
  * empty, which puts two things in the take-back's way:
  * - It numbers its deltas from 1 again, so the host must not drop them as duplicates (#3692).
- * - Its first declaration goes out at clock 1 and loses to the old vacate at clock 2. He has to hear of
- *   that vacate and declare again above it.
+ * - His device's wall clock went back meanwhile, so its first declaration loses to the old vacate. He has to hear
+ *   of that vacate and declare again above it.
  *
  * The host is held in the middle of evicting Ada, which keeps the loop from Xavier's vacate until the
  * test lets it go. Everything happens within a few [FRAME_TIME]s, long before anti-entropy or a loss
@@ -78,6 +78,7 @@ class RejoinBeforeEvictionTest {
                     raftConfig = fastRaftConfig(seed = REJOIN_SEED),
                     presenceClock = monotonic(),
                     presenceRandom = Random(REJOIN_SEED),
+                    presenceWallClock = STOPPED_WALL_CLOCK,
                 )
             }
             advance(FRAME_TIME)

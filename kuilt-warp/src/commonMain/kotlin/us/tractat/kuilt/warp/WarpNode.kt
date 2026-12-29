@@ -52,6 +52,7 @@ import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.checkReplicationTimeUnderTestDispatcher
+import us.tractat.kuilt.quilter.freshReplicaId
 import us.tractat.kuilt.raft.Committed
 import us.tractat.kuilt.raft.RaftNode
 import us.tractat.kuilt.raft.RaftRole
@@ -277,7 +278,15 @@ public class WarpNode(
         )
     }
 
+    /** This peer's row on the capability board, which is read by peer id, and in this node's own counters. */
     private val replica = ReplicaId(selfId.value)
+
+    /**
+     * The id this node writes the queue, the results, the intents and the coordinated queue under. It is new for each node,
+     * since those name each write by its writer's id and a count that starts again with an empty board. A node that starts again
+     * under the id of its last run names its first writes as peers know the old ones, and the merge drops them (#4821).
+     */
+    private val writer = freshReplicaId(selfId)
 
     /**
      * Owned child scope for **all** of this node's background coroutines — the seam fan-out,
@@ -329,7 +338,7 @@ public class WarpNode(
      * so claiming peers can resolve and execute the op locally.
      */
     private val queueQuilter: Quilter<ORMap<TaskId, LWWRegister<TaskDescriptor>>> = Quilter(
-        replica = replica,
+        replica = writer,
         seam = queueSeam,
         initial = ORMap.empty(),
         stateSerializer = ORMap.serializer(serializer<TaskId>(), LWWRegister.serializer(serializer<TaskDescriptor>())),
@@ -341,7 +350,7 @@ public class WarpNode(
 
     /** Quilter replicating the results board. */
     private val resultsQuilter: Quilter<ORMap<TaskId, LWWRegister<OpResult>>> = Quilter(
-        replica = replica,
+        replica = writer,
         seam = resultsSeam,
         initial = ORMap.empty(),
         stateSerializer = ORMap.serializer(serializer<TaskId>(), LWWRegister.serializer(serializer<OpResult>())),
@@ -355,7 +364,7 @@ public class WarpNode(
 
     /** Quilter replicating per-task claimant sets — the intent register. */
     private val intentQuilter: Quilter<ORMap<TaskId, GSet<PeerId>>> = Quilter(
-        replica = replica,
+        replica = writer,
         seam = intentSeam,
         initial = ORMap.empty(),
         stateSerializer = ORMap.serializer(serializer<TaskId>(), GSet.serializer(serializer<PeerId>())),
@@ -375,7 +384,7 @@ public class WarpNode(
      * and [onCoordinatedCommit] drives [coordinatedExecutor] from the committed log.
      */
     private val coordQueueQuilter: Quilter<ORSet<TaskId>> = Quilter(
-        replica = replica,
+        replica = writer,
         seam = coordQueueSeam,
         initial = ORSet.empty(),
         stateSerializer = ORSet.serializer(serializer<TaskId>()),
@@ -680,9 +689,9 @@ public class WarpNode(
             val ts = ++timestampCounter
             lock.mutate(queueQuilter) { queue ->
                 queue.put(
-                    replica = replica,
+                    replica = writer,
                     key = taskId,
-                    value = LWWRegister.empty<TaskDescriptor>().set(replica, ts, descriptor),
+                    value = LWWRegister.empty<TaskDescriptor>().set(writer, ts, descriptor),
                 )
             }
         }
@@ -817,7 +826,7 @@ public class WarpNode(
                 // mutation site in this file, and holding it changes nothing about the ordering.
                 // [WarpLock.mutate] publishes the write once that lock is let go (#4165).
                 lock.withLock {
-                    lock.mutate(coordQueueQuilter) { queue -> queue.add(replica, taskId) }
+                    lock.mutate(coordQueueQuilter) { queue -> queue.add(writer, taskId) }
                 }
             }
         }
@@ -1242,7 +1251,7 @@ public class WarpNode(
         // through that peer's own announcement, so nothing is uniquely carried by the sender's
         // merged set. See the #2086 note on [removeFromQueue] for the one race where that differs.
         lock.withLock {
-            lock.mutate(intentQuilter) { intents -> intents.put(replica, taskId, GSet.of(selfId)) }
+            lock.mutate(intentQuilter) { intents -> intents.put(writer, taskId, GSet.of(selfId)) }
         }
 
         val mustSettle = lock.withLock {
@@ -1697,7 +1706,7 @@ public class WarpNode(
     private fun putResult(taskId: TaskId, opResult: OpResult) {
         // Keep the read, the dot mint and the write in ONE critical section so every concurrent
         // executor coroutine mints a *unique* dot from the latest state. Without that, two
-        // concurrent `put` calls on the same base state each call `nextDot(replica)`, producing
+        // concurrent `put` calls on the same base state each call `nextDot(writer)`, producing
         // duplicate dots. When those patches are joined, the causal CRDT tombstoning logic
         // silently drops one entry (the entry whose dot the other's context already witnesses).
         // Bug: concurrent result recordings were losing results non-deterministically.
@@ -1717,9 +1726,9 @@ public class WarpNode(
             val ts = ++timestampCounter
             lock.mutate(resultsQuilter) { board ->
                 board.put(
-                    replica = replica,
+                    replica = writer,
                     key = taskId,
-                    value = LWWRegister.empty<OpResult>().set(replica, ts, opResult),
+                    value = LWWRegister.empty<OpResult>().set(writer, ts, opResult),
                 )
             }
         }

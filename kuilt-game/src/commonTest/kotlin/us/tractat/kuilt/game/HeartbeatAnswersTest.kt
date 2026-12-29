@@ -78,7 +78,7 @@ class HeartbeatAnswersTest {
         val pongs = atomic(0)
         backgroundScope.launch { pinger.incoming.collect { pongs.incrementAndGet() } }
         val mux = MuxSeam(answererRaw, backgroundScope)
-        val presence = GamePresence(mux.channel(PRESENCE_TAG), backgroundScope, expectVirtualTime = true, clock = MonotonicMillis { testScheduler.currentTime }, random = Random(1))
+        val presence = GamePresence(mux.channel(PRESENCE_TAG), backgroundScope, expectVirtualTime = true, clock = MonotonicMillis { testScheduler.currentTime }, random = Random(1), wallClock = virtualWallClock())
         backgroundScope.answerHeartbeatPings(mux.channel(HEARTBEAT_TAG), presence)
         val forger = Quilter(
             seam = MuxSeam(forgerRaw, backgroundScope).channel(PRESENCE_TAG),
@@ -195,7 +195,7 @@ class HeartbeatAnswersTest {
             backgroundScope.gameHost(hostRaw, peerCount = 3, raftConfig = fastRaftConfig(1L), livenessConfig = liveness, clock = clock, presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(1L))
         }
         val joins = listOf<Pair<Seam, Long>>(aRaw to 2L, wedged to 3L).map { (s, seed) ->
-            async { backgroundScope.gameJoin(s, raftConfig = fastRaftConfig(seed), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(seed)) }
+            async { backgroundScope.gameJoin(s, raftConfig = fastRaftConfig(seed), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(seed), presenceWallClock = virtualWallClock()) }
         }
         val host = hostD.await()
         val (_, b) = joins.awaitAll()

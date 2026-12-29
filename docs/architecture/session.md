@@ -221,7 +221,8 @@ one order of moves through Raft. @keddie ruled on 2026-12-28 that the floor cove
 did not hear of. So a change that an older end merely misses is safe. A change that it half understands is not. But an older end misses
 it every time, and not once. So the group also has to go on without it: still share its data, elect a leader and commit.
 
-**What changes in the floor release.** Raft's bytes stay as they are. `Quilter`'s change once, and that is built:
+**What changes in the floor release.** Raft's bytes stay as they are, but the two envelopes in which `:kuilt-cluster` relays a message now carry it as a byte string (#2747).
+`Quilter`'s change once, and that is built:
 
 - **A `QuiltMessage` carries its state as a byte string.** kuilt reads the message around it with a codec that skips unknown
   fields. It then reads the state with the app's `binaryFormat`, strict unless the app says otherwise. This costs one

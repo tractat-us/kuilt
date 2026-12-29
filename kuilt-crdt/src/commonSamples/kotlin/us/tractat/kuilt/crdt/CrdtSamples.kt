@@ -340,38 +340,38 @@ internal fun sampleJsonCrdt() {
         JsonContent.Object("name" to JsonContent.Value(name), "price" to JsonContent.Value(price))
 
     // Ann makes the list, and adds to its end. With null for `after`, a venue goes to the front.
-    var byAnn = JsonCrdt.empty().piece { it.set(ann, venues, JsonContent.List(venue("Café", 25))) }
-    byAnn = byAnn.piece { it.insert(ann, venues, after = it.elements(venues).lastOrNull(), venue("Park", 0)) }
+    var byAnn = JsonCrdt.empty().piece { it.edit(ann) { set(venues, JsonContent.List(venue("Café", 25))) } }
+    byAnn = byAnn.piece { it.edit(ann) { insert(venues, after = elements(venues).lastOrNull(), venue("Park", 0)) } }
     var byBob = byAnn
 
     // Bob changes one price. Only that price travels, however long the list is.
     val cafe = byBob.elements(venues).first()
     val price = venues / cafe / "price"
-    val cheaper = byBob.set(bob, price, JsonContent.Value(20))
+    val cheaper = byBob.edit(bob) { set(price, JsonContent.Value(20)) }
     check(cheaper.delta.content == JsonContent.Object("venues" to JsonContent.List(JsonContent.Object("price" to JsonContent.Value(20)))))
     byAnn = byAnn.piece(cheaper)
     byBob = byBob.piece(cheaper)
     check(byAnn[venues / cafe] == venue("Café", 20))
 
     // Both change it at once. Neither had seen the other's price, so both are there.
-    val annsPrice = byAnn.set(ann, price, JsonContent.Value(22))
-    val bobsPrice = byBob.set(bob, price, JsonContent.Value(18))
+    val annsPrice = byAnn.edit(ann) { set(price, JsonContent.Value(22)) }
+    val bobsPrice = byBob.edit(bob) { set(price, JsonContent.Value(18)) }
     byAnn = byAnn.piece(annsPrice).piece(bobsPrice)
     byBob = byBob.piece(bobsPrice).piece(annsPrice)
     check(byAnn == byBob)
     check((byAnn[price] as JsonContent.Value).candidates == setOf(JsonValue.Num(22.0), JsonValue.Num(18.0)))
 
     // Whoever sees both settles it by writing once more.
-    val settled = byBob.set(bob, price, JsonContent.Value(20))
+    val settled = byBob.edit(bob) { set(price, JsonContent.Value(20)) }
     byAnn = byAnn.piece(settled)
     byBob = byBob.piece(settled)
     check(byAnn[price] == JsonContent.Value(20))
 
     // Ann removes the café, and Bob taps on it before that reaches him. It arrives, and then he taps again.
-    val removed = byAnn.remove(ann, venues / cafe)
+    val removed = byAnn.edit(ann) { remove(venues / cafe) }
     byBob = byBob.piece(removed)
     val refused = try {
-        byBob.set(bob, price, JsonContent.Value(19))
+        byBob.edit(bob) { set(price, JsonContent.Value(19)) }
         false
     } catch (gone: ElementGoneException) {
         true // tell Bob that the café is gone
@@ -701,13 +701,13 @@ internal fun sampleMovableTree() {
 
     // Shared initial state: root → A, root → B, root → C.
     val base = MovableTree.empty<String>()
-    val (t1, idA) = base.addNode(alice, ts = 1L, parent = MovableTree.ROOT_ID, value = "A")
-    val (t2, idB) = t1.addNode(alice, ts = 2L, parent = MovableTree.ROOT_ID, value = "B")
-    val (t3, idC) = t2.addNode(alice, ts = 3L, parent = MovableTree.ROOT_ID, value = "C")
+    val (t1, idA) = base.addNode(alice, parent = MovableTree.ROOT_ID, value = "A")
+    val (t2, idB) = t1.addNode(alice, parent = MovableTree.ROOT_ID, value = "B")
+    val (t3, idC) = t2.addNode(alice, parent = MovableTree.ROOT_ID, value = "C")
 
-    // Alice moves A under B (ts=4); Bob moves A under C (ts=5). Both diverge from t3.
-    val (aliceState, alicePatch) = t3.move(alice, ts = 4L, node = idA, newParent = idB)
-    val (bobState, bobPatch)     = t3.move(bob,   ts = 5L, node = idA, newParent = idC)
+    // Alice moves A under B. Bob moves A under C at the same time: both start from t3.
+    val (aliceState, alicePatch) = t3.move(alice, node = idA, newParent = idB)
+    val (bobState, bobPatch)     = t3.move(bob, node = idA, newParent = idC)
 
     // Each replica absorbs the other's delta.
     val mergedByAlice = aliceState.piece(bobPatch)
@@ -716,12 +716,12 @@ internal fun sampleMovableTree() {
     // Convergence guaranteed: both arrive at the same tree.
     check(mergedByAlice == mergedByBob)
 
-    // Bob's ts=5 wins — A ends up under C.
+    // Both moves have the same timestamp, so the larger replica id wins: A ends up under C.
     check(mergedByAlice.parentOf(idA) == idC)
 
     // Cycle prevention: moving A under C while C is under A is silently skipped.
-    val (t4, _) = t3.addNode(alice, ts = 6L, parent = idA, value = "D")
-    val (_, cyclePatch) = t4.move(alice, ts = 7L, node = idA, newParent = idA)
+    val (t4, _) = t3.addNode(alice, parent = idA, value = "D")
+    val (_, cyclePatch) = t4.move(alice, node = idA, newParent = idA)
     val safe = t4.piece(cyclePatch)
     check(!safe.isAncestor(ancestor = idA, descendant = idA))
 }

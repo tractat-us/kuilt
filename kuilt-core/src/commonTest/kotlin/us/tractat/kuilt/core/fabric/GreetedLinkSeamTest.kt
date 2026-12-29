@@ -275,7 +275,8 @@ class GreetedLinkSeamTest {
         runCurrent()
         b.close()
         runCurrent()
-        val sends = launch { repeat(2 * MORE_THAN_AN_INBOX) { a.broadcast(ByteArray(1)) } }
+        // More than her queue holds, so some wait for room when it ends.
+        val sends = launch { repeat(2 * MORE_THAN_AN_INBOX) { a.broadcast(ByteArray(16 * 1024)) } }
         runCurrent()
         val before = a.state.value
         val sent = sends.isCompleted
@@ -287,6 +288,28 @@ class GreetedLinkSeamTest {
             { assertIs<FlushOutcome.Failed>(flushed, "nothing says that those frames went") },
             { assertEquals(MORE_THAN_AN_INBOX, got) },
             { assertEquals(SeamState.Torn(CloseReason.RemoteRequested), a.state.value) },
+        )
+    }
+
+    /**
+     * As above, but her sends go on after the queue has ended. An app that answers each frame it reads may not be told that the seam is
+     * closed while there are frames left to read.
+     */
+    @Test
+    fun aSendAfterTheQueueOfAPeerThatLeftHasEndedReturnsToo(): TestResult = seams(PACES, PACES) { a, b ->
+        repeat(MORE_THAN_AN_INBOX) { b.broadcast(ByteArray(1)) }
+        runCurrent()
+        b.close()
+        runCurrent()
+        a.broadcast(ByteArray(1))
+        runCurrent()
+        val next = runCatchingCancellable { a.broadcast(ByteArray(1)); a.sendTo(b.selfId, ByteArray(1)) }
+        val before = a.state.value
+        val got = a.incoming.count()
+        assertAll(
+            { assertEquals(SeamState.Woven, before, "frames are still unread") },
+            { assertEquals(null, next.exceptionOrNull()) },
+            { assertEquals(MORE_THAN_AN_INBOX, got) },
         )
     }
 

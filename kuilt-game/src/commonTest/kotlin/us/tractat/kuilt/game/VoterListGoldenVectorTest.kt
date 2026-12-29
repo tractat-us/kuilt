@@ -90,6 +90,7 @@ class VoterListGoldenVectorTest {
         expectVirtualTime = true,
         clock = MonotonicMillis { testScheduler.currentTime },
         random = Random(1),
+        wallClock = STOPPED_WALL_CLOCK,
     )
 
     private companion object {

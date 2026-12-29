@@ -50,9 +50,16 @@ An element can be changed in place, which today it cannot, and its fields can be
 **A caller writes values, and never a piece of the document's inside:**
 
 ```
-doc.set(replica, path, content)            doc.remove(replica, path)
-doc.insert(replica, path, after, content)  doc[path]   doc.elements(path)   doc.content
+doc.edit(replica) {                doc[path]   doc.elements(path)   doc.content
+    set(path, content)
+    val id = insert(path, after, content)
+    remove(path)
+}
 ```
+
+**All writes go through `edit`, and it returns one change for the whole block.** Two writes by one device on the same document would get the same name, so
+each would delete what the other wrote, and no error would say so. In a block each write is made on what the last one left. Two blocks on the
+same document still have that fault, so `Quilter.mutate` hands each block the newest document, and refuses a second `mutate` inside the first (#4819). `JsonEditorTest` shows both.
 
 `path` is made of keys and element ids, and `after` is an element id, or `null` for the front. `JsonNode` goes, and with it the way to build a value with a count of its own. That also ends the false conflicts of
 #3119 and #4113, and a nested write sends only itself (#2469).
@@ -213,6 +220,8 @@ CBOR bytes, with device names of 36 characters and values of 8. Today's document
 
 **What is never freed:** one number for each device that ever wrote, about 39 bytes each with these names. A key that one device wrote and removed 300 times leaves 61 bytes, and
 a whole document that it removed leaves no more. Today the history of one value grows with the square of its writers (#4106).
+So an app that takes a new id at each start pays for that id once: with ids of 71 bytes, one title written once a start took 7.5 kB after 100 starts and 30 kB after 400, where today's
+document takes 405 kB and 6.1 MB. With one id for all starts it stays below 100 bytes.
 
 **What a `set` or a remove costs** is the names of what it replaces, and not their content. They pack well if few people wrote them. A `set` over an object of 1,000 fields took 41 bytes where one person had written them,
 426 where two had in turn, and 1,203 where fifty had. In the old `JsonCrdt` it did not depend on that at all, as it named nothing, and lost data for it.
@@ -235,7 +244,8 @@ a whole document that it removed leaves no more. Today the history of one value 
 element. In memory and in the whole list the elements share their way, so there each costs one hop more, not 300. After 512 such elements the spot is full ([below](#three-limits)).
 It is an unlikely list to make by hand. A program that would should write the whole list at once. In a list inside a list, a message carries the position of each element on its way too.
 
-**Time:** a write checks all that is under its top-level key. The 2,000th element at the end took about 2 ms on a busy laptop, and the 500th in the exact middle about 1 ms. Today's documents
+**Time:** an edit checks once, at its end, all that is under the top-level keys it wrote to. An edit that adds one 2,000th element took about 2 ms on a busy laptop, and a 500th in the exact middle about 1 ms.
+One edit with 1,000 inserts into one list took 0.08 s, and one with 5,000 took 2.0 s: each insert copies the map of the list's elements and looks through it. Today's documents
 also walk the whole list. The checks can be narrowed to the path when somebody needs it, with no change to bytes. Reading takes time in proportion to what is there: 2 µs for 40 lists inside each other.
 
 ## What changes on the wire
@@ -369,6 +379,7 @@ The PRs, in order. Each has tests first.
 | 3 | The encoding, its checks and golden vectors. The limits on depth, hops and names, in writing and in reading. | 450 lines |
 | 4 | `JsonCrdt` becomes this. `JsonNode` goes. The tests of #3126 move to the real type. A test over a real `Quilter` with late joiners. `demo/workspace-state` moves. **Breaking.** | 300 new, 600 gone |
 | 5 | `ORMap` takes only safe values. The roster example moves off `GCounter`. **Breaking.** Goes first. `JsonNode` stays an exception until 4. | 100 lines |
+| 4b | `edit` becomes the only way to write, so that two writes cannot delete each other. In the same release as 4. **Breaking.** | 100 lines |
 | 6 | The guide, the skill, the cookbook and the samples. | docs |
 
 **0.8 does not wait for this.** `ORMap` is fixed and is in its floor. `JsonCrdt` is outside until a release has the new format ([session.md](session.md)), which is then fixed.
