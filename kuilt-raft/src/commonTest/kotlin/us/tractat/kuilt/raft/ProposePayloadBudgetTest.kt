@@ -323,7 +323,3 @@ class ProposePayloadBudgetTest {
         )
     }
 }
-
-/** The [NodeId] under which [node] is registered in this simulation. */
-private fun RaftSimulation.idOf(node: RaftNode): NodeId =
-    nodes.entries.first { it.value === node }.key

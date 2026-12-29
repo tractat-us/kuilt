@@ -213,7 +213,3 @@ class ForwardedProposePayloadBudgetTest {
             "route/eu-west-2/az-c/rack-17/host-0042/process-3/lane-writer"
         ).padEnd(160, 'z')
 }
-
-/** The [NodeId] under which [node] is registered in this simulation. */
-private fun RaftSimulation.idOf(node: RaftNode): NodeId =
-    nodes.entries.first { it.value === node }.key

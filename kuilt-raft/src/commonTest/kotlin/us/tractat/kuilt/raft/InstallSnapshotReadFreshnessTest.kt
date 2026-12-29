@@ -188,7 +188,7 @@ internal class InstallSnapshotReadFreshnessTest {
      * only freshness evidence that can reach the leader — quorum of three voters is two, self plus
      * `installer`. Both facts are asserted below rather than assumed.
      *
-     * The chunk is injected with `done = false`: `installer` buffers it, answers from
+     * The chunk is injected with `done = false`, for a snapshot above `installer`'s commit index: `installer` buffers it, answers from
      * `SnapshotReceiver.ChunkOutcome.AwaitMore`, and mutates no persistent state — the mid-transfer
      * ACK, which is exactly the frame the issue's reachability argument turns on.
      */
@@ -225,7 +225,7 @@ internal class InstallSnapshotReadFreshnessTest {
                 to = installer,
                 from = leaderId,
                 term = leaderTerm,
-                lastIncludedIndex = 1L,
+                lastIncludedIndex = expectedReadIndex + 1L, // one it has would be answered on the AppendEntries lane
                 lastIncludedTerm = leaderTerm,
                 done = false,
                 round = freshRound,
