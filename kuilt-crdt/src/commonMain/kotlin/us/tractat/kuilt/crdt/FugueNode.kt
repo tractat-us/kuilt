@@ -18,7 +18,7 @@ internal class FugueNode(
     val rightChildren: List<FugueNode> get() = right
 
     /** How many nodes are above this one. */
-    private val depth: Int = if (parent == null) 0 else parent.depth + 1
+    val depth: Int = if (parent == null) 0 else parent.depth + 1
 
     /**
      * An ancestor further up, or the root itself for the root. It lets a walk to any ancestor take steps in proportion to the
@@ -35,7 +35,8 @@ internal class FugueNode(
     }
 
     /** Where this node stands among the children on its side of [parent]. */
-    private var index: Int = 0
+    var index: Int = 0
+        private set
 
     /**
      * The node that follows this one in the depth-first traversal (the
@@ -67,20 +68,27 @@ internal class FugueNode(
      * One that is above the other has it on its left or its right. Otherwise the two branches that lead to them part at some
      * node, and are ordered by their side there, and on one side by their places among its children.
      */
-    fun comesBefore(other: FugueNode): Boolean {
+    fun comesBefore(other: FugueNode): Boolean = comesBefore(other) {}
+
+    /**
+     * [comesBefore] that calls [onStep] each time the walk goes up, by a jump or to a parent. A test counts the steps with it.
+     * It is inline, so the call above has nothing of it left.
+     */
+    inline fun comesBefore(other: FugueNode, onStep: () -> Unit): Boolean {
         if (this === other) return false
         var a = this
         var b = other
         if (a.depth > b.depth) {
-            a = a.ancestorAt(b.depth + 1)
+            a = a.ancestorAt(b.depth + 1, onStep)
             if (a.parent === b) return a.side == FugueSide.Left
             a = a.above()
         } else if (b.depth > a.depth) {
-            b = b.ancestorAt(a.depth + 1)
+            b = b.ancestorAt(a.depth + 1, onStep)
             if (b.parent === a) return b.side == FugueSide.Right
             b = b.above()
         }
         while (a.parent !== b.parent) {
+            onStep()
             if (a.jump !== b.jump) {
                 a = a.jump
                 b = b.jump
@@ -93,11 +101,15 @@ internal class FugueNode(
     }
 
     /** The node at depth [target] on the way from this one to the root, this one included. */
-    private fun ancestorAt(target: Int): FugueNode {
+    private inline fun ancestorAt(target: Int, onStep: () -> Unit): FugueNode {
         var node = this
-        while (node.depth > target) node = if (node.jump.depth >= target) node.jump else node.above()
+        while (node.depth > target) {
+            onStep()
+            node = if (node.jump.depth >= target) node.jump else node.above()
+        }
         return node
     }
 
-    private fun above(): FugueNode = checkNotNull(parent) { "nothing is above the root" }
+    /** The parent. Only the root has none, and no walk goes past it. */
+    fun above(): FugueNode = checkNotNull(parent) { "nothing is above the root" }
 }

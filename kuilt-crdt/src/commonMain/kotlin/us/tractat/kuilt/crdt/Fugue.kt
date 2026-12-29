@@ -830,8 +830,8 @@ public class Fugue<V> private constructor(
      *   sequence position). When rightOriginPositions are equal (e.g., both null/HEAD),
      *   tiebreak by sender-id descending.
      *
-     * Right-child ordering is determined by the traversal order ([comesBefore]), mirroring
-     * the reference implementation's `insertIntoSiblings` for right children.
+     * Right-child ordering is determined by the traversal order ([FugueNode.comesBefore]),
+     * mirroring the reference implementation's `insertIntoSiblings` for right children.
      */
     private fun sortChildrenRecursive(node: FugueNode) {
         // Iterative (explicit LIFO stack) so a degenerate single-spine tree — a
@@ -898,7 +898,7 @@ public class Fugue<V> private constructor(
      * - null rightOrigin means "end of list" = comes after everything.
      * - null < null = false.
      * - non-null < null = true.
-     * - For two real nodes, their places in the tree decide ([comesBefore]).
+     * - For two real nodes, their places in the tree decide ([FugueNode.comesBefore]).
      */
     private fun isRightOriginLess(a: FugueNode?, b: FugueNode?): Boolean = when {
         a == b -> false

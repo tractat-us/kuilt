@@ -3,6 +3,7 @@ package us.tractat.kuilt.crdt
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -70,14 +71,55 @@ class FugueDeepRightOriginsTest {
         assertEquals(chain.indices + sorted.map { DEEP + it }, Fugue.fromOps(ops.toSet(), DEEP + WIDE.toLong()).toList())
     }
 
+    /** The walk goes up from the deeper of two nodes until both are equally deep. */
     @Test
-    fun `few jumps lead from a deep node to the top`() {
-        var node = FugueNode(FugueId.HEAD, parent = null, side = FugueSide.Right, rightOrigin = null)
-        val top = node
-        repeat(DEEP) { node = FugueNode(FugueId(it + 1L, ReplicaId("a"), it + 1L), node, FugueSide.Right, rightOrigin = null) }
-        val steps = generateSequence(node) { it.jump }.takeWhile { it !== top }.count()
-        assertTrue(steps <= 40, "$steps jumps from depth $DEEP")
+    fun `few steps compare two nodes of one deep chain`() {
+        val chain = chainBelow(head(), "a")
+        val last = chain.last()
+        assertFewSteps(chain.dropLast(1).everyFew().map { it to last })
     }
+
+    /** From there on the walk goes up from both at once, here as far as the top. */
+    @Test
+    fun `few steps compare two equally deep nodes of chains that part at the top`() {
+        val head = head()
+        assertFewSteps(chainBelow(head, "a").zip(chainBelow(head, "b")).everyFew())
+    }
+
+    @Test
+    fun `few steps compare any two nodes of chains that part at the top`() {
+        val head = head()
+        val first = chainBelow(head, "a")
+        val last = chainBelow(head, "b").last()
+        assertFewSteps(first.everyFew().map { it to last })
+    }
+
+    /** The first of each pair comes before the second, and no walk that finds this out is long, whichever of them is asked. */
+    private fun assertFewSteps(pairs: List<Pair<FugueNode, FugueNode>>) {
+        var most = 0
+        for ((before, after) in pairs) {
+            var steps = 0
+            assertTrue(before.comesBefore(after) { steps++ })
+            most = maxOf(most, steps)
+            steps = 0
+            assertFalse(after.comesBefore(before) { steps++ })
+            most = maxOf(most, steps)
+        }
+        // None at all would mean that the walk no longer counts them.
+        assertTrue(most in 1..MOST_STEPS, "up to $most steps between nodes of chains of $DEEP")
+    }
+
+    private fun head() = FugueNode(FugueId.HEAD, parent = null, side = FugueSide.Right, rightOrigin = null)
+
+    private fun chainBelow(top: FugueNode, author: String): List<FugueNode> {
+        var node = top
+        return List(DEEP) { i ->
+            FugueNode(FugueId(i + 1L, ReplicaId(author), i + 1L), node, FugueSide.Right, rightOrigin = null)
+                .also { node.addChild(it); node = it }
+        }
+    }
+
+    private fun <T> List<T>.everyFew(): List<T> = filterIndexed { i, _ -> i % 37 == 0 || i > size - 100 }
 
     private fun assertReadsAsBefore(message: String, ops: List<FugueOp.Insert<Int>>) =
         assertEquals(WalkingFugue(ops).read(), Fugue.fromOps(ops.toSet(), lamport = 1_000L).toList(), message)
@@ -86,6 +128,9 @@ class FugueDeepRightOriginsTest {
         const val SEEDS = 300
         const val DEEP = 100_000
         const val WIDE = 10_000
+
+        /** The longest walk takes 64 steps here. From parent to parent it would take a hundred thousand. */
+        const val MOST_STEPS = 100
     }
 }
 
