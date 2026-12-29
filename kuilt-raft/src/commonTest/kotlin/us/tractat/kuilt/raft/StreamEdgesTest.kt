@@ -42,7 +42,7 @@ class StreamEdgesTest {
 
         delay(1.seconds)   // four times what the links carry, so entries always wait
         leader.changeMembership(ClusterConfig(voters = others.toSet()))
-        delay(1.seconds)
+        delay(4.seconds)   // what is sent now waits for the 256 KiB that the link has taken
         load.cancel()
 
         assertAll(
