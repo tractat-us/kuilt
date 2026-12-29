@@ -309,7 +309,7 @@ field. An older member hands a `GossipFrame` with another version number to the 
 
 **What stays the app's job:** its own values, moves and snapshots. Until every member has updated, it must not write a value, propose an action or
 take a snapshot that an older version of the app cannot read, or change what an existing action does. New facts can go under a new key, or in a
-second `Quilter`. The settings of its `binaryFormat` are its job too: other settings write other bytes, and no root matches. `usage.md` has to say this, and what it costs to get it wrong:
+second `Quilter`. The settings of its `binaryFormat` are its job too: other settings write other bytes, and no root matches. `usage.md` says this, and what it costs to get it wrong:
 
 - *One value that an old member cannot read* costs it everything that its author writes afterwards, and every whole state with that value in it. No
   member can clean up any more, since the old one never says that it has caught up.
@@ -380,12 +380,12 @@ No test sees a rule of Raft that changed without a byte. That stays with review,
   old member would make every sender send each delta twice.
 - **Skip unknown fields in the state too.** See *Why the state stays strict*.
 - **The formats of `:kuilt-deal`, `:kuilt-heddle`, `:kuilt-otel-tap` and `:kuilt-warp` in the floor too.** They are strict formats of their own, and
-  @keddie ruled on 2026-12-28 to leave them out. All members of a room that use one of these run the same build. `usage.md` has to say so.
+  @keddie ruled on 2026-12-28 to leave them out. All members of a room that use one of these run the same build. `usage.md` says so.
 - **`Quilter` and Raft without `needs`.** An older end could skip or drop, and never know that it is too old. A build that is out cannot learn it later. @keddie ruled it
   into the floor release on 2026-12-28.
 - **A known fault under the floor.** A key that is removed from a `JsonCrdt` and written again can
   lose a write (#3126). The fix changes what is written or how it merges, so the floor would keep the fault. @keddie ruled on 2026-12-28 that it is not covered until it is fixed.
-  `usage.md` has to say that all members of a room that use it run one build. The ruling named a second one, that compacting a list could swap visible elements (#4750). It
+  `usage.md` says that all members of a room that use it run one build. The ruling named a second one, that compacting a list could swap visible elements (#4750). It
   is fixed before the floor ([`list-compaction.md`](list-compaction.md)).
 - **`ORMap` had the fault of #3126 too and is in the floor now,** as neither its bytes nor its merge changed, and it asks for values that can safely start again
   ([`json-document.md`](json-document.md#ormap-keeps-only-values-that-can-safely-start-again)). A `GSet` is safe in it, and a register or an `LWWMap` is on the terms given there.
