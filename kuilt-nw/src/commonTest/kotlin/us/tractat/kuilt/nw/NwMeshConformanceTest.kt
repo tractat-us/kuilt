@@ -1,5 +1,6 @@
 package us.tractat.kuilt.nw
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -8,6 +9,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.yield
 import us.tractat.kuilt.conformance.DeadLink
@@ -16,6 +18,7 @@ import us.tractat.kuilt.conformance.DeadLinkRig
 import us.tractat.kuilt.conformance.Favours
 import us.tractat.kuilt.conformance.MeshConformanceSuite
 import us.tractat.kuilt.conformance.MeshReturn
+import us.tractat.kuilt.conformance.RedialInDoubt
 import us.tractat.kuilt.conformance.StallRig
 import us.tractat.kuilt.conformance.StalledMember
 import us.tractat.kuilt.core.InMemoryTag
@@ -72,7 +75,10 @@ class NwMeshConformanceTest : MeshConformanceSuite() {
 
     /** The count in each hello decides before the nonce does (#4372). */
     override fun deadLink(): DeadLink = DeadLink.LetsThePeerBack(
-        DeadLinkRig(setOf(MeshReturn.ON_THE_SAME_SEAM), step = NwSeam.DEFAULT_DRAIN_BOUND * 2, patience = 60.seconds) { favours, _ -> NwPair(favours).also { it.dialAgain() } },
+        DeadLinkRig(
+            setOf(MeshReturn.ON_THE_SAME_SEAM), step = NwSeam.DEFAULT_DRAIN_BOUND * 2, patience = 60.seconds,
+            inDoubt = RedialInDoubt.LeftToTheDraw("a seam cannot be told that a link is in doubt. It can on the shared mesh (#4572, step 5)"),
+        ) { favours, _ -> NwPair(favours).also { it.dialAgain() } },
     )
 
     /** Two seams on one radio. `NwLoom` would dial again by itself, so this has the seams alone. */
@@ -81,12 +87,16 @@ class NwMeshConformanceTest : MeshConformanceSuite() {
         private val awakeApi = FakeNwApi(radio, deviceId = "awake", serviceName = "awake")
         private val asleepApi = FakeNwApi(radio, deviceId = "asleep", serviceName = "asleep")
         private lateinit var link: Link
-        private var dead: NwConnectionId? = null
+        private val dead = mutableSetOf<NwConnectionId>()
+
+        /** What is sent on these waits. The hello is the first of it, so the far end has the link later. */
+        private val held = mutableMapOf<NwConnectionId, CompletableDeferred<Unit>>()
 
         /** The fake refuses a send on a dead link, so an end that sends would find out. A real one takes it for a while. */
-        private val asleepOnTheAir = object : NwApi by asleepApi {
+        private inner class OnTheAir(private val api: NwApi) : NwApi by api {
             override suspend fun send(connectionId: NwConnectionId, bytes: ByteArray) {
-                if (connectionId != dead) asleepApi.send(connectionId, bytes)
+                held[connectionId]?.await()
+                if (connectionId !in dead) api.send(connectionId, bytes)
             }
         }
         private val scope = CoroutineScope(SupervisorJob())
@@ -98,20 +108,40 @@ class NwMeshConformanceTest : MeshConformanceSuite() {
         override suspend fun dialAgain() {
             if (!::awake.isInitialized) {
                 val own = CoroutineScope(currentCoroutineContext().minusKey(Job) + scope.coroutineContext[Job]!!)
-                awake = NwSeam(PeerId("awake"), awakeApi, own, draws[0])
-                asleep = NwSeam(PeerId("asleep"), asleepOnTheAir, own, draws[1])
+                awake = NwSeam(PeerId("awake"), OnTheAir(awakeApi), own, draws[0])
+                asleep = NwSeam(PeerId("asleep"), OnTheAir(asleepApi), own, draws[1])
                 yield() // so that both hear the radio
             }
             link = radio.connect("awake", NwEndpoint(id = "ep-asleep", serviceName = "asleep"))
         }
 
-        override suspend fun die() {
-            dead = link.endOn("asleep")
-            asleepApi.dropCloseEvents = true
-            asleepApi.reportsCloseStates = false
+        override suspend fun redialInDoubt() = dialAgain()
+
+        override suspend fun redialFromBothEnds() {
+            val gate = CompletableDeferred<Unit>()
+            for ((from, to) in listOf("awake" to "asleep", "asleep" to "awake")) {
+                // Before the seams have heard of it.
+                held[checkNotNull(radio.connect(from, NwEndpoint(id = "ep-$to", serviceName = to)).endOn(from))] = gate
+            }
+            delay(NwSeam.DEFAULT_DRAIN_BOUND / 10)
+            gate.complete(Unit)
+        }
+
+        override suspend fun die() = dieUnseenBy("asleep" to asleepApi)
+
+        override suspend fun dieUnnoticed() = dieUnseenBy("awake" to awakeApi, "asleep" to asleepApi)
+
+        private suspend fun dieUnseenBy(vararg ends: Pair<String, FakeNwApi>) {
+            for ((name, api) in ends) {
+                dead += checkNotNull(link.endOn(name))
+                api.dropCloseEvents = true
+                api.reportsCloseStates = false
+            }
             radio.disconnect("awake", checkNotNull(link.endOn("awake")))
-            asleepApi.dropCloseEvents = false
-            asleepApi.reportsCloseStates = true
+            for ((_, api) in ends) {
+                api.dropCloseEvents = false
+                api.reportsCloseStates = true
+            }
         }
 
         override suspend fun release() {

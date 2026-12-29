@@ -18,4 +18,5 @@ Rows pair `;`-separated groups in order.
 |a `catch (IllegalStateException)` round a send that reads `state` to tell a tear from a bug|`SeamTorn`|`fabrics.md#a-send-that-a-torn-seam-refused`|
 |a `MutableStateFlow<Set<PeerId>>` for a seam's `peers`; a closed seam that still lists peers|`RosterGate` + `EmptyRoster`|`fabrics.md#who-a-seam-can-reach`|
 |a new `LinkMemory` for each dial, a hub that keeps the dead link and drops the new one|one `LinkMemory` per own id, kept by the loom (`LinkMemories`)|`fabrics.md#a-peer-that-comes-back`|
+|a redial of a peer still in `peers`, since the app came back or the network changed; closing the old link first|`Mesh.addLink(conn, redialOf = peer)`, and its `AddedLink`|`fabrics.md#a-peer-that-comes-back`|
 |bytes outliving the process, an `fsync`-rename dance; wiping a browser store; which kuilt wrote them|`DurableStore` + `StoreKey` (`InMemoryDurableStore`, one per platform); `IndexedDbDurableStore.clear`, `.drop`; `KuiltVersion.VERSION` (`:kuilt-base`)|`fabrics.md#durable-storage`|

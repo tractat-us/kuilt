@@ -150,6 +150,37 @@ class MuxAdmissionOwnershipTest {
         }
     }
 
+    /** Whoever dials a hub's own address from the hub reaches it. Its admission must not go on waiting for a peer. */
+    @Test
+    fun aLinkThatLeadsBackToThisServerIsDoneWithAtOnce() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val (one, other) = connectionPair()
+        val ends = listOf(CloseCountingConnection(one), CloseCountingConnection(other))
+        val source = InMemoryConnectionSource()
+        val server = MuxServerLoom(
+            source, backgroundScope, PeerId("server"), RoomAuthorizer.AllowAll, StandardTestDispatcher(testScheduler), Random(7),
+        )
+        fun admissions() = server.backgroundJobsForTest.sumOf { pump -> pump.descendants().count { it.isActive } }
+        runCurrent()
+        val idle = admissions()
+        source.offer(ends[0])
+        val busy = run { runCurrent(); admissions() }
+        source.offer(ends[1])
+        runCurrent()
+        val after = admissions()
+        try {
+            assertAll(
+                { assertTrue(busy > idle, "rig: an admission under way is seen") },
+                { assertEquals(idle, after) },
+                { assertEquals(emptySet(), server.connectedPeers.value) },
+                { assertTrue(ends.all { it.collectionEnded.isCompleted }, "both ends are over") },
+            )
+        } finally {
+            server.close()
+        }
+    }
+
+    private fun Job.descendants(): Sequence<Job> = children.flatMap { sequenceOf(it) + it.descendants() }
+
     /**
      * Cancels admission at each of its dispatches on the loom's own scope in turn, from the client's
      * Hello until the record is registered. One of them resumes the admitting caller after the
