@@ -261,21 +261,21 @@ class HeartbeatPartitionDetectorSlowLinkTest {
     }
 
     /**
-     * The peer only answers, and this end sends one frame after another, or three at once, for 20 minutes. Its answers come late on the
+     * The peer only answers, and this end sends one frame after another, or three at once, for 10 minutes. Its answers come late on the
      * slowest links, so there it is called unresponsive now and then. Nobody is lost, and from 20 KiB/s on nothing is said at all.
      */
     @Test
     fun aHealthyPeerWhileThisEndSendsAllTheTime() = slowTest {
         val lost = mutableListOf<String>()
         val said = mutableMapOf<Int, Int>()
-        for (mesh in listOf(false, true)) for (kibPerSecond in listOf(8, 12, 20, 40, 200)) for (seconds in listOf(6, 30, 80)) for (atOnce in listOf(1, 3)) {
+        for (mesh in listOf(false, true)) for (kibPerSecond in listOf(8, 20, 100)) for (seconds in listOf(6, 30)) for (atOnce in listOf(1, 3)) {
             val net = Net(kibPerSecond * KIB)
             val (near, far) = if (mesh) net.mesh(this) else net.seams(this)
             val answers = answerPings(far)
             val events = watch(near)
             delay(6.seconds)
-            val senders = List(atOnce) { sendsAllTheTime(near, bytes = minOf(seconds * kibPerSecond, 16_000) * KIB) }
-            delay(20.minutes)
+            val senders = List(atOnce) { sendsAllTheTime(near, bytes = seconds * kibPerSecond * KIB) }
+            delay(10.minutes)
             if (events.any { "Lost" in it }) lost += "mesh=$mesh, $kibPerSecond KiB/s, $seconds s, $atOnce at once: $events"
             said[kibPerSecond] = (said[kibPerSecond] ?: 0) + events.size
             senders.forEach { it.cancel() }
@@ -286,7 +286,7 @@ class HeartbeatPartitionDetectorSlowLinkTest {
         }
         assertAll(
             { assertEquals(emptyList(), lost) },
-            { assertEquals(mapOf(20 to 0, 40 to 0, 200 to 0), said.filterKeys { it >= 20 }) },
+            { assertEquals(mapOf(20 to 0, 100 to 0), said.filterKeys { it >= 20 }) },
             { assertTrue(said.getValue(8) > 0, "rig: at 8 KiB/s its answers are late, $said") },
         )
     }

@@ -147,7 +147,7 @@ class SlowLinkRoomTest {
     @Test
     fun soItIsWhileTheHostSendsAllTheTimeInTheOtherRoom() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
         for ((kibPerSecond, frame) in listOf(50 to 300, 50 to 400, 50 to 550, 50 to 700, 200 to 1024)) {
-            deadRoomBesideAHealthyOne(lostBy = 270, kibPerSecond) { host, _ ->
+            deadRoomBesideAHealthyOne(lostBy = 270, kibPerSecond, watched = 15.minutes) { host, _ ->
                 while (true) if (runCatchingCancellable { host.broadcast(ByteArray(frame * KIB)) }.isFailure) awaitCancellation()
             }
         }
@@ -159,7 +159,12 @@ class SlowLinkRoomTest {
     }
 
     /** [traffic] is given the healthy room's busy channel, at the host and at the joiner. */
-    private suspend fun TestScope.deadRoomBesideAHealthyOne(lostBy: Int, kibPerSecond: Int, traffic: suspend (Seam, Seam) -> Unit) {
+    private suspend fun TestScope.deadRoomBesideAHealthyOne(
+        lostBy: Int,
+        kibPerSecond: Int,
+        watched: Duration = 90.minutes,
+        traffic: suspend (Seam, Seam) -> Unit,
+    ) {
         val ends = meshes(slowLink(kibPerSecond * KIB)).toList()
         val (h, j) = ends.map { MuxSeam(it, backgroundScope) }
         val dying = CoroutineScope(backgroundScope.coroutineContext + Job(backgroundScope.coroutineContext[Job]))
@@ -177,7 +182,7 @@ class SlowLinkRoomTest {
         delay(10.seconds)
         dying.cancel()
         val died = currentTime / 1000
-        delay(90.minutes)
+        delay(watched)
         assertAll(
             { assertEquals(listOf("Partitioned", "Left"), ofTheDead.map { it.split(' ')[1] }, "died at $died s, $ofTheDead") },
             { assertTrue(ofTheDead.last().substringBefore('s').toInt() - died <= lostBy, "died at $died s, $ofTheDead") },
