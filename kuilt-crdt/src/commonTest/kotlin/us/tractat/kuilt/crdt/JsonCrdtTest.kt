@@ -280,6 +280,24 @@ class JsonCrdtTest {
         )
     }
 
+    /** The same tap one step shorter: Bob adds something after the bar. Only if he names no element does he mean the place itself. */
+    @Test
+    fun anInsertAfterAnElementTakesNothingElseAway() {
+        val byBob = start.piece { it.insert(bob, venues, null, text("bar")) }
+        val bar = byBob.elements(venues).single()
+        val anObject = byBob.piece { it.set(ann, venues / "note", text("Later")) }
+        val aValue = byBob.piece { it.set(ann, venues, text("none")) }
+        val hidden = merged(byBob, start.piece { it.set(ann, venues / "note", text("Later")) })
+        assertAll(
+            *listOf(anObject, aValue, hidden).flatMap { doc ->
+                listOf(
+                    { assertFailsWith<ElementGoneException> { doc.insert(bob, venues, bar, text("pier")) }; Unit },
+                    { assertTrue(text("pier") in (doc.piece { it.insert(bob, venues, null, text("pier")) }["venues"] as JsonContent.List).elements) },
+                )
+            }.toTypedArray(),
+        )
+    }
+
     // ---- Paths and ids ----
 
     @Test

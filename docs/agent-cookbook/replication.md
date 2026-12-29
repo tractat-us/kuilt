@@ -490,13 +490,14 @@ check(peer.piece(delta.delta).toList() == listOf("entry-4", "entry-5"))
 Your own entries fold into a per-author *floor* — one number per author, however many entries you
 drop — which is why a log you alone append to settles back to O(window). An entry **another** peer
 wrote cannot: raising someone else's floor would annihilate entries they have not written yet, so
-`dropWindow` records those individually, and nothing prunes those records. So the honest shape is
+`dropWindow` keeps the place of each, in a few bytes, and nothing prunes those. So the honest shape is
 **bounded on the local-append path, still growing on the gossip path** — a strict improvement on
 retaining the whole entry, but not a bound. Say so wherever you quote a bound.
 
-Two more things to know before you reach for it. The window is *positional*: an entry whose
-predecessor you dropped re-anchors to the front of the list rather than to that predecessor, so
-relative order with older entries is not preserved (see `Rga.compactedBelow`). And if you replicate
+Two more things to know before you reach for it. Your own
+dropped entries leave no place behind: an entry that came after one goes to the front of the list, so
+its order with older entries is not preserved (see `Rga.compactedBelow`). What you drop of another peer's
+keeps its place, and nothing after it moves. And if you replicate
 through `Quilter`, read `causalFloor()` alongside `causalDots()` when you fold a delivered
 frontier — the floored dots leave `causalDots()` entirely, and a walk that counts only dots reports
 a frontier of zero for that author and stalls every downstream collection.

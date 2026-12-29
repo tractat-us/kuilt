@@ -50,10 +50,11 @@ public class JsonEditor internal constructor(replica: ReplicaId, document: Docum
      * insert(path, after = elements(path).lastOrNull(), content)
      * ```
      *
-     * If [after] is gone by now, the new element goes where that one stood. The list is made if it is missing, and takes the
-     * place of a plain value or an object, also of an object that has just arrived.
+     * If [after] is gone by now, the new element goes where that one stood. The list is made if it is missing. With `null` it
+     * takes the place of a plain value or an object. With an element it does not: that element was seen in a list, and if
+     * something else has come in the list's place, this throws [ElementGoneException].
      *
-     * @throws ElementGoneException as [set] does.
+     * @throws ElementGoneException as [set] does, or if a plain value or an object stands where [after] was.
      * @throws ListSpotFullException if there is no room left right after [after]. That takes hundreds of elements, each put right beside the last one.
      * @throws IllegalArgumentException as [set] does.
      */

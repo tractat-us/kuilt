@@ -3,8 +3,11 @@ package us.tractat.kuilt.crdt
 /**
  * Some writes by [replica] to [start], which travel as one [change].
  *
- * Each write changes the places on its own path and copies nothing else, so a write into a long list costs little more than
- * a copy of the list of its elements. That the change is right is checked once, for all of them, in [CausalMap.changeTo].
+ * Each write changes the places on its own path and copies nothing else. That the change is right is checked once, for all of
+ * them, in [CausalMap.changeTo].
+ *
+ * What is left for each write is a copy of the map of every object and list on its path, and [insert] also looks through all elements for the
+ * one that comes next. So many inserts into one list still cost the square of their number: 1,000 took 0.08 s on a JVM, and 5,000 took 2.0 s.
  */
 internal class DocumentEdit(private val start: Document, private val replica: ReplicaId) {
     private val minter = CausalMap.Minter(start.context, replica)
@@ -31,7 +34,7 @@ internal class DocumentEdit(private val start: Document, private val replica: Re
     /**
      * Add an element with [content] to the list at [path], and return its position. It goes right behind the element at
      * [after], or where that one stood if it is gone by now. Without [after] it goes to the front. The list is made if
-     * it is missing, and takes the place of a plain value or an object.
+     * it is missing. It takes the place of a plain value or an object only without [after].
      *
      * A spot between two elements can run full, after some hundreds of elements that were each put right beside the last one.
      * Then nothing is changed, and [ListSpotFullException] says how to go on.
@@ -43,6 +46,8 @@ internal class DocumentEdit(private val start: Document, private val replica: Re
     fun insert(path: List<PathStep>, after: Position?, content: JsonContent): Position {
         lateinit var added: Position
         write(path) { place ->
+            // Whoever names an element had a list on the screen, and must not take away what stands in its place by now.
+            if (after != null && place.shows != Kind.LIST && place.shows != null) throw ElementGoneException(ElementId(after))
             val next = place.elements.entries.keys.filter { after == null || it > after }.minOrNull()
             val (position, element) = element(content, path.size + 1, after, next)
             added = position

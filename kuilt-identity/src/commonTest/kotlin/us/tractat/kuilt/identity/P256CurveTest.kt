@@ -10,6 +10,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
+// not wire vectors: the known answers of an algorithm that kuilt does not define
+
 /**
  * [decompress] turns a 33-byte compressed point into the 65-byte `0x04 ‖ x ‖ y` form every provider
  * imports, Safari's WebCrypto included (#3232). Its answers are checked against points computed

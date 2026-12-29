@@ -73,7 +73,7 @@ seam.close()
 ```
 
 > **Flush before you close.** A send that has returned may still be queued on this device, and `close`
-> throws the queue away. Call `seam.flush(timeout)` between a last `sendTo` and `close`.
+> throws the queue away. Call `seam.flush(timeout)` between a last `broadcast` or `sendTo` and `close`.
 
 > **Keep collecting `incoming`.** To the other peers, an app that stops looks like one that has gone
 > away. On `:kuilt-nw` they drop it after about 10 seconds.
@@ -492,6 +492,8 @@ val received: JsonCrdt = cbor.decodeFromByteArray(JsonCrdt.serializer(), bytes)
 
 Two values written to one place at once are both kept, until one more write settles it. `set` throws `ElementGoneException`
 if somebody has removed the list element on its path. The `JsonCrdt` KDoc has the rest.
+
+The format of a `JsonCrdt` is not final yet. Until it is, all members of a room that share one must run the same kuilt version, and a stored document may be refused by the next one.
 
 For live presence and awareness (cursors, typing indicators, per-peer ephemeral
 state), use `EphemeralMap` with `EphemeralMapTracker`. For who is nearby in a lobby, where

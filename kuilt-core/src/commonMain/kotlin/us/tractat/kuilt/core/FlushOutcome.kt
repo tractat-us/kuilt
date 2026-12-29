@@ -40,6 +40,9 @@ public sealed interface FlushOutcome {
      *
      * A far side that is slow, or still sending, is covered: a seam goes on reading when its own send fails on the link
      * your close ended (#3111). One that runs an older kuilt stops there, and can lose what it had not read yet.
+     *
+     * **A peer that left before the barrier does not count against the answer.** It took its frames with it, so no close can lose them.
+     * [Seam.peers] tells who left. One that leaves and comes back in between shows there too, for whoever collects it.
      */
     public data object Drained : FlushOutcome
 
@@ -110,11 +113,13 @@ public suspend fun flushWithin(timeout: Duration, drain: suspend () -> FlushOutc
 internal suspend fun Seam.flushBelow(timeout: Duration, drain: suspend () -> FlushOutcome): FlushOutcome =
     flushWithin(timeout) {
         coroutineScope {
+            val closed = FlushOutcome.Failed(SeamTorn("Seam for $selfId is closed"))
             val torn = async { state.first { it is SeamState.Torn } }
             val answer = async { drain() }
             select<FlushOutcome> {
-                torn.onAwait { FlushOutcome.Failed(SeamTorn("Seam for $selfId is closed")) }
-                answer.onAwait { it }
+                torn.onAwait { closed }
+                // What tears the seam can also be what ends the wait below it.
+                answer.onAwait { if (state.value is SeamState.Torn) closed else it }
             }.also {
                 torn.cancel()
                 answer.cancel()
@@ -127,9 +132,13 @@ internal suspend fun Seam.flushBelow(timeout: Duration, drain: suspend () -> Flu
  * through any of them. Each is waited for whatever the others say: a caller about to close must not lose what a
  * healthy seam still holds because another one failed.
  */
-internal suspend fun List<Seam>.flushAll(): FlushOutcome = coroutineScope {
-    map { seam -> async { flushWithin(Duration.INFINITE) { seam.flush(Duration.INFINITE) } } }.awaitAll()
-}.maxByOrNull { it.doubt } ?: FlushOutcome.Failed(IllegalStateException("no link is up"))
+internal suspend fun List<Seam>.flushAll(): FlushOutcome =
+    leastCertain(map { seam -> { seam.flush(Duration.INFINITE) } }) ?: FlushOutcome.Failed(IllegalStateException("no link is up"))
+
+/** Run all of [flushes] at once, wait for every one, and give the least certain answer. `null` if there are none. */
+internal suspend fun leastCertain(flushes: List<suspend () -> FlushOutcome>): FlushOutcome? = coroutineScope {
+    flushes.map { flush -> async { flushWithin(Duration.INFINITE, flush) } }.awaitAll()
+}.maxByOrNull { it.doubt }
 
 /** How little an answer proves, least first. */
 private val FlushOutcome.doubt: Int

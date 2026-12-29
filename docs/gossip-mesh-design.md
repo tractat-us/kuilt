@@ -429,7 +429,7 @@ sender for each (`OutgoingLinks`, #4482). A neighbour that stops reading holds u
   round. A broadcast that is said once, with no replica behind it, is not repaired.
 - **`sendTo` waits for the broadcasts queued ahead of it,** so one link still sees the order of sending.
 - **`flush` waits for the queues, and `close` does not.** An idle link has the frame before `broadcast`
-  returns, so only a link that is behind can lose one to a close.
+  returns, so only a link that is behind can lose one to a close. A neighbour that leaves meanwhile does not count against the answer.
 - **A queue ends with its link:** when the neighbour leaves the roster, or the seam closes, the send in
   progress is cancelled too.
 

@@ -13,6 +13,8 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+// not wire vectors: made up for a test, or broken on purpose
+
 /**
  * A device's signed proof to a server. Its golden vector is written out by hand, field by field, and
  * never derived from the encoder. Every refusal arm carries a control that is accepted, so each one
@@ -23,6 +25,7 @@ class DeviceProofTest {
     fun layoutIsTheDocumentedBytes() = runTest {
         val device = FixedDeviceKey(GENERATOR_KEY, PLACEHOLDER_SIGNATURE)
         val proof = sign(device)
+        // wire vectors: device proof
         val expected = (
             "0012" + "6b75696c742f6465766963652d70726f6f66" + // tag "kuilt/device-proof"
                 "02" + // version
@@ -33,6 +36,7 @@ class DeviceProofTest {
                 "0000" + // channel binding: reserved, empty
                 "0000" // persona: none, a device dialling as itself
             ).hexToByteArray()
+        // not wire vectors: made up for a test, or broken on purpose
         val split = assertNotNull(Layout.split(proof.wire), "the wire splits")
         // The negative control: the reserved field's length byte changed, and the vector no longer decodes.
         val mutated = (expected + PLACEHOLDER_SIGNATURE).withLowBitFlipped(expected.size - 1)
@@ -279,6 +283,7 @@ class DeviceProofTest {
     fun layoutIsTheDocumentedBytesForAPersona() = runTest {
         val device = FixedDeviceKey(GENERATOR_KEY, PLACEHOLDER_SIGNATURE)
         val proof = DeviceProof.sign(device, AUDIENCE, RESOURCE, NONCE, PERSONA)
+        // wire vectors: device proof of a persona
         val expected = (
             "0012" + "6b75696c742f6465766963652d70726f6f66" + // tag "kuilt/device-proof"
                 "02" + // version 2
@@ -289,6 +294,7 @@ class DeviceProofTest {
                 "0000" + // channel binding: reserved, empty
                 "0020" + PERSONA_HASH // persona: the 32 bytes its id spells
             ).hexToByteArray()
+        // not wire vectors: made up for a test, or broken on purpose
         val split = assertNotNull(Layout.split(proof.wire), "the wire splits")
         // The negative control: the persona field one byte short, and the vector no longer decodes.
         val short = (expected.copyOf(expected.size - 1).also { it[expected.size - 33] = 0x1f } + PLACEHOLDER_SIGNATURE)
@@ -326,6 +332,7 @@ class DeviceProofTest {
 
     @Test
     fun aVersion2ProofWithNoPersonaIsTheDeviceItself() = runTest {
+        // wire vectors: device proof, version 2 without a persona
         // What sign writes for a device dialling as itself: version 2, with an empty persona field.
         val vector = (
             "0012" + "6b75696c742f6465766963652d70726f6f66" + // tag "kuilt/device-proof"
@@ -337,6 +344,7 @@ class DeviceProofTest {
                 "0000" + // channel binding
                 "0000" // persona: none
             ).hexToByteArray() + PLACEHOLDER_SIGNATURE
+        // not wire vectors: made up for a test, or broken on purpose
         val decoded = assertNotNull(DeviceProof.decode(vector), "the vector decodes")
         val asItself = sign(FixedDeviceKey(GENERATOR_KEY, PLACEHOLDER_SIGNATURE))
         assertAll(

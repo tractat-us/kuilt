@@ -124,7 +124,9 @@ class WebCryptoDeviceKeyStoreTest {
         val appId = "test-${Random.nextLong().toULong().toString(16)}"
         val first = DeviceKeyStore.platform(appId).deviceKey().id
         val again = DeviceKeyStore.platform(appId).deviceKey().id
+        // wire vectors: the database of a device key in a browser
         val stored = assertNotNull(readRecord("kuilt-identity-$appId"), "the record is in the named database")
+        // end of wire vectors
         val storedName = independentNameOf(publicKeyOf(stored))
         assertAll(
             { assertEquals(first, again, "two stores over one app id are one device") },

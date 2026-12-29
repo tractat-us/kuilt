@@ -90,7 +90,8 @@ write each time.
 
 An app holds the id of an element from what it last showed. Somebody else's remove arrives, and then the user taps.
 
-- **`insert` after an element that is gone works.** The id holds the position, so the place is known.
+- **`insert` after an element that is gone works.** The id holds the position, so the place is known. If the whole list is gone, it is made again. But if a plain value or an
+  object stands in its place, the `insert` is refused like a `set`: who names an element saw a list, and does not mean to take away what came after it.
 - **`set` below it, or of it, is refused with `ElementGoneException`,** which has a name of its own so that an app can tell it from a fault. Making the element again would
   bring back something that the user did not see go, with one field in it.
 - **`remove` does nothing,** as the user has what they wanted.
@@ -241,7 +242,8 @@ a whole document that it removed leaves no more. Today the history of one value 
 element. In memory and in the whole list the elements share their way, so there each costs one hop more, not 300. After 512 such elements the spot is full ([below](#three-limits)).
 It is an unlikely list to make by hand. A program that would should write the whole list at once. In a list inside a list, a message carries the position of each element on its way too.
 
-**Time:** a write checks all that is under its top-level key. The 2,000th element at the end took about 2 ms on a busy laptop, and the 500th in the exact middle about 1 ms. Today's documents
+**Time:** an edit checks once, at its end, all that is under the top-level keys it wrote to. An edit that adds one 2,000th element took about 2 ms on a busy laptop, and a 500th in the exact middle about 1 ms.
+One edit with 1,000 inserts into one list took 0.08 s, and one with 5,000 took 2.0 s: each insert copies the map of the list's elements and looks through it. Today's documents
 also walk the whole list. The checks can be narrowed to the path when somebody needs it, with no change to bytes. Reading takes time in proportion to what is there: 2 µs for 40 lists inside each other.
 
 ## What changes on the wire
@@ -379,6 +381,10 @@ The PRs, in order. Each has tests first.
 | 6 | The guide, the skill, the cookbook and the samples. | docs |
 
 **0.8 does not wait for this.** `ORMap` is fixed and is in its floor. `JsonCrdt` is outside until a release has the new format ([session.md](session.md)), which is then fixed.
+
+**The last PR before the tag of that release** takes `JsonCrdt` into the floor. In `kuilt-crdt.wire` its mark becomes `fixed`. In `DocumentSerializerTest` the golden vectors get a `// wire vectors:` name.
+In `MergeCases.kt` the set `OUTSIDE_THE_FLOOR` becomes empty, and `updateMergeVectors` then writes its vector among the fixed ones. The sentences here, in [session.md](session.md) and in [usage.md](../usage.md) that say it is outside go.
+From then on none of these bytes can change, and neither can what two documents merge to.
 
 The document needs no clean-up of removed elements, as it keeps none. So #2177 ends for documents, and so does the need for `DotRga` in #3137.
 That design put the removal and the content in one payload, whose merge could fail and stop a replica. Here the list is made of the

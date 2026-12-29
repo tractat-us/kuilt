@@ -55,11 +55,18 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.otel.WarpLogRecordEx
 internal const val MINT_LEASE: Long = 1L shl 16
 
 /**
+ * How many places of compacted elements count as one op in [opCountOf]. A record takes some hundred bytes,
+ * and a place at most about thirty.
+ */
+internal const val PLACES_PER_OP: Int = 16
+
+/**
  * How many ops [segment] holds, for the roll threshold.
  *
- * Delegates to [Rga.opCount], which counts every op — Inserts, Removes and retained
- * `Compact`s alike. A `sequence.size + tombstones.size` projection is blind to `Compact`
- * (invisible to both), so it would silently undercount a segment that carries one.
+ * [Rga.opCount] counts every op, Inserts, Removes and the retained `Compact` alike, which a
+ * `sequence.size + tombstones.size` projection is blind to. A segment has one `Compact` however often a pass
+ * adds to it, so what it holds is counted too, [PLACES_PER_OP] at a time. Without that a replica fed by
+ * [WarpLogRecordExporter.merge] would never roll, and would rewrite one growing key on every merge.
  *
  * Top-level (not a class member) because it depends only on [segment], not on any
  * exporter instance state — which also lets test source call it directly ([Rga.opCount]
@@ -67,7 +74,7 @@ internal const val MINT_LEASE: Long = 1L shl 16
  * Internal so `WarpLogRecordExporterSegmentTest`'s `opCountOfForTest` shim can call the
  * production function instead of duplicating its logic.
  */
-internal fun opCountOf(segment: Rga<LogRecord>): Int = segment.opCount
+internal fun opCountOf(segment: Rga<LogRecord>): Int = segment.opCount + segment.compactedIds.size / PLACES_PER_OP
 
 /**
  * A CRDT-backed log-record exporter.
@@ -211,9 +218,9 @@ internal fun opCountOf(segment: Rga<LogRecord>): Int = segment.opCount
  * re-root below, as [dropUnheldOwn] does for its own ids.
  *
  * An ordinary pass does not cut them, on purpose. Cutting them is an [RgaOp.Compact], and a
- * replica that still holds one of those ids visible may append after it. That record re-roots
- * through the run's predecessor, and to the head of the list once that predecessor is floored,
- * which here is the usual case. Either way it sorts ahead of older records under the same parent
+ * replica that still holds one of those ids visible may append after it. That record hangs from the
+ * place of the id, and the run from the head of the list once its predecessor is floored,
+ * which here is the usual case. So it sorts ahead of older records
  * and is the one DROP_OLDEST evicts. No local rule can tell when that is safe without a
  * causal-stability witness, which this class does not have.
  *
@@ -226,24 +233,15 @@ internal fun opCountOf(segment: Rga<LogRecord>): Int = segment.opCount
  * the sake of a trailing run. The run stays only while its author never passes those ids. #3528 is
  * where this was ruled; `WarpLogRecordExporterForeignTombstoneResidueTest` pins both halves.
  *
- * **One local source of that reordering is accepted (#4768).** When a device has several logs here, the
- * older one can stand in the middle of the list, and a pass then cuts it from there. A record of this
- * replica's own that was appended after a record it cuts loses its place and re-roots, to the head of the list
- * if nothing before it is left. Two of them re-root the one with the higher lamport first, so a server's
- * own later lines can be listed before its earlier ones, and those then go last. It takes a server that exports between its
- * merges, and a device that began a new log. The other choice is to keep the older log and
- * drop the new records. `WarpLogRecordExporterLostLogTest` pins the case.
+ * A pass of this replica's own does not do that to another author's records: what it cuts of them keeps its
+ * place (#4750). So a server's own lines stay in order when the older of a device's logs is cut from
+ * the middle of the list (#4768), which `WarpLogRecordExporterLostLogTest` pins.
  *
- * **[Rga.compact] is not the mechanism, and could not be.** It is the obvious candidate — it is
- * the reclamation this codebase already had — and it reclaims *nothing at all* here, for a
- * structural reason rather than a tuning one. Its condition 4 refuses to collect a tombstone that
- * is still some live element's `after`, and this log is an append **chain**: every record is
- * inserted after the previous one, so every element except the tail is the predecessor of a live
- * successor. That holds at every [maxRecords], one included: a turn whose eviction takes the
- * whole buffer still appends after the record it tombstoned (#3522), so the one tombstone
- * condition 4 would accept is the one this exporter never produces. Condition 3 blocks
- * independently and at every cap too: a delivered frontier is a fact about peers, and this class
- * holds a [DurableStore], not a [us.tractat.kuilt.core.Seam]. Windowing exists because forgetting
+ * **[Rga.compact] is not the mechanism.** It is the obvious candidate — it is
+ * the reclamation this codebase already had — and it does not fit here, for two reasons. It asks for
+ * a delivered frontier, which is a fact about peers, and this class
+ * holds a [DurableStore], not a [us.tractat.kuilt.core.Seam]. And it keeps the place of every element it
+ * collects (#4750), so the log would go on growing. Windowing exists because forgetting
  * *position* needs no barrier at all — the next paragraph is why.
  *
  * Windowing is sound without a causal-stability barrier because it deliberately forgets
@@ -1779,11 +1777,11 @@ public class WarpLogRecordExporter(
      *
      * [segmentOps] bounds how many bytes one export rewrites, so a batch that would
      * overfill the active segment is split: each turn takes as many records as still
-     * fit, writes, rolls, and the next turn continues. (The bound is *approximate* by
-     * exactly one op: a [windowPass] runs after the records are admitted and can `piece`
+     * fit, writes, rolls, and the next turn continues. (The bound is *approximate*:
+     * a [windowPass] runs after the records are admitted and can `piece`
      * one [RgaOp.Compact] into the active segment outside the turn's budget, so a turn
-     * can end at `segmentOps + 1` before the roll seals it. That overshoot exists on the
-     * per-record path today, and is bounded at one op either way.) The bound is on the
+     * can end past [segmentOps] before the roll seals it, by one op and one more for each
+     * [PLACES_PER_OP] foreign records that the pass took. That holds on the per-record path too.) The bound is on the
      * active segment, and one write sits outside it: **while a refused merge is uncarried**, a
      * turn that dedups against one of its records also adopts the whole log, once (#3384).
      *
@@ -2050,9 +2048,9 @@ public class WarpLogRecordExporter(
      *
      * **The bound is on the record-driven ops only.** A [windowPass] runs *after* the
      * records are admitted and `piece`s its delta into [activeSegment], which can mint
-     * one [RgaOp.Compact] outside this budget — so a turn can end at `segmentOps + 1`
-     * before [flushActiveSegment] rolls it. That overshoot is bounded at one op and
-     * exists identically on the per-record path today; it is named here so the
+     * one [RgaOp.Compact] outside this budget, so a turn can end past [segmentOps]
+     * before [flushActiveSegment] rolls it: by one op, and one more for each [PLACES_PER_OP]
+     * foreign records that the pass took. It is named here so the
      * "[segmentOps] is a ceiling" claim is not read as exact.
      */
     private fun fitsInTurn(consumed: Int, evictions: Int): Boolean {
@@ -2796,7 +2794,7 @@ public class WarpLogRecordExporter(
      * [merge] once emitted the segment write and the retirement without it, and the omission was
      * invisible to every export-driven test: a pass *grows* the active segment on the merge path,
      * where a foreign author's dots cannot fold into the floor and are recorded as an
-     * [RgaOp.Compact] instead, so a replica fed only by gossip appended one op per merge to a
+     * [RgaOp.Compact] instead, so a replica fed only by gossip added to its size with every merge, in a
      * segment nothing ever sealed and rewrote that key **in full** every time — Θ(merges²) bytes
      * written and one key growing without bound, which is what [segmentOps] exists to rule out.
      * A key count stays flat throughout, so only a byte measurement sees it.

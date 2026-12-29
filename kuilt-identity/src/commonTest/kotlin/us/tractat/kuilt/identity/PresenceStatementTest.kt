@@ -11,6 +11,8 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+// not wire vectors: made up for a test, or broken on purpose
+
 /**
  * The signed presence statement. Its golden vectors were made outside this repository's code: the
  * layouts from the documented bytes, and the signatures by a separate ECDSA implementation with
@@ -343,6 +345,7 @@ class PresenceStatementTest {
         const val LEASE = 3
         const val VALUE = 4
 
+        // wire vectors: presence statement
         /** RFC 6979 A.2.5's P-256 key: a published test key, so its private half is no secret. */
         const val VECTOR_POINT = "0360fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb6"
         const val VECTOR_JWK = """{"kty":"EC","crv":"P-256",""" +
@@ -387,5 +390,6 @@ class PresenceStatementTest {
                     "873fb131d26752eb83ad5cfe3f9d8e148bb997470bd4cddea054a07c5ab6a9f1",
             ),
         )
+        // not wire vectors: made up for a test, or broken on purpose
     }
 }
