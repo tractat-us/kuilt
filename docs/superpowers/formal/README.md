@@ -47,6 +47,9 @@ when its receiver stops waiting (#4518).
 [`read-report/`](read-report/README.md) is what tells a sender that the far end still reads, and why
 its own buffer does not (#4546).
 
+[`list-compaction/`](list-compaction/README.md) is a Python search over small histories, and in none of these languages. It asks
+whether compacting a list can move the elements that are left (#4750).
+
 ## Running it
 
 `.github/scripts/alloy-personas.py` runs every command and checks each verdict against
