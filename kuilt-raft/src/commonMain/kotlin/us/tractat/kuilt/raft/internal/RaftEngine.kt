@@ -2857,11 +2857,11 @@ internal class RaftEngine(
      * [finalizeInstalledSnapshot] and [onCompact] raise commit to the snapshot boundary, restore
      * seeds it the same way — so there is no third case.
      *
-     * **Gated on the snapshot advancing our frontier**, mirroring [finalizeInstalledSnapshot]'s
+     * **Gated on the snapshot advancing our frontier**, mirroring [onInstallSnapshot]'s
      * `lastIncludedIndex <= currentCommitIndex` guard. The soundness argument holds only above `C`:
      * an honest *behind-commit* snapshot (a delayed duplicate, §7's retransmission case) has its
      * boundary at an index at or below `C`, where the sender's term is legitimately *lower* than
-     * `C`'s. Those frames are inert — [finalizeInstalledSnapshot] acks and ignores them (#1219/#1220)
+     * `C`'s. Those frames are inert — [answerThatWeHaveIt] acks and ignores them (#1219/#1220)
      * — and must keep being acked rather than dropped, so they are exempted here rather than
      * laundered through a bound that does not apply to them.
      *
@@ -2931,6 +2931,10 @@ internal class RaftEngine(
         armLeaderLease()
 
         val meta = SnapshotMeta(m.lastIncludedIndex, m.lastIncludedTerm, m.config)
+        if (m.lastIncludedIndex <= state.currentCommitIndex) {
+            answerThatWeHaveIt(from, m, meta)
+            return
+        }
         when (val outcome = snapshotReceiver.onChunk(meta, m.offset, m.data, m.done)) {
             is SnapshotReceiver.ChunkOutcome.ReAdvertise -> {
                 debug { "onInstallSnapshot($from): out-of-order offset=${m.offset} (have=${outcome.haveOffset}) → re-advertise, await resend" }
@@ -3022,34 +3026,27 @@ internal class RaftEngine(
             "the bound containing a peer that would otherwise grow this buffer without limit, and needs no " +
             "action (#1881, #1926)."
 
-    /** Persist + apply a fully-reassembled snapshot, reset the log around it, and emit the install. */
+    /**
+     * A snapshot at or below our commit index is one we have, and to install it could only take state back: wipe the committed
+     * suffix behind it (#1219), or set the state machine back (#1220). A delayed repeat of a chunk brings one (§7).
+     *
+     * So no chunk of it is collected, and the answer is the one to a heartbeat that matched. By Leader Completeness the
+     * leader's log agrees with ours up to our commit index. An answer in bytes would have to say zero after an install, and
+     * a leader that sends chunks without waiting would then send them all again (#4893).
+     */
+    private fun answerThatWeHaveIt(from: NodeId, m: RaftMessage.InstallSnapshot, meta: SnapshotMeta) {
+        debug { "onInstallSnapshot($from): through=${m.lastIncludedIndex} is covered by commit=${state.currentCommitIndex} — not collected" }
+        snapshotReceiver.forget(meta)
+        send(from, RaftMessage.AppendEntriesResponse(state.currentTerm, true, m.lastIncludedIndex, echoedRound = m.round))
+    }
+
+    /** Persist + apply a fully-reassembled snapshot above our commit index, reset the log around it, and emit the install. */
     private suspend fun finalizeInstalledSnapshot(
         from: NodeId,
         m: RaftMessage.InstallSnapshot,
         meta: SnapshotMeta,
         bytes: ByteArray,
     ) {
-        // A snapshot at or below our applied frontier can only regress state — ack and ignore it.
-        // This is the etcd-style `<= committed` restore guard: Raft Fig 13 rule 6 (when our existing
-        // entry already covers the snapshot's last index/term, retain the suffix and *reply* — do NOT
-        // fall through to the rule-8 state-machine reset), plus §7's tolerance of retransmitted /
-        // out-of-order InstallSnapshot chunks (the paper's figure doesn't spell the `<= committed` case
-        // out explicitly). Without it a stale/duplicate snapshot below `snapshotIndex` hits the
-        // discard-whole branch (entryAt is null) and wipes the committed suffix (#1219); this also keeps
-        // the `Committed.Install` emit below reachable only when the snapshot genuinely advances the
-        // frontier, so a behind-commit retain-suffix snapshot never resets the state machine backward
-        // (#1220). `currentCommitIndex` is the strictly stronger bound — it covers both `<= snapshotIndex`
-        // and `<= commitIndex`, since `snapshotIndex <= currentCommitIndex` always holds. The ack is a
-        // safe no-op at the leader: `SnapshotSender.onAck` returns `NoTransfer` when there is no live
-        // transfer for this peer (the common case for a delayed duplicate), and it is byte-identical to
-        // the ack the normal finalize path sends below. `reset()` releases the fully-reassembled buffer
-        // (this path is reached only on `ChunkOutcome.Complete`, so `SnapshotReceiver` is holding the
-        // entire snapshot) — honoring the reset-on-every-Complete contract and avoiding a retained-bytes leak.
-        if (m.lastIncludedIndex <= state.currentCommitIndex) {
-            snapshotReceiver.reset()
-            send(from, RaftMessage.InstallSnapshotResponse(state.currentTerm, bytes.size.toLong(), echoedRound = m.round))
-            return
-        }
         // `meta` is the SnapshotReceiver.Complete outcome's meta — identical to the per-chunk meta the
         // receiver reassembled under (SnapshotMeta(m.lastIncludedIndex, m.lastIncludedTerm, m.config)),
         // so we reuse it here instead of rebuilding it from `m`.

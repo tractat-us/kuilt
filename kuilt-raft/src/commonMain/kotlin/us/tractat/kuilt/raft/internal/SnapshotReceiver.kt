@@ -129,6 +129,11 @@ internal class SnapshotReceiver(private val totalCeiling: Int) {
         incoming = null
     }
 
+    /** Clear the buffer if it is for the snapshot [meta], which this node no longer needs. */
+    fun forget(meta: SnapshotMeta) {
+        if (incoming?.meta == meta) incoming = null
+    }
+
     /** The engine's next action after a follower InstallSnapshot chunk. */
     sealed interface ChunkOutcome {
         /** Chunk did not fit — ack the offset we actually hold ([haveOffset]) so the leader resends from there. */
