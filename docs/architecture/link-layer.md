@@ -262,7 +262,8 @@ roster empty. Its setting, `EmptyRoster`, is what an empty roster means:
 |---|---|---|
 | `SaysNothing` | nothing changes | a hub's mesh, `RoomHubSeam` |
 | `Ends(reason)` | the seam is over when its last peer leaves, and not before anybody came | a peer mesh, which first [waits for frames that the app has still to read](nw-send.md#what-had-arrived-on-an-older-link-comes-first) |
-| `Waits` | `Weaving` until somebody comes, and again when the last one leaves | nobody yet. nw and Nearby's host take it as they move. |
+| `Waits` | `Weaving` until somebody comes, and again when the last one leaves | nobody yet. nw takes it as it moves. |
+| `WaitsThenEnds(reason)` | `Weaving` until somebody comes, and over when the last one leaves | nobody yet. Nearby takes it as it moves, and so keeps what it does today. |
 
 `TieredSeam` and `CompositeSeam` use its roster alone, since their state is that of what they wrap. `LinkSeam` needs none:
 its roster changes once, at the end. No lexical guard asks for it. In text, a seam's roster looks like any other
@@ -448,11 +449,11 @@ and 4 are 7 and 8, and 6 is 10. Step 5, pacing `NwSeam` where it stands, is drop
 
 | In `NwSeam` | Where it goes |
 |---|---|
-| `Weaving` while nobody is there, and again when the last peer leaves | `EmptyRoster.Waits`. Nearby's host needs it too. |
+| `Weaving` while nobody is there, and again when the last peer leaves | built, as `EmptyRoster.Waits` of a `fabricMesh`. Nearby's host takes `WaitsThenEnds`. |
 | a queue for each link, so that a broadcast does not wait for the slowest | built, as a queue for each peer, in the mesh and for every fabric |
 | unsent frames move to the link that replaces theirs, for up to 30 s | built. The queue is the peer's, so nothing moves. |
 | a stalled peer is refused for a while | built, in the mesh, from the second stall on |
-| the clock stands still while the path is out | built, from `LinkTraits.path`. nw's 10 s for one outage is a setting it still needs. |
+| the clock stands still while the path is out | built, from `LinkTraits.path`. nw's 10 s for one outage is `MeshLimits.pathBound`. |
 | dialling, redials, the listener, the dumps | `NwLoom` |
 
 Nothing there contradicts the layer. The queue was the largest piece, and the riskiest for the other meshes. So

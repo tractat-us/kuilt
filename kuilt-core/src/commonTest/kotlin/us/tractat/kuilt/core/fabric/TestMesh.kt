@@ -6,10 +6,13 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.withContext
+import us.tractat.kuilt.core.EmptyRoster
+import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.PeerId
 import kotlin.coroutines.CoroutineContext
@@ -50,8 +53,23 @@ internal suspend fun TestScope.testMesh(
     context: CoroutineContext = EmptyCoroutineContext,
 ): Mesh = buildMesh(
     selfId, connections, StandardTestDispatcher(testScheduler) + context, random, policy, admission,
-    latchTornWhenDrained = endsWithItsLastPeer, limits, onEvent, onLinkNotOpened = { _, _ -> }, testScheduler.timeSource,
-).also { mesh ->
+    whenEmpty = if (endsWithItsLastPeer) EmptyRoster.Ends(CloseReason.RemoteRequested) else EmptyRoster.SaysNothing, limits, onEvent, onLinkNotOpened = { _, _ -> }, testScheduler.timeSource,
+).also { closeWhenOver(it) }
+
+/** As [testMesh], for a [fabricMesh]. */
+internal fun TestScope.testFabricMesh(
+    selfId: PeerId,
+    fabric: StateFlow<FabricStanding>,
+    whenEmpty: EmptyRoster,
+    limits: MeshLimits = MeshLimits(),
+    policy: DeliveryPolicy = DeliveryPolicy.Reliable,
+    onEvent: (MeshEvent) -> Unit = {},
+): Mesh = buildFabricMesh(
+    selfId, fabric, whenEmpty, StandardTestDispatcher(testScheduler), Random(0), policy, LinkAdmission.AcceptAll,
+    limits, onEvent, testScheduler.timeSource,
+).also { closeWhenOver(it) }
+
+private fun TestScope.closeWhenOver(mesh: Mesh) {
     // Undispatched, so that it is there however early the test ends.
     backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) {
         try {

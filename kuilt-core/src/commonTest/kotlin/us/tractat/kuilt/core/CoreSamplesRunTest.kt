@@ -4,6 +4,7 @@ import kotlinx.coroutines.test.TestResult
 import us.tractat.kuilt.core.discovery.sampleDiscoveryRoster
 import us.tractat.kuilt.core.discovery.sampleDiscoveryRosterSourceFailure
 import us.tractat.kuilt.core.fabric.sampleDialAgain
+import us.tractat.kuilt.core.fabric.sampleFabricMesh
 import us.tractat.kuilt.core.fabric.sampleRedial
 import kotlin.test.Test
 
@@ -101,4 +102,7 @@ class CoreSamplesRunTest {
 
     @Test
     fun redialHolds(): TestResult = sampleRedial()
+
+    @Test
+    fun fabricMeshHolds(): TestResult = sampleFabricMesh()
 }

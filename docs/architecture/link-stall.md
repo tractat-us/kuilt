@@ -301,7 +301,7 @@ wrote the report itself, two ends with full windows would each wait for the othe
   link whose `LinkTraits.path` is watched. On WebRTC ICE says it: `disconnected` stops the clock, `connected` starts it again.
 - **A path that stays out ends the link after 30 s,** whether or not anything is on its way. A second outage has its own
   30 s. That is how long WebRTC goes on sending to a far end that does not answer (RFC 7675). `:kuilt-nw` gives 10 s,
-  its `wovenPathGrace`, and has to bring its own number when it moves here. A transport that knows that the path is gone
+  its `wovenPathGrace`, and brings that number as `MeshLimits.pathBound` when it moves here. A transport that knows that the path is gone
   for good says so sooner, through `LossSignalled`. WebRTC does for `failed` and `closed`.
 - **When it runs out, it tells the seam directly**. If the app has stopped collecting, the loop
   that feeds the inbox is waiting there, and would never see its link end. So the clock calls the seam,
