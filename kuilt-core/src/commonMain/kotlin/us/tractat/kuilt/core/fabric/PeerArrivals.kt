@@ -3,7 +3,6 @@ package us.tractat.kuilt.core.fabric
 import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -11,7 +10,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.PeerId
 import kotlin.time.Duration
@@ -25,13 +23,12 @@ import kotlin.time.Duration.Companion.milliseconds
  * app gets the frames of the first link only. **A link leaves the line when its reader is through with it** ([leave]),
  * and not when it is closed or lost: what had arrived on it is still to come.
  *
- * **The other links' frames are held,** up to [capacity] in all, and go to the app one at a time once their link is
+ * **The other links' frames are held,** up to [capacity] and [maxBytes] in all, or one larger frame, and go to the app one at a time once their link is
  * first. What arrives meanwhile goes behind them.
  *
- * **When the hold is full a link's reader waits,** and so its far end is told of no progress. A far end cuts a link that
- * shows none for its `stallBound`. So the hold takes one more frame after each [extraEvery], while the app goes on
- * ([AppInbox.awaitAppAfter]). An app that has stopped gets no such frame, and the far end finds out. While the hold is full only because a
- * link is still opening, that is at least every 300 ms: the app is not to blame then, and the far end's `stallBound` may be shorter than ours.
+ * **When the hold is full a link's reader waits,** and its far end is told now and then that the app goes on ([AppProgress.whileWaiting]). While the
+ * hold is full only because a link is still opening, it is told so every 300 ms: the app is not to blame then, and the far end's `stallBound` may be
+ * shorter than ours.
  *
  * **A link that is still opening may have been first.** The far end writes on a link once it has read our `Open` there, and this end learns
  * that only from the far end's `Open`. So as the first frame of a link is here, its frames are held until each link that is open to that doubt
@@ -47,7 +44,7 @@ import kotlin.time.Duration.Companion.milliseconds
  * Its methods are safe to call from several threads. Each link's frames come from its one reader.
  *
  * @param L the links, compared with `==`.
- * @param onFull called when the hold fills up, with the number of frames in it, and not again until it has been empty. Must not
+ * @param onFull called when the hold fills up, with the frames and the bytes in it, and not again until it has been empty. Must not
  *   suspend or throw.
  * @param openingWait how long the frames of a link wait at most for links that are still opening, from its first frame on.
  * @param onRefused the app's own [us.tractat.kuilt.core.DeliveryPolicy] refused a held frame of this link, with this failure.
@@ -56,11 +53,11 @@ import kotlin.time.Duration.Companion.milliseconds
 internal class PeerArrivals<L : Any>(
     private val peer: PeerId,
     private val capacity: Int,
-    private val extraEvery: Duration,
+    private val maxBytes: Long,
     private val inbox: AppInbox,
     private val scope: CoroutineScope,
     private val openingWait: Duration = Duration.ZERO,
-    private val onFull: (held: Int) -> Unit = {},
+    private val onFull: (frames: Int, bytes: Long) -> Unit = { _, _ -> },
     private val onRefused: (link: L, why: Exception) -> Unit = { _, _ -> },
     private val onEmpty: () -> Unit = {},
 ) {
@@ -83,6 +80,7 @@ internal class PeerArrivals<L : Any>(
     // All of these are guarded by [lock].
     private val line = mutableListOf<Place<L>>()
     private var held = 0
+    private var heldBytes = 0L
 
     /** [onFull] was called, and the hold has not been empty since. */
     private var full = false
@@ -162,11 +160,13 @@ internal class PeerArrivals<L : Any>(
         if (isEmpty) onEmpty()
     }
 
-    /** The next frame of [link]. Returns once the app or the hold has it. */
-    suspend fun take(link: L, frame: ByteArray) {
-        var extra = false
+    /**
+     * The next frame of [link]. Returns once the app or the hold has it, and calls [onAppGoesOn] now and then until then. It must not
+     * suspend, block or throw.
+     */
+    suspend fun take(link: L, frame: ByteArray, onAppGoesOn: () -> Unit = {}) {
         while (true) {
-            var filled = 0
+            var filled = 0 to 0L
             val toApp = lock.withLock {
                 val place = line.firstOrNull { it.link == link }
                 when {
@@ -174,51 +174,39 @@ internal class PeerArrivals<L : Any>(
                     // While the link is in line the frame has its place there, and after that nothing older is left.
                     place == null -> true
                     place === line[0] && !emptying -> true
-                    held < capacity || extra -> {
+                    holdHasRoom(frame.size) -> {
                         place.held.addLast(frame)
                         held++
+                        heldBytes += frame.size
                         return
                     }
                     else -> {
-                        if (!full) filled = held
+                        if (!full) filled = held to heldBytes
                         full = true
                         false
                     }
                 }
             }
-            if (toApp) return inbox.deliver(peer, frame)
-            if (filled > 0) onFull(filled)
-            extra = !roomWithin(link)
+            if (toApp) return inbox.deliver(peer, frame, onAppGoesOn)
+            if (filled.first > 0) onFull(filled.first, filled.second)
+            inbox.progress.whileWaiting(onAppGoesOn) { awaitRoom(link, frame.size, onAppGoesOn) }
         }
     }
 
-    /** Wait for room. Returns false once [extraEvery] has gone by without any, or less if a link is still opening, and the app goes on. */
-    private suspend fun roomWithin(link: L): Boolean {
-        val mark = inbox.deliveredSoFar
-        val short = minOf(extraEvery, EXTRA_WHILE_OPENING)
-        withTimeoutOrNull(short) { awaitRoom(link) }?.let { return true }
-        // An older link may be first as this begins, and one that is still opening a moment later.
-        withTimeoutOrNull(extraEvery - short) { changes.first { lock.withLock { hasRoom(link) || isOpeningFirst() } } }
-        if (lock.withLock { hasRoom(link) }) return true
-        return coroutineScope {
-            val room = launch { awaitRoom(link) }
-            val app = launch { inbox.awaitAppAfter(mark) }
-            select {
-                room.onJoin { true }
-                app.onJoin { false }
-            }.also {
-                room.cancel()
-                app.cancel()
-            }
+    private suspend fun awaitRoom(link: L, size: Int, onAppGoesOn: () -> Unit) {
+        while (true) {
+            changes.first { lock.withLock { hasRoom(link, size) || isOpeningFirst() } }
+            if (lock.withLock { hasRoom(link, size) }) return
+            // An older link may have been first as the wait began, and one that is still opening is now.
+            withTimeoutOrNull(SIGN_WHILE_OPENING) { changes.first { lock.withLock { hasRoom(link, size) || !isOpeningFirst() } } } ?: onAppGoesOn()
         }
-    }
-
-    private suspend fun awaitRoom(link: L) {
-        changes.first { lock.withLock { hasRoom(link) } }
     }
 
     /** MUST be called with [lock] held. */
-    private fun hasRoom(link: L): Boolean = held < capacity || (!emptying && line.firstOrNull()?.link == link)
+    private fun holdHasRoom(size: Int): Boolean = held == 0 || (held < capacity && heldBytes + size <= maxBytes)
+
+    /** MUST be called with [lock] held. */
+    private fun hasRoom(link: L, size: Int): Boolean = holdHasRoom(size) || (!emptying && line.firstOrNull()?.link == link)
 
     /** Whether all that is held waits for a link that is still opening. MUST be called with [lock] held. */
     private fun isOpeningFirst(): Boolean = !emptying && line.firstOrNull()?.let { it.link == null } == true
@@ -245,6 +233,7 @@ internal class PeerArrivals<L : Any>(
                     null
                 } else {
                     held--
+                    heldBytes -= frame.size
                     if (held == 0) full = false
                     changes.update { it + 1 }
                     checkNotNull(first.link) to frame
@@ -269,6 +258,7 @@ internal class PeerArrivals<L : Any>(
     private fun drop(link: L) {
         val place = line.firstOrNull { it.link == link } ?: return
         held -= place.held.size
+        heldBytes -= place.held.sumOf { it.size.toLong() }
         if (held == 0) full = false
         place.held.clear()
     }
@@ -280,5 +270,5 @@ internal class PeerArrivals<L : Any>(
  */
 internal const val MAX_WAITED_FOR = 16
 
-/** How often a hold that is full because a link is still opening takes one more frame, at least. */
-private val EXTRA_WHILE_OPENING = 300.milliseconds
+/** How often a far end whose frame waits only for a link that is still opening is told that the app goes on. */
+private val SIGN_WHILE_OPENING = 300.milliseconds

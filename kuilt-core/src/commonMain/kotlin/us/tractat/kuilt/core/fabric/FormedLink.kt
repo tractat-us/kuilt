@@ -109,6 +109,11 @@ internal class FormedLink private constructor(
     /** How much has come from the far end ([PacedConnection.arrived]), or `null` where the link is not paced here. */
     val arrived: Long? get() = (connection as? PacedConnection)?.arrived
 
+    /** Tell the far end that this end's app goes on, though its next frame has no room yet ([PacedConnection.appGoesOn]). A link that is not paced says nothing. */
+    fun appGoesOn() {
+        (connection as? PacedConnection)?.appGoesOn()
+    }
+
     /** Whether [awaitLost] can ever return. */
     val canTellLoss: Boolean get() = agreed.isNotEmpty() || transport != null
 

@@ -299,7 +299,7 @@ last is ignored.
 
 **The same count again** says that the program goes on, though it has not come to your next piece yet. A peer
 MAY send its last `Report` again while a message waits for its program, if the program has taken something
-since. It SHOULD leave a few seconds between two of them: kuilt will leave a third of its 10 seconds. A program that has
+since. It SHOULD leave a few seconds between two of them: kuilt leaves a third of its 10 seconds. A program that has
 stopped sends none.
 
 **The window.** Each piece counts for its payload and 64 bytes more, so a full one counts for 65,536.

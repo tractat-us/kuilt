@@ -74,7 +74,7 @@ class MeshLinkOrderTest {
     @Test
     fun aSlowAppKeepsEverybodyWhenALinkIsReplacedAndFramesAreSmall(): TestResult = slowApp(frameBytes = 100)
 
-    /** A full hold takes a frame now and then, so that the far end sees a report in time. How often goes by the limits. */
+    /** While the hold is full, the far end hears now and then that the app goes on. How often goes by the limits. */
     @Test
     fun aSlowAppKeepsEverybodyWhenTheStallBoundIsShort(): TestResult = slowApp(frameBytes = 100, MeshLimits(stallBound = 3.seconds))
 
@@ -98,7 +98,7 @@ class MeshLinkOrderTest {
         rig.close()
     }
 
-    /** A full hold still takes a frame now and then, but not for an app that has stopped. */
+    /** A far end that waits for a full hold hears that the app goes on, but not of an app that has stopped. */
     @Test
     fun anAppThatStopsIsFoundOutWithTheHoldFull(): TestResult = test {
         val rig = flood(frameBytes = 100)
@@ -119,7 +119,7 @@ class MeshLinkOrderTest {
             { assertEquals(emptyList(), kept, "rig: everybody is still there when the app stops") },
             {
                 val left = assertNotNull(rig.leftAt.firstOrNull { it.first == "a" }, "a never found out: ${rig.leftAt}").second - stopped
-                // One extra frame may still go in after the app's last, and its report after that.
+                // The far end may still hear once, up to a third of the bound after the app took its last frame.
                 assertTrue(left in 6_000..13_600, "a cut the link $left ms after the app stopped")
             },
         )
