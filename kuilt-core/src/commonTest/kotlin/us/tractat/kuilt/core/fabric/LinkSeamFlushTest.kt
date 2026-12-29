@@ -17,6 +17,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import us.tractat.kuilt.core.CloseReason
@@ -406,9 +407,9 @@ class LinkSeamFlushTest {
     private suspend fun TestScope.burstReadAfterTheConsumerSends(conn: FlushTestConnection): List<Int> {
         val seam = seamOver(conn)
         repeat(INBOUND_BURST) { index -> conn.arrives(byteArrayOf((index shr 8).toByte(), index.toByte())) }
-        testScheduler.advanceUntilIdle()
+        runCurrent()
         seam.broadcast(byteArrayOf(1))
-        testScheduler.advanceUntilIdle()
+        runCurrent()
         conn.remoteEnds()
         return seam.incoming.toList().map { swatch ->
             val head = swatch.toByteArray()

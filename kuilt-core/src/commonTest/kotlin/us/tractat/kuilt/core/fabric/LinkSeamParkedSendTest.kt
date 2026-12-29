@@ -26,15 +26,16 @@ class LinkSeamParkedSendTest {
     @Test
     fun theFarEndsCloseLetsThemGo() = runTest { sendsEndWhen { conn.ended.complete(Unit) } }
 
+    /** They are dropped, and do not throw: an app that answers each frame it reads is still to get to the far end's last (#3111). */
     @Test
-    fun aWriteThatFailsLetsThemGo() = runTest { sendsEndWhen { conn.writing.completeExceptionally(IllegalStateException("reset")) } }
+    fun aWriteThatFailsLetsThemGo() = runTest { sendsEndWhen(threw = null) { conn.writing.completeExceptionally(IllegalStateException("reset")) } }
 
     private class Rig(test: TestScope) {
         val conn = StuckConnection()
         val seam = identified(conn, PeerId("self"), PeerId("remote"), StandardTestDispatcher(test.testScheduler))
     }
 
-    private suspend fun TestScope.sendsEndWhen(end: suspend Rig.() -> Unit) {
+    private suspend fun TestScope.sendsEndWhen(threw: String? = "Seam for ${PeerId("self")} is closed", end: suspend Rig.() -> Unit) {
         val rig = Rig(this)
         // One is with the writer, and the outbox holds the rest.
         repeat(DeliveryPolicy.DEFAULT_CAPACITY) { rig.seam.broadcast(byteArrayOf(1)) }
@@ -49,11 +50,11 @@ class LinkSeamParkedSendTest {
         runCurrent()
         val after = parked.count { it.isActive }
         parked.filter { it.isActive }.forEach { it.cancel() }
-        val threw = parked.filterNot { it.isCancelled }.map { it.await().exceptionOrNull()?.message }.distinct()
+        val said = parked.filterNot { it.isCancelled }.map { it.await().exceptionOrNull()?.message }.distinct()
         assertAll(
             { assertEquals(43, before, "rig: they wait") },
             { assertEquals(0, after) },
-            { assertEquals(listOf<String?>("Seam for ${PeerId("self")} is closed"), threw, "a frame that was not sent is not reported as sent") },
+            { assertEquals(listOf(threw), said) },
         )
     }
 
