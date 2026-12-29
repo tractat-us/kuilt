@@ -2,15 +2,25 @@
 
 package us.tractat.kuilt.raft
 
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import us.tractat.kuilt.raft.internal.RaftMessage
+import us.tractat.kuilt.test.assertAll
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 private const val KIB = 1024
+private const val SLOWEST = 64 * KIB / 10
+
+/** Long enough for what a repeat would have put on the link behind the last entry to arrive, and be seen. */
+private val REST_OF_THE_LINK = 30.seconds
 
 /**
  * A node that is far behind catches up over a slow link, and the group keeps its leader meanwhile (#4833).
@@ -21,6 +31,7 @@ private const val KIB = 1024
 class SlowLinkCatchUpTest {
     private val v1 = NodeId("v1")
     private val v2 = NodeId("v2")
+    private val v3 = NodeId("v3")
 
     @Test
     fun aVoterFarBehindCatchesUpUnderOneLeader() = raftRunTest {
@@ -37,21 +48,169 @@ class SlowLinkCatchUpTest {
         sim.checkInvariants()
     }
 
+    /** The slowest pace a link promises with both ends sending (`link-stall.md`): 64 KiB in each 10 s. */
+    @Test
+    fun atTheSlowestPaceALinkPromisesTheVoterHearsItsLeaderInTime() = raftRunTest {
+        val sim = slowGroup(config = patient())
+        sim.slowLinkTo(v2)
+        fill(sim, entries = 256, bytes = KIB, on = listOf(v1))
+        val leaders = leadersOf(sim)
+        val heard = mutableListOf<Long>()
+        sim.network.arrived = { if (it.to == v2) heard += testScheduler.currentTime }
+
+        sim.awaitCommit(257, within = 120.seconds)
+
+        val silence = heard.zipWithNext { a, b -> (b - a).milliseconds }.max()
+        assertAll(
+            { assertEquals(listOf(v1), leaders, "one leader, which stays") },
+            { assertTrue(silence < patient().electionTimeoutMin, "the voter heard nothing for $silence") },
+        )
+    }
+
+    /** Ten heartbeats and more pass while a batch is on its way. None of them may put the same entries on the link again. */
+    @Test
+    fun eachEntryGoesOverTheLinkOnce() = raftRunTest {
+        val sim = slowGroup(config = patient(heartbeat = 0.2.seconds))
+        sim.slowLinkTo(v2)
+        fill(sim, entries = 64, bytes = KIB, on = listOf(v1))
+        val carried = sim.entriesArrivingAt(v2)
+
+        sim.awaitCommit(65, within = 120.seconds)
+        delay(REST_OF_THE_LINK)
+
+        assertEquals((1L..64L).toList(), carried.filter { it <= 64 })
+    }
+
+    @Test
+    fun aLearnerFarBehindCatchesUpTheSameWay() = raftRunTest {
+        val config = patient(heartbeat = 0.2.seconds)
+        val sim = RaftSimulation(listOf(v1, v2), this, backgroundScope) { _, transport, storage, scope ->
+            scope.raftNode(ClusterConfig(voters = setOf(v1), learners = setOf(v2)), transport, storage, config)
+        }
+        sim.slowLinkTo(v2)
+        fill(sim, entries = 64, bytes = KIB, on = listOf(v1))
+        val carried = sim.entriesArrivingAt(v2)
+
+        sim.awaitCommit(65, within = 120.seconds)
+        delay(REST_OF_THE_LINK)
+
+        assertEquals((1L..64L).toList(), carried.filter { it <= 64 })
+        assertContentEquals(sim.appliedState(v1), sim.appliedState(v2))
+    }
+
+    /** The leader has sent to this node before, and entries were still on their way to it when it went. */
+    @Test
+    fun aVoterThatComesBackCatchesUpTheSameWay() = raftRunTest {
+        val sim = slowGroup(config = patient(heartbeat = 0.2.seconds), n = 3)
+        val leader = sim.awaitLeader(within = 30.seconds)
+        val leaderId = sim.idOf(leader)
+        val away = sim.nodeIds.first { it != leaderId }
+        sim.awaitCommit(1)
+        sim.slowLinkTo(away)
+        val leaders = leadersOf(sim)
+        sim.partitionOff(away)
+        sim.crash(away)
+        repeat(64) { leader.propose(ByteArray(KIB) { _ -> it.toByte() }) }
+        val carried = sim.entriesArrivingAt(away)
+
+        sim.heal()
+        sim.restart(away)
+        sim.awaitCommit(65, within = 120.seconds)
+        delay(REST_OF_THE_LINK)
+
+        assertAll(
+            { assertEquals((2L..65L).toList(), carried) },
+            { assertEquals(listOf(leaderId), leaders, "one leader, which stays") },
+        )
+        assertContentEquals(sim.appliedState(leaderId), sim.appliedState(away))
+    }
+
+    @Test
+    fun aHealthyVoterBesideTheSlowOneGetsItsEntriesAtOnce() = raftRunTest {
+        val sim = slowGroup(config = patient(), n = 3)
+        fill(sim, entries = 256, bytes = KIB, on = listOf(v1, v2))
+        sim.slowLinkTo(v3)
+        val leader = sim.awaitLeader(within = 30.seconds)
+        val healthy = listOf(v1, v2).single { it != sim.idOf(leader) }
+
+        val took = (1..20).map {
+            val start = testScheduler.currentTime
+            val entry = leader.propose(ByteArray(KIB))
+            sim.awaitTrue("the healthy voter has ${entry.index}") { sim.nodes.getValue(healthy).commitIndex.value >= entry.index - 1 }
+            delay(0.5.seconds)
+            testScheduler.currentTime - start - 500
+        }
+
+        assertAll(
+            { assertTrue(sim.nodes.getValue(v3).commitIndex.value < 257, "rig: v3 is still behind") },
+            { assertTrue(took.max() <= 2, "milliseconds until the healthy voter had each entry: $took") },
+        )
+    }
+
+    /** An entry goes whole, whatever its size, and it holds up nothing behind it. */
+    @Test
+    fun anEntryLargerThanABatchGoesAlone() = raftRunTest {
+        val sim = slowGroup(config = patient())
+        fill(sim, entries = 5, bytes = KIB, on = listOf(v1)) { if (it == 3L) 100 * KIB else KIB }
+        sim.network.recording = true
+
+        sim.awaitCommit(6, within = 30.seconds)
+
+        val batches = sim.network.sent.filter { it.to == v2 }.map { s -> s.entries().map { it.index } }
+        assertTrue(listOf(3L) in batches, "batches: $batches")
+        assertContentEquals(sim.appliedState(v1), sim.appliedState(v2))
+    }
+
+    /** A batch can go down with a link that is replaced. The leader is not told, and has to send it again. */
+    @Test
+    fun aLostBatchIsSentAgain() = raftRunTest {
+        val sim = slowGroup(config = patient())
+        fill(sim, entries = 64, bytes = KIB, on = listOf(v1))
+        val leaders = leadersOf(sim)
+        var lost = 0
+        sim.network.loses = { s -> (s.to == v2 && s.entries().any { it.index == 40L } && lost < 2).also { if (it) lost++ } }
+
+        sim.awaitCommit(65, within = 30.seconds)
+
+        assertAll(
+            { assertEquals(2, lost, "rig: the batch was lost twice") },
+            { assertEquals(listOf(v1), leaders, "one leader, which stays") },
+        )
+        assertContentEquals(sim.appliedState(v1), sim.appliedState(v2))
+    }
+
     /** Timings for a slow link: two heartbeats and more within the shortest election timeout. */
-    private fun patient() = RaftConfig(
+    private fun patient(heartbeat: Duration = 2.seconds) = RaftConfig(
         electionTimeoutMin = 5.seconds,
         electionTimeoutMax = 8.seconds,
-        heartbeatInterval = 2.seconds,
+        heartbeatInterval = heartbeat,
         expectVirtualTime = true,
         random = Random(RAFT_TEST_SEED),
     )
 
-    private fun TestScope.slowGroup(config: RaftConfig, maxPayloadBytes: Int? = null) =
-        raftSim(this, backgroundScope, n = 2, config = config, maxPayloadBytes = maxPayloadBytes)
+    private fun TestScope.slowGroup(config: RaftConfig, maxPayloadBytes: Int? = null, n: Int = 2) =
+        raftSim(this, backgroundScope, n = n, config = config, maxPayloadBytes = maxPayloadBytes)
+
+    private fun RaftSimulation.idOf(node: RaftNode) = nodes.entries.first { it.value === node }.key
+
+    /** Every link to and from [node] at the slowest pace a link promises. */
+    private fun RaftSimulation.slowLinkTo(node: NodeId) = nodeIds.filter { it != node }.forEach {
+        network.setLinkPace(it, node, SLOWEST)
+        network.setLinkPace(node, it, SLOWEST)
+    }
+
+    /** The index of each entry that comes out of a link to [node], in order, each as often as it comes. */
+    private fun RaftSimulation.entriesArrivingAt(node: NodeId): List<Long> {
+        val indices = mutableListOf<Long>()
+        network.arrived = { s -> if (s.to == node) indices += s.entries().map { it.index } }
+        return indices
+    }
+
+    private fun InMemoryRaftNetwork.Sent.entries(): List<LogEntry> = (message as? RaftMessage.AppendEntries)?.entries.orEmpty()
 
     /** Gives the nodes [on] a log of term 1. Call it before anything suspends: the nodes read their storage when they first run. */
-    private suspend fun fill(sim: RaftSimulation, entries: Int, bytes: Int, on: List<NodeId>) {
-        val log = (1L..entries).map { LogEntry(it, term = 1L, command = ByteArray(bytes) { _ -> it.toByte() }) }
+    private suspend fun fill(sim: RaftSimulation, entries: Int, bytes: Int, on: List<NodeId>, sizeOf: (Long) -> Int = { bytes }) {
+        val log = (1L..entries).map { LogEntry(it, term = 1L, command = ByteArray(sizeOf(it)) { _ -> it.toByte() }) }
         sim.nodeIds.forEach { sim.storages.getValue(it).saveTerm(1L) }
         on.forEach { sim.storages.getValue(it).appendEntries(log) }
     }

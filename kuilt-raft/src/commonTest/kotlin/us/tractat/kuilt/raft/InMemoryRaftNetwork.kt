@@ -104,6 +104,9 @@ class InMemoryRaftNetwork(
     /** Says of each message, as it is sent, whether the network loses it. It is still in [sent]. */
     internal var loses: ((Sent) -> Boolean)? = null
 
+    /** Told of each message as it comes out of a link with a pace. */
+    internal var arrived: (Sent) -> Unit = {}
+
     fun transport(id: NodeId): RaftTransport {
         val ch = Channel<RaftEnvelope>(Channel.UNLIMITED)
         channels[id] = ch
@@ -168,7 +171,10 @@ class InMemoryRaftNetwork(
      */
     fun setLinkPace(from: NodeId, to: NodeId, bytesPerSecond: Int, window: Int = 256 * 1024) {
         val scope = checkNotNull(deliveryScope) { "setLinkPace requires a deliveryScope" }
-        paced[from to to] = PacedLink(bytesPerSecond, window) { channels[to]?.send(it) }.also { scope.launch { it.carry() } }
+        paced[from to to] = PacedLink(bytesPerSecond, window) {
+            arrived(Sent(from, to, raftCbor.decodeFromByteArray(RaftMessage.serializer(), it.bytes)))
+            channels[to]?.send(it)
+        }.also { scope.launch { it.carry() } }
     }
 
     /**
