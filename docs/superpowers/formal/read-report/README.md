@@ -88,8 +88,9 @@ So what bounds the sender's wait bounds theirs.
 
 ## Results (2026-12-26, TLC 2.19 from tla2tools v1.7.4)
 
-`expected.txt` has every verdict, 104 rows: the 57 of the earlier passes, run again on the model with
-sizes, and 47 new ones. All ran to the end inside the limit of 600 s, and all matched.
+`expected.txt` has every verdict, 123 rows: the 57 of the earlier passes, run again on the model with
+sizes, 47 more, and 19 of 2026-12-29 for the repeated report. The whole matrix ran again that day, with the repeat in the
+model, and all matched. `windowCredit slowDeaf` has 32 million states or more. Under load it can need longer than the limit of 600 s.
 
 | Rule | A slow reader, one way | Both ends flood | A slow network | The far end freezes | Its app goes deaf | It lies |
 |---|---|---|---|---|---|---|
