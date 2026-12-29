@@ -1029,6 +1029,8 @@ public abstract class RaftStorageConformanceSuite {
      * | `saveSnapshot` drops `meta.config` | [snapshotConfig_roundTrips], [theSnapshotConfigSurvivesAReopen], [snapshotWithEmptyState_isStillASnapshot] | **none** |
      * | `saveSnapshot` keeps the FIRST snapshot | [saveSnapshot_overwritesThePriorSnapshotWhole] — 5 arms, same-handle and restart | **none** |
      * | `saveSnapshot` stores nothing when `state` is empty | [snapshotWithEmptyState_isStillASnapshot] | **none** |
+     * | `appendEntries` drops `needs` (#4572) | the same two log properties | **none** |
+     * | `saveSnapshot` drops `meta.needs` (#4572) | [snapshotConfig_roundTrips], [theSnapshotConfigSurvivesAReopen] | **none** |
      * | `reopen` drops the entries' internal fields | [logEntryInternalFields_surviveAReopen] **only** | **none** |
      * | `reopen` drops `meta.config` | [theSnapshotConfigSurvivesAReopen] **only** | **none** |
      * | write-through cache whose restart-side read has no `ORDER BY … DESC` | [saveSnapshot_overwritesThePriorSnapshotWhole] — the **2 restart arms only** | **none** |

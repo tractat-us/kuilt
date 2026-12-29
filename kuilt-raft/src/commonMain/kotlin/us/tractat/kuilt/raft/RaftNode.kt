@@ -179,6 +179,8 @@ public interface RaftNode {
      *
      * It is `false` until the node has read its storage. It can go back to `false` without an update, if the entry was not committed and another leader drops
      * it.
+     *
+     * @sample us.tractat.kuilt.raft.sampleNeedsUpdate
      */
     public val needsUpdate: StateFlow<Boolean>
 
@@ -245,7 +247,10 @@ public interface RaftNode {
      */
     public val snapshots: MutableStateFlow<Snapshot?>
 
-    /** The `lastIncludedIndex` of the most recent compaction, or `0` if nothing has been compacted. */
+    /**
+     * The `lastIncludedIndex` of the most recent compaction, or `0` if nothing has been compacted. It is above [commitIndex] while the
+     * node holds a snapshot that it is too old to read. See [needsUpdate].
+     */
     public val compactionFloor: StateFlow<Long>
 
     /**

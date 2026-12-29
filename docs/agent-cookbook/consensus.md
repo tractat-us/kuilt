@@ -328,3 +328,23 @@ try {
     // It is away, or still reading a long log. The group goes on without its vote. Try again later.
 }
 ```
+
+## A log from a newer kuilt
+
+**Intent:** tell the user to update when the others run a newer version of your app, and this one can no longer follow what they agreed.
+**Primitive:** `RaftNode.needsUpdate` (`:kuilt-raft`), and `ClusterClient.needsUpdate` for a client of a cluster.
+
+Without it the app only goes quiet. `committed` stops before the first entry that this kuilt cannot read, `commitIndex` stops there too, and
+`propose` fails at once with `LogNeedsUpdateException`. Don't retry that one, and don't wipe the storage: the node keeps every entry,
+and the updated app gets them all.
+
+It is about kuilt's own format. An action of your app that an older version of it cannot read is for your app to notice.
+
+<!-- verbatim from kuilt-raft/src/commonSamples/kotlin/us/tractat/kuilt/raft/RaftSamples.kt#sampleNeedsUpdate -->
+```kotlin
+// Beside the loop that applies `committed`, which goes quiet at the first entry this kuilt cannot read.
+node.needsUpdate.first { it }
+askForUpdate()
+```
+
+In a test, `FakeRaftNode.setNeedsUpdate(true)` plays it.

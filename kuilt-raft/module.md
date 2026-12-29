@@ -82,14 +82,30 @@ consensus starts. For example, fold a protocol or app version into what peers mu
 to meet at all, such as the session name they advertise, or exchange it in your own hello
 and reject a mismatch before starting a `GameSession` or `ClusterClient`.
 
-The format last changed in #2160, first released after v0.7.3. Opaque payloads became
-compact byte strings, and every message type got a short tag. The tags only ever change
+The format last changed for 0.8 (#4572). An entry, a snapshot and a forwarded proposal can now
+say what their reader has to know, and an older build would skip that and hand its app
+something it cannot read. So every message type got a new tag. It changed once before, in #2160
+after v0.7.3, when opaque payloads became compact byte strings. The tags only ever change
 together, so a mixed group refuses every message rather than exchanging some — votes, say —
 and failing on the rest, which would let it elect leaders it can never use.
 
-Snapshot builds need care: they are numbered `0.7.0-dev.N`, which sorts **below** v0.7.3, so
-the version rule above cannot be read off a snapshot's number. Any snapshot built from #2160
-onward speaks the new format, whatever it is called.
+What a node has **stored** stays readable. `DurableStoreRaftStorage` opens the log and the
+snapshot of an older build, and writes them in the new form from then on. The way back is
+closed: an older build refuses that form with a `CorruptDurableStateException` that names the
+version.
+
+Snapshot builds need care: the version rule above cannot be read off a snapshot's number. Any
+snapshot built before #4931 speaks an older format, whatever it is called.
+
+## When the log holds something newer
+
+A later kuilt may one day write an entry that this one cannot read. The node keeps it, passes it on
+and votes as before, but gives your app nothing from there on, and `propose` fails with
+`LogNeedsUpdateException`. `RaftNode.needsUpdate` turns `true`: ask the user for an update then.
+Once your app runs the newer kuilt over the same storage, it gets everything it missed.
+
+A `RaftStorage` of your own has to store `LogEntry.needs` and `SnapshotMeta.needs`. Without them a
+restart forgets that the entry is too new. `RaftStorageConformanceSuite` checks both.
 
 ## Proposing from any peer
 

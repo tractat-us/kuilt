@@ -5,6 +5,8 @@ import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /**
  * Runs every `@sample` in `:kuilt-raft`. Mirrors `StoreSamplesRunTest`.
@@ -48,5 +50,18 @@ class RaftSamplesRunTest {
         sampleAddAVoter(leader, joiner = b)
         sampleAddAVoter(leader, joiner = c)
         assertEquals(ClusterConfig(setOf(a, b), setOf(c)), leader.membership.value, "b is a voter, and c, which is away, is not")
+    }
+
+    @Test
+    fun needsUpdateHolds(): TestResult = raftRunTest {
+        val self = NodeId("a")
+        val storage = InMemoryRaftStorage()
+        storage.saveTermAndVotedFor(1, self)
+        storage.appendEntries(listOf(LogEntry(index = 1, term = 1, command = byteArrayOf(1), needs = 1)))
+        val node = backgroundScope.raftNode(ClusterConfig(setOf(self)), NoPeerRaftTransport(self), storage, fastRaftConfig())
+        var asked = false
+        assertFalse(node.needsUpdate.value, "not before it has read its storage")
+        sampleNeedsUpdate(node) { asked = true }
+        assertTrue(asked)
     }
 }

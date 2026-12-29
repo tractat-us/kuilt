@@ -115,6 +115,8 @@ abstract interface us.tractat.kuilt.raft/RaftNode { // us.tractat.kuilt.raft/Raf
         abstract fun <get-leader>(): kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.raft/NodeId?> // us.tractat.kuilt.raft/RaftNode.leader.<get-leader>|<get-leader>(){}[0]
     abstract val membership // us.tractat.kuilt.raft/RaftNode.membership|{}membership[0]
         abstract fun <get-membership>(): kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.raft/ClusterConfig> // us.tractat.kuilt.raft/RaftNode.membership.<get-membership>|<get-membership>(){}[0]
+    abstract val needsUpdate // us.tractat.kuilt.raft/RaftNode.needsUpdate|{}needsUpdate[0]
+        abstract fun <get-needsUpdate>(): kotlinx.coroutines.flow/StateFlow<kotlin/Boolean> // us.tractat.kuilt.raft/RaftNode.needsUpdate.<get-needsUpdate>|<get-needsUpdate>(){}[0]
     abstract val role // us.tractat.kuilt.raft/RaftNode.role|{}role[0]
         abstract fun <get-role>(): kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.raft/RaftRole> // us.tractat.kuilt.raft/RaftNode.role.<get-role>|<get-role>(){}[0]
     abstract val snapshots // us.tractat.kuilt.raft/RaftNode.snapshots|{}snapshots[0]
@@ -1187,7 +1189,7 @@ final class us.tractat.kuilt.raft/LeadershipTransferException : kotlin/Exception
 }
 
 final class us.tractat.kuilt.raft/LogEntry { // us.tractat.kuilt.raft/LogEntry|null[0]
-    constructor <init>(kotlin/Long, kotlin/Long, kotlin/ByteArray, kotlin/Boolean = ..., us.tractat.kuilt.raft/ConfigPayload? = ..., us.tractat.kuilt.raft/DedupKey? = ...) // us.tractat.kuilt.raft/LogEntry.<init>|<init>(kotlin.Long;kotlin.Long;kotlin.ByteArray;kotlin.Boolean;us.tractat.kuilt.raft.ConfigPayload?;us.tractat.kuilt.raft.DedupKey?){}[0]
+    constructor <init>(kotlin/Long, kotlin/Long, kotlin/ByteArray, kotlin/Boolean = ..., us.tractat.kuilt.raft/ConfigPayload? = ..., us.tractat.kuilt.raft/DedupKey? = ..., kotlin/Int = ...) // us.tractat.kuilt.raft/LogEntry.<init>|<init>(kotlin.Long;kotlin.Long;kotlin.ByteArray;kotlin.Boolean;us.tractat.kuilt.raft.ConfigPayload?;us.tractat.kuilt.raft.DedupKey?;kotlin.Int){}[0]
 
     final val command // us.tractat.kuilt.raft/LogEntry.command|{}command[0]
         final fun <get-command>(): kotlin/ByteArray // us.tractat.kuilt.raft/LogEntry.command.<get-command>|<get-command>(){}[0]
@@ -1199,6 +1201,8 @@ final class us.tractat.kuilt.raft/LogEntry { // us.tractat.kuilt.raft/LogEntry|n
         final fun <get-index>(): kotlin/Long // us.tractat.kuilt.raft/LogEntry.index.<get-index>|<get-index>(){}[0]
     final val isNoOp // us.tractat.kuilt.raft/LogEntry.isNoOp|{}isNoOp[0]
         final fun <get-isNoOp>(): kotlin/Boolean // us.tractat.kuilt.raft/LogEntry.isNoOp.<get-isNoOp>|<get-isNoOp>(){}[0]
+    final val needs // us.tractat.kuilt.raft/LogEntry.needs|{}needs[0]
+        final fun <get-needs>(): kotlin/Int // us.tractat.kuilt.raft/LogEntry.needs.<get-needs>|<get-needs>(){}[0]
     final val term // us.tractat.kuilt.raft/LogEntry.term|{}term[0]
         final fun <get-term>(): kotlin/Long // us.tractat.kuilt.raft/LogEntry.term.<get-term>|<get-term>(){}[0]
 
@@ -1208,7 +1212,8 @@ final class us.tractat.kuilt.raft/LogEntry { // us.tractat.kuilt.raft/LogEntry|n
     final fun component4(): kotlin/Boolean // us.tractat.kuilt.raft/LogEntry.component4|component4(){}[0]
     final fun component5(): us.tractat.kuilt.raft/ConfigPayload? // us.tractat.kuilt.raft/LogEntry.component5|component5(){}[0]
     final fun component6(): us.tractat.kuilt.raft/DedupKey? // us.tractat.kuilt.raft/LogEntry.component6|component6(){}[0]
-    final fun copy(kotlin/Long = ..., kotlin/Long = ..., kotlin/ByteArray = ..., kotlin/Boolean = ..., us.tractat.kuilt.raft/ConfigPayload? = ..., us.tractat.kuilt.raft/DedupKey? = ...): us.tractat.kuilt.raft/LogEntry // us.tractat.kuilt.raft/LogEntry.copy|copy(kotlin.Long;kotlin.Long;kotlin.ByteArray;kotlin.Boolean;us.tractat.kuilt.raft.ConfigPayload?;us.tractat.kuilt.raft.DedupKey?){}[0]
+    final fun component7(): kotlin/Int // us.tractat.kuilt.raft/LogEntry.component7|component7(){}[0]
+    final fun copy(kotlin/Long = ..., kotlin/Long = ..., kotlin/ByteArray = ..., kotlin/Boolean = ..., us.tractat.kuilt.raft/ConfigPayload? = ..., us.tractat.kuilt.raft/DedupKey? = ..., kotlin/Int = ...): us.tractat.kuilt.raft/LogEntry // us.tractat.kuilt.raft/LogEntry.copy|copy(kotlin.Long;kotlin.Long;kotlin.ByteArray;kotlin.Boolean;us.tractat.kuilt.raft.ConfigPayload?;us.tractat.kuilt.raft.DedupKey?;kotlin.Int){}[0]
     final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.raft/LogEntry.equals|equals(kotlin.Any?){}[0]
     final fun hashCode(): kotlin/Int // us.tractat.kuilt.raft/LogEntry.hashCode|hashCode(){}[0]
     final fun toString(): kotlin/String // us.tractat.kuilt.raft/LogEntry.toString|toString(){}[0]
@@ -1225,6 +1230,10 @@ final class us.tractat.kuilt.raft/LogEntry { // us.tractat.kuilt.raft/LogEntry|n
     final object Companion { // us.tractat.kuilt.raft/LogEntry.Companion|null[0]
         final fun serializer(): kotlinx.serialization/KSerializer<us.tractat.kuilt.raft/LogEntry> // us.tractat.kuilt.raft/LogEntry.Companion.serializer|serializer(){}[0]
     }
+}
+
+final class us.tractat.kuilt.raft/LogNeedsUpdateException : kotlin/Exception { // us.tractat.kuilt.raft/LogNeedsUpdateException|null[0]
+    constructor <init>(kotlin/String = ...) // us.tractat.kuilt.raft/LogNeedsUpdateException.<init>|<init>(kotlin.String){}[0]
 }
 
 final class us.tractat.kuilt.raft/MembershipChangeInProgressException : kotlin/Exception { // us.tractat.kuilt.raft/MembershipChangeInProgressException|null[0]
@@ -1341,7 +1350,7 @@ final class us.tractat.kuilt.raft/Snapshot { // us.tractat.kuilt.raft/Snapshot|n
 }
 
 final class us.tractat.kuilt.raft/SnapshotMeta { // us.tractat.kuilt.raft/SnapshotMeta|null[0]
-    constructor <init>(kotlin/Long, kotlin/Long, us.tractat.kuilt.raft/ConfigPayload? = ...) // us.tractat.kuilt.raft/SnapshotMeta.<init>|<init>(kotlin.Long;kotlin.Long;us.tractat.kuilt.raft.ConfigPayload?){}[0]
+    constructor <init>(kotlin/Long, kotlin/Long, us.tractat.kuilt.raft/ConfigPayload? = ..., kotlin/Int = ...) // us.tractat.kuilt.raft/SnapshotMeta.<init>|<init>(kotlin.Long;kotlin.Long;us.tractat.kuilt.raft.ConfigPayload?;kotlin.Int){}[0]
 
     final val config // us.tractat.kuilt.raft/SnapshotMeta.config|{}config[0]
         final fun <get-config>(): us.tractat.kuilt.raft/ConfigPayload? // us.tractat.kuilt.raft/SnapshotMeta.config.<get-config>|<get-config>(){}[0]
@@ -1349,11 +1358,14 @@ final class us.tractat.kuilt.raft/SnapshotMeta { // us.tractat.kuilt.raft/Snapsh
         final fun <get-lastIncludedIndex>(): kotlin/Long // us.tractat.kuilt.raft/SnapshotMeta.lastIncludedIndex.<get-lastIncludedIndex>|<get-lastIncludedIndex>(){}[0]
     final val lastIncludedTerm // us.tractat.kuilt.raft/SnapshotMeta.lastIncludedTerm|{}lastIncludedTerm[0]
         final fun <get-lastIncludedTerm>(): kotlin/Long // us.tractat.kuilt.raft/SnapshotMeta.lastIncludedTerm.<get-lastIncludedTerm>|<get-lastIncludedTerm>(){}[0]
+    final val needs // us.tractat.kuilt.raft/SnapshotMeta.needs|{}needs[0]
+        final fun <get-needs>(): kotlin/Int // us.tractat.kuilt.raft/SnapshotMeta.needs.<get-needs>|<get-needs>(){}[0]
 
     final fun component1(): kotlin/Long // us.tractat.kuilt.raft/SnapshotMeta.component1|component1(){}[0]
     final fun component2(): kotlin/Long // us.tractat.kuilt.raft/SnapshotMeta.component2|component2(){}[0]
     final fun component3(): us.tractat.kuilt.raft/ConfigPayload? // us.tractat.kuilt.raft/SnapshotMeta.component3|component3(){}[0]
-    final fun copy(kotlin/Long = ..., kotlin/Long = ..., us.tractat.kuilt.raft/ConfigPayload? = ...): us.tractat.kuilt.raft/SnapshotMeta // us.tractat.kuilt.raft/SnapshotMeta.copy|copy(kotlin.Long;kotlin.Long;us.tractat.kuilt.raft.ConfigPayload?){}[0]
+    final fun component4(): kotlin/Int // us.tractat.kuilt.raft/SnapshotMeta.component4|component4(){}[0]
+    final fun copy(kotlin/Long = ..., kotlin/Long = ..., us.tractat.kuilt.raft/ConfigPayload? = ..., kotlin/Int = ...): us.tractat.kuilt.raft/SnapshotMeta // us.tractat.kuilt.raft/SnapshotMeta.copy|copy(kotlin.Long;kotlin.Long;us.tractat.kuilt.raft.ConfigPayload?;kotlin.Int){}[0]
     final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.raft/SnapshotMeta.equals|equals(kotlin.Any?){}[0]
     final fun hashCode(): kotlin/Int // us.tractat.kuilt.raft/SnapshotMeta.hashCode|hashCode(){}[0]
     final fun toString(): kotlin/String // us.tractat.kuilt.raft/SnapshotMeta.toString|toString(){}[0]
