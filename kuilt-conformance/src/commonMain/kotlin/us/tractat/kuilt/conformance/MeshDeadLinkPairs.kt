@@ -83,9 +83,17 @@ private class MeshPair(
 
     override suspend fun die() = first.die()
 
+    override suspend fun dieUnnoticed() = first.dieUnnoticed()
+
     override suspend fun dialAgain() {
         val (near, far) = links()
         join(near, far)
+    }
+
+    override suspend fun redialInDoubt(): Unit = coroutineScope {
+        val (near, far) = links()
+        launch { asleepMesh.addLink(far) }
+        awakeMesh.addLink(near, redialOf = asleepMesh.selfId)
     }
 
     private suspend fun join(near: Connection, far: Connection): Unit = coroutineScope {

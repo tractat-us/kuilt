@@ -1,6 +1,7 @@
 package us.tractat.kuilt.conformance
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
@@ -34,6 +35,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -586,10 +588,10 @@ public abstract class MeshConformanceSuite {
         when (val declared = deadLink()) {
             is DeadLink.NeverTwoLinks, is DeadLink.CannotStage -> Unit
             is DeadLink.LetsThePeerBack -> assertAll(
-                *deadLinkRuns(declared.rig).map { run -> { assertEquals(null, run.wrong, "$run") } }.toTypedArray(),
+                *afterOneEndNoticed(declared.rig).map { run -> { assertEquals(null, run.wrong, "$run") } }.toTypedArray(),
             )
             is DeadLink.KeepsThePeerOut -> assertAll(
-                *deadLinkRuns(declared.rig).map { run ->
+                *afterOneEndNoticed(declared.rig).map { run ->
                     {
                         val expected = if (run.favours == Favours.THE_OLDER_LINK) NEVER_BACK else null
                         assertEquals(expected, run.wrong, "not what the harness declares: $run")
@@ -599,29 +601,94 @@ public abstract class MeshConformanceSuite {
         }
     }
 
+    /**
+     * A link is dead and neither end has noticed, as when a phone has changed networks. Whoever dials says that it doubts the old link. The
+     * new one has to win at both ends whichever way the draw goes. Neither end may ever miss the other in [Seam.peers], and
+     * each frame sent from then on arrives once, in order.
+     *
+     * It runs with the other end silent, and sending all the time. See [RedialInDoubt] for what a fabric that falls short declares.
+     */
+    @Test
+    public fun aLinkThatNeitherEndKnowsIsDead(): TestResult =
+        runTest(timeout = TEST_WEDGE_BACKSTOP) { runALinkThatNeitherEndKnowsIsDead() }
+
+    internal suspend fun runALinkThatNeitherEndKnowsIsDead() {
+        val rig = when (val declared = deadLink()) {
+            is DeadLink.NeverTwoLinks, is DeadLink.CannotStage -> return
+            is DeadLink.LetsThePeerBack -> declared.rig
+            is DeadLink.KeepsThePeerOut -> declared.rig
+        }
+        val runs = deadLinkRuns(rig) { favours, comesBack, talking -> redialInDoubtRun(rig, favours, comesBack, talking) }
+        assertAll(
+            *runs.map { run ->
+                {
+                    val isLeftToTheDraw = rig.inDoubt is RedialInDoubt.LeftToTheDraw && run.favours == Favours.THE_OLDER_LINK
+                    if (isLeftToTheDraw) assertTrue(run.wrong != null, "better than the harness declares: $run") else assertNull(run.wrong, "$run")
+                }
+            }.toTypedArray(),
+        )
+    }
+
+    private suspend fun redialInDoubtRun(rig: DeadLinkRig, favours: Favours, comesBack: MeshReturn, talking: Boolean): DeadLinkRun =
+        onDeadLinkPair(rig, favours, comesBack, talking) { pair, atAsleep, readers ->
+            val changes = MutableStateFlow(emptyList<Set<PeerId>>())
+            readers += listOf(pair.awake, pair.asleep).map { seam ->
+                launch(start = CoroutineStart.UNDISPATCHED) { seam.peers.drop(1).collect { now -> changes.update { it + listOf(now) } } }
+            }
+            val atAwake = reading(pair.awake).also { readers += it.job }
+            pair.dieUnnoticed()
+            delay(rig.step)
+            assertEquals(emptyList(), changes.value, "rig: an end found out")
+            pair.redialInDoubt()
+            delay(rig.step)
+            val wrong = if (changes.value.isNotEmpty()) "an end missed the other: ${changes.value}" else whatGoesWrongAfterwards(rig, pair, atAwake, atAsleep)
+            DeadLinkRun(favours, comesBack, talking, dials = 1, wrong)
+        }
+
     private class DeadLinkRun(val favours: Favours, val comesBack: MeshReturn, val talking: Boolean, val dials: Int, val wrong: String?) {
         override fun toString(): String =
             "the draw favours $favours, the peer comes back $comesBack, the other end is ${if (talking) "sending all the time" else "silent"}, $dials dials: ${wrong ?: "back"}"
     }
 
-    private suspend fun deadLinkRuns(rig: DeadLinkRig): List<DeadLinkRun> = withContext(rig.context) {
+    private suspend fun afterOneEndNoticed(rig: DeadLinkRig): List<DeadLinkRun> =
+        deadLinkRuns(rig) { favours, comesBack, talking -> deadLinkRun(rig, favours, comesBack, talking) }
+
+    private suspend fun deadLinkRuns(rig: DeadLinkRig, run: suspend (Favours, MeshReturn, Boolean) -> DeadLinkRun): List<DeadLinkRun> = withContext(rig.context) {
         Favours.entries.flatMap { favours ->
             rig.returns.flatMap { comesBack ->
-                listOf(false, true).map { talking -> async { deadLinkRun(rig, favours, comesBack, talking) } }
+                listOf(false, true).map { talking -> async { run(favours, comesBack, talking) } }
             }
         }.awaitAll()
     }
 
-    private suspend fun deadLinkRun(rig: DeadLinkRig, favours: Favours, comesBack: MeshReturn, talking: Boolean): DeadLinkRun = coroutineScope {
+    /** Runs [body] on a pair that has met, with what the end that is asleep hears. Whatever [body] adds to the readers is cancelled at the end. */
+    private suspend fun onDeadLinkPair(
+        rig: DeadLinkRig,
+        favours: Favours,
+        comesBack: MeshReturn,
+        talking: Boolean,
+        body: suspend CoroutineScope.(DeadLinkPair, Heard, MutableList<Job>) -> DeadLinkRun,
+    ): DeadLinkRun = coroutineScope {
         val pair = rig.pair(favours, comesBack)
         val readers = mutableListOf<Job>()
         try {
             val asleep = pair.asleep
-            suspend fun together() = asleep.selfId in pair.awake.peers.value && pair.awake.selfId in asleep.peers.value
-            assertNotNull(withTimeoutOrNull(rig.patience) { while (!together()) delay(rig.step / 10) }, "rig: the pair never met")
+            assertNotNull(withTimeoutOrNull(rig.patience) { while (!pair.isTogether()) delay(rig.step / 10) }, "rig: the pair never met")
 
             val atAsleep = reading(asleep).also { readers += it.job }
             if (talking) readers += launch { while (true) { bestEffort { asleep.broadcast(NOISE.encodeToByteArray()) }; delay(rig.step / 10) } }
+            body(pair, atAsleep, readers)
+        } finally {
+            readers.forEach { it.cancel() }
+            withContext(NonCancellable) { pair.release() }
+        }
+    }
+
+    private fun DeadLinkPair.isTogether() = asleep.selfId in awake.peers.value && awake.selfId in asleep.peers.value
+
+    private suspend fun deadLinkRun(rig: DeadLinkRig, favours: Favours, comesBack: MeshReturn, talking: Boolean): DeadLinkRun =
+        onDeadLinkPair(rig, favours, comesBack, talking) { pair, atAsleep, readers ->
+            val asleep = pair.asleep
             pair.die()
             val noticed = withTimeoutOrNull(rig.patience) { pair.awake.peers.first { asleep.selfId !in it } }
             assertNotNull(noticed, "rig: the end that is awake never lost the other")
@@ -635,7 +702,7 @@ public abstract class MeshConformanceSuite {
                         dials++
                     }
                     delay(rig.step)
-                    if (together()) break
+                    if (pair.isTogether()) break
                 }
             }
             val wrong = if (back == null) NEVER_BACK else {
@@ -643,11 +710,7 @@ public abstract class MeshConformanceSuite {
                 whatGoesWrongAfterwards(rig, pair, atAwake, atAsleep)
             }
             DeadLinkRun(favours, comesBack, talking, dials, wrong)
-        } finally {
-            readers.forEach { it.cancel() }
-            withContext(NonCancellable) { pair.release() }
         }
-    }
 
     /** The pair is together again. It has to stay so, and to lose, repeat and reorder nothing. */
     private suspend fun whatGoesWrongAfterwards(rig: DeadLinkRig, pair: DeadLinkPair, atAwake: Heard, atAsleep: Heard): String? = coroutineScope {
