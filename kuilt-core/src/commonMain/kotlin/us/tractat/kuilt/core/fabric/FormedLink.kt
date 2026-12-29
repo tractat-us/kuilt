@@ -129,8 +129,9 @@ internal class FormedLink private constructor(
          * **Every exit without a link cuts [conn]**, cancellation included, with [Connection.abort]: a far end that
          * does not read could hold up a close.
          *
-         * @param memory who this end is, and the counts it tells the far end if [Replaceable] is on. What the far end says goes
-         *   in there too, whatever becomes of the link afterwards.
+         * @param selfId who this end is.
+         * @param standing how this end stands with the far end, which it tells the far end if [Replaceable] is on. Asked once, as
+         *   `Open` is written, and not at all for a far end that is not let in.
          * @param admission decides whether the far end is let in, before this end's `Open`. The far end waits.
          * @param expected who the far end has to be, or `null` to take whoever answers.
          * @param random draws the link's nonce.
@@ -147,24 +148,21 @@ internal class FormedLink private constructor(
          */
         suspend fun greet(
             conn: Connection,
-            memory: LinkMemory,
+            selfId: PeerId,
             settings: LinkSettings,
             admission: LinkAdmission,
             dispatcher: CoroutineContext,
             random: Random = Random.Default,
             expected: PeerId? = null,
+            standing: (PeerId) -> LinkStanding = { LinkStanding.NEW },
         ): FormedLink {
-            // Read now and not when `Open` is written. A count that rose in between could rank this link above a
-            // newer one.
-            val drops = memory.drops
             val single = conn.singleCollection(dispatcher)
-            val greeting = Greeting(single, memory.selfId, settings, conn.attested(), admission, expected) { remoteId ->
+            val greeting = Greeting(single, selfId, settings, conn.attested(), admission, expected) { remoteId ->
                 val nonce = random.nextBytes(ReplaceableSettings.NONCE_BYTES)
-                OwnEnd(settings.window, conn.traits.largestPacedFrame, ReplaceableSettings(nonce, drops, memory.heardFrom(remoteId)))
+                OwnEnd(settings.window, conn.traits.largestPacedFrame, ReplaceableSettings(nonce, standing(remoteId)))
             }
             try {
                 val greeted = greeting.runWithin(settings.greetingBound)
-                greeted.agreed[Replaceable]?.let { memory.told(greeted.remoteId, Replaceable.settings.read(it.theirs)) }
                 // Nothing suspends from here on, so nobody can be cancelled with the wrappers half made.
                 val lost = CompletableDeferred<LinkLoss>()
                 val run = LinkRun(dispatcher, settings.stallBound, settings.time) { lost.complete(it) }

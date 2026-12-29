@@ -91,16 +91,19 @@ import kotlin.test.assertEquals
  *
  * v32 (#4853) changes how a room's heartbeats cross a gossip overlay. An older member could join and lose everybody in a quiet room, so it is refused.
  *
+ * v33 (#4572) changes what the two ends of a mesh link say to choose between two links. The two cannot read each other there, and the floor
+ * moves up with it.
+ *
  * A version-less peer predates #1569 and stays locked out, as it has been since v2 (#1994).
  */
 class ProtocolVersionTest {
 
     @Test
-    fun `the version line is 32 and admits nothing older`() {
+    fun `the version line is 33 and admits nothing older`() {
         assertAll(
-            { assertEquals(32, ProtocolVersion.CURRENT) },
-            { assertEquals(32, ProtocolVersion.MIN_SUPPORTED) },
-            { assertEquals(VersionRange(32, 32), ProtocolVersion.SUPPORTED) },
+            { assertEquals(33, ProtocolVersion.CURRENT) },
+            { assertEquals(33, ProtocolVersion.MIN_SUPPORTED) },
+            { assertEquals(VersionRange(33, 33), ProtocolVersion.SUPPORTED) },
         )
     }
 }

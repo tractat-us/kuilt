@@ -25,8 +25,6 @@ import kotlin.time.Duration
  * A [DeadLinkPair] of two [Mesh]es, over any transport.
  *
  * @param links opens a link over the transport: the end of the peer that dials, then the other's.
- * The end that dials keeps one [LinkMemory], whichever way it comes back, as its loom would.
- *
  * @param drainBound the meshes' own. Shorten it where time is real.
  * @param over puts the seam under test on each mesh. The default is the mesh itself.
  */
@@ -37,21 +35,22 @@ public suspend fun meshDeadLinkPair(
     over: suspend (Mesh) -> Seam = { it },
     links: suspend () -> Pair<Connection, Connection>,
 ): DeadLinkPair {
-    val memory = LinkMemory(AWAKE)
-    return meshDeadLinkPair(favours, comesBack, drainBound, over, links, awakeMemory = { memory })
+    val dispatcher = requireNotNull(currentCoroutineContext()[ContinuationInterceptor]) { "no dispatcher in context" }
+    return MeshPair(favours, comesBack, drainBound, over, links, dispatcher).also {
+        it.start()
+        it.meet()
+    }
 }
 
-/** As the public one. [awakeMemory] is asked at every seam of the end that dials, so a rig can forget. */
-internal suspend fun meshDeadLinkPair(
+/** Two [Mesh]es that have no link yet, for [DeadLinkRig.strangers]. The parameters are those of [meshDeadLinkPair]. */
+public suspend fun meshStrangers(
     favours: Favours,
-    comesBack: MeshReturn,
     drainBound: Duration,
-    over: suspend (Mesh) -> Seam,
+    over: suspend (Mesh) -> Seam = { it },
     links: suspend () -> Pair<Connection, Connection>,
-    awakeMemory: (PeerId) -> LinkMemory,
 ): DeadLinkPair {
     val dispatcher = requireNotNull(currentCoroutineContext()[ContinuationInterceptor]) { "no dispatcher in context" }
-    return MeshPair(favours, comesBack, drainBound, over, links, awakeMemory, dispatcher).also { it.start() }
+    return MeshPair(favours, MeshReturn.ON_THE_SAME_SEAM, drainBound, over, links, dispatcher).also { it.start() }
 }
 
 private val AWAKE = PeerId("awake")
@@ -85,7 +84,6 @@ private class MeshPair(
     private val drainBound: Duration,
     private val over: suspend (Mesh) -> Seam,
     private val links: suspend () -> Pair<Connection, Connection>,
-    private val awakeMemory: (PeerId) -> LinkMemory,
     private val dispatcher: CoroutineContext,
 ) : DeadLinkPair {
     private val nonces = favours.nonces()
@@ -102,9 +100,13 @@ private class MeshPair(
         asleepMesh = hubMesh(LinkMemory(PeerId("asleep")), emptyList(), dispatcher, asleepNonces, drainBound = drainBound)
         asleep = over(asleepMesh)
         if (comesBack == MeshReturn.ON_THE_SAME_SEAM) {
-            awakeMesh = hubMesh(awakeMemory(AWAKE), emptyList(), dispatcher, nonces, drainBound = drainBound)
+            awakeMesh = hubMesh(LinkMemory(AWAKE), emptyList(), dispatcher, nonces, drainBound = drainBound)
             awake = over(awakeMesh)
         }
+    }
+
+    /** Joins the two by their first link, which a test can kill. */
+    suspend fun meet() {
         val (near, far) = links()
         first = OneSidedLink(near, far)
         join(first.awake, first.asleep)
@@ -146,7 +148,7 @@ private class MeshPair(
         when (comesBack) {
             MeshReturn.ON_THE_SAME_SEAM -> awakeMesh.addLink(near)
             MeshReturn.ON_A_NEW_SEAM -> {
-                awakeMesh = peerMesh(awakeMemory(AWAKE), listOf(near), dispatcher, nonces, drainBound = drainBound)
+                awakeMesh = peerMesh(LinkMemory(AWAKE), listOf(near), dispatcher, nonces, drainBound = drainBound)
                 awake = over(awakeMesh)
             }
         }

@@ -209,9 +209,14 @@ public interface Seam {
     public val capability: StateFlow<TransportCapability>
 
     /**
-     * Frames received from peers, in send order, delivered to **a single collector**.
+     * Frames received from peers, each peer's in send order, delivered to **a single collector**.
      * Cold/single-collection semantics: collect once per [Seam]; fan-out consumers
      * wrap with `shareIn`. A second concurrent collector is unsupported and will race.
+     *
+     * **One exception to the order: two peers that dial each other at one moment,** on a fabric where both can dial. Two links open, and one of
+     * them is closed. What a peer wrote on that one, before it had the other, can come late: after frames that it sent later, as one run in its own order.
+     * Mostly those are the first frames after the two meet. Nothing is lost or repeated. If your protocol needs one frame to come before another, number
+     * them, or send the second when the first has been answered (#4855).
      *
      * **Termination contract:** this flow **completes** (the collection terminates normally)
      * once the seam reaches [SeamState.Torn] — whether via a local [close] call or a

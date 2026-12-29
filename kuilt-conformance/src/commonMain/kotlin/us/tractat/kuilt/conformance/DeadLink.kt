@@ -115,6 +115,7 @@ public enum class MeshReturn {
  * @property patience how long the pair may take to be back together. It is watched for as long again afterwards.
  * @property inDoubt what [DeadLinkPair.redialInDoubt] does on this fabric.
  * @property context where it all runs. The default is the test's own virtual time. Real sockets need a real dispatcher.
+ * @property strangers a new pair of peers that have no link yet. The suite has both dial at one moment ([DeadLinkPair.redialFromBothEnds]).
  * @property pair a new pair of peers, joined by one link. It is called several times, and the pairs run side by side.
  */
 public class DeadLinkRig(
@@ -123,6 +124,7 @@ public class DeadLinkRig(
     public val patience: Duration,
     public val inDoubt: RedialInDoubt,
     public val context: CoroutineContext = EmptyCoroutineContext,
+    public val strangers: suspend (Favours) -> DeadLinkPair,
     public val pair: suspend (Favours, MeshReturn) -> DeadLinkPair,
 ) {
     init {
@@ -131,7 +133,7 @@ public class DeadLinkRig(
     }
 }
 
-/** Two peers joined by one link. */
+/** Two peers joined by one link, or by none yet ([DeadLinkRig.strangers]). */
 public interface DeadLinkPair {
     /** The one that dials, and that finds the link dead after [die]. It is another seam after [dialAgain] if the first one ended. */
     public val awake: Seam
@@ -152,7 +154,7 @@ public interface DeadLinkPair {
     public suspend fun redialInDoubt()
 
     /**
-     * Open two new links at one moment, one from each end, though each still lists the other. **Each end has its own open before the
+     * Open two new links at one moment, one from each end, though each still lists the other, or before either does. **Each end has its own open before the
      * other's,** so an end that kept whichever came last would keep another one than its peer.
      */
     public suspend fun redialFromBothEnds()

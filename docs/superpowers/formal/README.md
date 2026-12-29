@@ -33,7 +33,7 @@ late revocation, has a TLA+ model, in [the last section](#the-grace-window-tla).
 [`delegated-seat/`](delegated-seat/README.md) is a TLA+ model of the seat a room holds for somebody's
 agent, and every way the agent can come back to it (#4261).
 
-Seven models here are not about personas, and all are TLA+. [`publish/`](publish/README.md) is how a
+Eight models here are not about personas, and all are TLA+. [`publish/`](publish/README.md) is how a
 replicator publishes its state to collectors without holding a lock (#4128).
 [`nw-link-order/`](nw-link-order/README.md) is the order of what `NwSeam` writes on one link (#4369).
 [`nw-link-loss/`](nw-link-loss/README.md) is what `NwSeam` does when a link fails: redial, eviction, the
@@ -46,6 +46,8 @@ is in ProVerif, and is who said it.
 when its receiver stops waiting (#4518).
 [`read-report/`](read-report/README.md) is what tells a sender that the far end still reads, and why
 its own buffer does not (#4546).
+[`link-rank/`](link-rank/README.md) is which of two links between the same two peers is kept, and whether a dial can lose to a dead
+one (#4572).
 
 [`list-compaction/`](list-compaction/README.md) is a Python search over small histories, and in none of these languages. It asks
 whether compacting a list can move the elements that are left (#4750).

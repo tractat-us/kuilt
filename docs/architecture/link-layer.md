@@ -103,11 +103,12 @@ read the far Hello.
 | Bit | Feature | Its settings in `Open` |
 |---|---|---|
 | `0x0001` | `PACED` | window, 4 bytes, at least 65,536; the largest frame this end takes in, 4 bytes, at least 9 |
-| `0x0002` | `REPLACEABLE` | nonce, 16 bytes; drop count, 8; highest count heard from you, 8 |
+| `0x0002` | `REPLACEABLE` | nonce, 16 bytes; the number of the link that this end has with you, or lost last, 8; `1` if it has none that it trusts, else `0`, 1 byte |
 
 **`Open` is `0x11`, then the settings of each feature that is on, lowest bit first.** The agreed set gives the exact
 length, and any other length ends the link. It has no version byte: a new
-layout is a new bit. Sizes are unsigned. With no feature on, there is no `Open`, and each body is one message as over TCP today.
+layout is a new bit. That counts from [the floor](#5-the-floor) on. Until a release has a bit, its layout may change under it, as that of
+`REPLACEABLE` did with `ProtocolVersion` 30. Sizes are unsigned. With no feature on, there is no `Open`, and each body is one message as over TCP today.
 
 **`Open` says:** "I have let you in, and I read this link." The greeting takes the `LinkAdmission` that
 decides, and between two peers, taking the link is letting it in. A link is used once both `Open`s are
@@ -134,20 +135,9 @@ for a refusal, for the limit, and for a caller that is cancelled. Each refusal h
 `LinkFeatureException` and `LinkOpenFormatException` are kinds of `LinkNotOpenedException`. A far end that turns this one away
 says no reason: it closes the link.
 
-**The drop count is kept by the loom, in a `LinkMemory`.** That is how many times one peer id has let a peer go, and the
-highest count it has heard from each peer. `greet` reads the count once, as the link opens. If the far end says it once
-heard more, this end has started again, and its count moves past that.
-
-- **It outlives the seam.** A client's session ends with its one link, and its next dial is a new seam. With a count
-  of its own that seam would start at nothing, tie with the dead link, and could lose to it for ever.
-- **There is one for each own peer id.** `LinkMemory` holds the id, so no two ids can share one. A hub sees the count. If it moved
-  under two ids at once, the hub could tell that they are one device, and rooms get separate ids so that it cannot. The
-  same goes for the counts heard. A loom with several ids keeps a `LinkMemories`.
-- **An app that makes a new loom for every dial has no memory,** and neither has one that has just started again.
-  *What an app gets that forgets* has the numbers.
-- **It is bounded:** the 1,024 peers heard from last, and the 1,024 own ids asked for last. A peer that fell out is told
-  nothing, so after a restart its new link may lose once for each peer it had let go before. An own id that
-  fell out starts as after a restart.
+**How an end stands with a peer is read as `Open` is written,** by which time the far `Hello` has said who the peer is. It is the
+number of their link, and whether this end trusts one. A seam knows both from the links that it has, and from the last one
+that it lost to each of 1,024 peers. So nobody has to keep anything from one session to the next. A new seam says that it has never had a link, and that is enough.
 
 **A seam of two runs over what comes out.** `LinkSeam` takes a `FormedLink` and nothing else, and works out its whole
 `capability` from it. `identified` hands it one that nobody greeted, with no feature on. A link that `PACED` finds lost
@@ -206,25 +196,39 @@ channel up and calls `greeted`. These answer for a transport that is not a strea
 channel had to open, 30 s by default, and a weave that fails closes its peer connection. `WebRTCConformanceTest` and the two
 beside it run the suite with `PACED` at both ends and at one. `BrowserDataChannelTest` meets over two real peer connections.
 
-**A mesh runs over the greeting and the features too.** `meshSeam`, `peerMesh` and `hubMesh` take the `LinkMemory` where they took this peer's id, so the
-id and the count cannot disagree. A mesh is made with no links, and takes one given at the start just as it takes one given
+**A mesh runs over the greeting and the features too.** `meshSeam`, `peerMesh` and `hubMesh` take this peer's id in a `LinkMemory`, which held a count until
+the rule below made it needless, and is about to go. A mesh is made with no links, and takes one given at the start just as it takes one given
 later. Until a new link is open at both ends, nothing about the old one changes.
 
-- **Of two links to one peer the greater `LinkRank` stays:** the two ends' drop counts, added, and then the smaller nonce.
+- **Of two links to one peer the greater `LinkRank` stays:** the one with the higher number, and then the smaller nonce.
   Both ends make it from what was said on the link, so both choose alike.
-- **What counts as a drop:** a peer whose link is lost, and a seam that ends with somebody still in it, once however many
-  are. A link that loses to another is none. And a dial to a peer that is still listed, if whoever dials says so
-  (`addLink(connection, redialOf = peer)`): then the new link wins, which is what somebody wants who doubts the old one. If the far end has started
-  again meanwhile, [the second such dial wins](nw-send.md#4572-step-5-kuilt-nw-moves-onto-the-shared-mesh), and the first may not.
-- **A link that was opening while its peer was let go is refused, unless it outranks the link that was lost.** This end said its older count on it,
-  so the far end can rank it below the dead link and leave it. The next dial says the new count. One that outranks the dead link is taken, since the
-  far end moves to it as well. A redial is such a link, if its old link is found dead while it greets. A seam remembers this
-  of the 1,024 peers it let go last.
+- **A link's number** is the later of the two that the ends said, and one more if either end has no link to the other that it trusts. So an end
+  that has lost the peer, has started again, or doubts its link outranks every link from before, at the first dial. The far end need not have noticed
+  anything. A dial over a link that nobody doubts gets the same number, and the nonce decides.
+- **Whoever dials a peer that is still listed says so** (`addLink(connection, redialOf = peer)`) if it doubts the old link. Then the new
+  link wins.
+- **A first link can be replaced once by a dial that crosses it.** If one end had the first link and the other had not when they wrote the second `Open`s, the
+  second link has the higher number. The peer stays listed, and no frame is lost if a round trip takes well under 2 s
+  (`MeshConformanceSuite.twoFirstLinksThatCross`). On a slower link the 2 s of [`nw-send.md`](nw-send.md) can cut the replaced link, healthy as it is, with
+  frames still on it.
+- **Of two links that open at one moment, the loser's frames can come late.** The far end may have had the loser first, and written there. If the winner's
+  frames are here before the loser opens, this end cannot know that there are others to wait for. The loser's then come behind them, as one run in their
+  own order. That happens on first links and when both ends redial, and only to frames written before their sender had the winner. So an answer can
+  overtake them. A protocol that counts on a first frame being first has to say so itself, for example with a number (#4855).
+- **A link that was opening while its peer was let go is refused, unless it outranks the link that was lost.** This end said on it that it still had
+  the other. The far end can rank it below the dead link, then, and leave it. The next dial says that the other is lost. A redial outranks the dead link
+  if that is found dead while it greets.
+- **A far end can name any number.** It stops at the highest and never wraps, and links with that number tie. That is a matter between those two ids, and ends
+  when the liar's link does: a link that begins after that is let in without a comparison. So nobody can keep a peer out with it. Its number goes too: once a
+  link is lost, an end says 0 in place of a number that no honest end can reach (`LinkRank.numberOnceLost`).
+- **An `Open` with no link takes the place of a healthy one.** So does anybody whom the mesh lets in under a listed peer's id, at once. That was so before for
+  whoever named a high count. What prevents it is the `LinkAdmission`, which can bind an id to a principal. A link that it refuses moves neither the link
+  in use nor its number.
+- **The model** is [`link-rank/`](../superpowers/formal/link-rank/README.md). It has [two cases](../superpowers/formal/link-rank/README.md#what-one-more-dial-is-left-for) in
+  which a dial can still lose to a dead link. The next one wins.
 - **The link that loses is closed once both goodbyes are through and the far end has read what we sent there.** A close on the far
   end's goodbye alone could lose a frame of ours. [`nw-send.md`](nw-send.md) says when it is cut instead. The new link's frames wait
   until the app has all that arrived on the old one, and never for its close, which could wait behind a full queue.
-- **One admitted peer can switch the count off for this end's id.** It says it has heard the highest number there is, and
-  the count stays there for as long as the loom lives. The nonce then decides again, towards every peer.
 - **One mesh runs links with different agreed sets.** A transport may have `PACED` by itself. None can have
   `REPLACEABLE`, which is a rule about two links, so a mesh refuses a link that says so.
 - **Each peer has a queue of 4 MiB, and one writer.** `broadcast` returns once the frame is in every queue, and `sendTo` once the
@@ -244,27 +248,12 @@ later. Until a new link is open at both ends, nothing about the old one changes.
 
 **A `MuxServerLoom` does not choose by rank.** It gives each link a mesh of its own, so two links of one peer never meet in one.
 A room writes to one link for each id, the one it last heard the peer on (`RoomHubSeam`). So a new
-link takes over with its first frame, whatever either end has counted. A frame the old link had sent may be read after
+link takes over with its first frame, whatever its rank. A frame the old link had sent may be read after
 that: it takes the place back only if that link is still alive (#4721). When that link then ends, the room
 moves the peer to a link that joined later and is alive, and the peer never leaves (#4739). The room can do all this because the hub alone decides, while the two ends of a mesh have to choose alike. So its rooms and
-the loom say `None` for `REPLACEABLE`, and a client gets back in with or without a memory. The rank decides
-where links share a mesh: `hostedMesh`, `hostedOverlay`, and a mesh that an app makes itself. A client cannot tell which hub it dials, so
-its loom keeps the memory in any case.
-
-**What an app gets that forgets,** at a hub with one mesh for all. A phone's link dies, and the hub does not notice. The phone comes back with a count of
-nothing. This is how often it has to dial (`MeshLinkGreetingTest`):
-
-| The app | Back in |
-|---|---|
-| started again, and keeps its loom from then on | at the second dial at the latest. The first either teaches it its old count or, on a tie, ends a seam, which counts. |
-| makes a new loom for each dial; the dead link was opened at a count of 0 | when a draw wins. Each dial ties, and each draws anew. If the dead link drew a very small nonce, that can take any number of dials. |
-| makes a new loom for each dial; the dead link was opened at a count of *n* | not by dialling, whatever it draws |
-
-**The hub ends the last two by itself, once it writes.** Anything it sends on the dead link goes unanswered, and after 10 s `PACED` lets the
-link go. The next dial is in. A WebSocket's own ping can find the dead link as well. So can the hub's own count: it lets
-other peers go, and once it has done that *n* + 1 times more, a new link outranks the dead one. What stays shut out for ever
-is an app that forgets, at such a hub that never sends to it, never pings, and loses nobody else. A loom that is kept is the cure,
-and `LinkMemory` says so.
+the loom say `None` for `REPLACEABLE`. The rank decides
+where links share a mesh: `hostedMesh`, `hostedOverlay`, and a mesh that an app makes itself. A client gets back in at its first dial at either, but for the
+two cases above, where the next dial does it.
 
 **One roster latch, `RosterGate`.** A seam that has ended must not name a peer again, though a transport's callback comes in
 late (#2654). The roster and the end are one value, so a late change is refused, and whoever sees `Torn` finds the
@@ -288,8 +277,7 @@ works already. So a new feature never changes the bytes of an older one. The pri
 **A dead link does not keep its peer out.** `:kuilt-nw` learned that first (#4372), and every mesh has it now.
 `MeshConformanceSuite.aLinkThatOneEndKnowsIsDead` stages it (#4543): one end knows that the link is dead and the other does
 not, with the draw going each way and the other end silent or talking. The peer comes back on the seam it had, and then
-on a new seam of the same loom, since a client's seam ends with its link. A rig whose memory lives in the seam fails the
-second. Each mesh harness says what its fabric does, and a declaration that is no longer true fails:
+on a new seam, since a client's seam ends with its link. A rig whose end does not say that it has lost the other fails. Each mesh harness says what its fabric does, and a declaration that is no longer true fails:
 
 | Harness | Its answer |
 |---|---|
@@ -301,7 +289,8 @@ second. Each mesh harness says what its fabric does, and a declaration that is n
 `aLinkThatNeitherEndKnowsIsDead` stages the other case: nobody has noticed, and one end doubts the link and dials with `redialOf`. The new link
 has to win whatever the draw, with neither end missing the other for a moment. Every mesh does that. `:kuilt-nw` declares that it leaves
 it to the draw, until it moves. `aHealthyLinkThatIsDialledAgain` stages a wrong guess: the old link is fine, and one end redials it, or both at one
-moment. Nothing may be lost or repeated, and both ends have to keep the same link. All of them do, `:kuilt-nw` too.
+moment. Nothing may be lost or repeated, and both ends have to keep the same link. All of them do, `:kuilt-nw` too. `twoFirstLinksThatCross` asks the
+same of two peers that meet for the first time.
 
 Nearby and WebRTC have no mesh suite, and so no answer yet.
 
@@ -370,14 +359,10 @@ since somebody in the middle of a plain socket can clear a flag.
 | the bare id on Nearby, and until step 4 on WebRTC | Old builds there. An old end may list a peer with a garbled name until the new end closes. Read, not run. The new end refuses the old one by name and lists nobody. |
 | `HubControl.Hello` | **Not replaced.** Whoever is above the link says it. A plain `NamedMux` cannot read a `RoomId`, and the link cannot know which mux is on top. |
 
-**The count moves from nw's hello to `Open`.** `nw-rejoin.md` rejected a second frame that is always waited for,
+**The choice moves from nw's hello to `Open`.** `nw-rejoin.md` rejected a second frame that is always waited for,
 as its option B, though it worked in the model. Its objection was that every link waits one more frame and
-gains a state. Every mesh link has both now, by the ruling on `Open`. In return `Echo` goes, and every mesh gets
-the #4372 rule. The count is the loom's, one for each own id, and it is read when the link opens. Read when `Open` is
-written, it could rank an old link above a newer one. In [the model](../superpowers/formal/nw-link-loss/README.md)
-(the `late` rows), with a prompt `Open`, both ends choose alike and a dead link is kept once at most. With an
-`Open` that may come at any time, a woken phone's dead link is still never kept. A restart was not checked there, and
-neither was settling.
+gains a state. Every mesh link has both now, by the ruling on `Open`. In return `Echo` goes, and so does the count that covers all peers:
+by the time an end writes its `Open` it knows whom it has reached, so it can say how it stands with that one peer.
 
 ### 4. The tests
 
@@ -403,7 +388,7 @@ Each case comes with a rig that must fail it:
 | `PACED`: a slow reader is kept | today's rule, a clock on each send |
 | `PACED`: a stopped reader is let go | a layer that never lets go |
 | `REPLACEABLE`: a double dial leaves one link, the same at both ends | each end keeps its own first link |
-| `REPLACEABLE`: a link that only one end knows is dead (#4543) | a memory that ends with the seam, which leaves the choice to the nonce. [Built](#current-design). |
+| `REPLACEABLE`: a link that only one end knows is dead (#4543) | an end that does not say that it has lost the other, which leaves the choice to the nonce. [Built](#current-design). |
 | one end lacks it, and the seam can do without: each frame arrives once, in order, both ways | a layer that turns a feature on when only one end offers it |
 | one end lacks it, and the seam needs it: neither lists the other, and the refusal names the feature | a layer that skips the check |
 | a mesh of three, where one link lacks a feature the mesh can do without (`PACED`, which the test makes optional) | a mesh that keeps one agreed set for all its links |
@@ -520,21 +505,20 @@ rare answer. Here one member answers for everything, in a release that breaks th
 - **#4277 and #3048 go in that release.** The latch of step 3 then holds the roster type already decided on, and the
   three moves take out classes that would have to change. The cost was named and accepted: #4277 is the
   size of an epic, and the release that carries the slow-reader fix waits for it.
-- **The loom keeps the drop count, one for each own peer id, so it outlives the seam.** The counts heard from others
-  belong to the own id that heard them.
-- **A seam that ends while it still has a peer counts that as a drop,** its own `close()` included: it has given up every
-  link it had. Settling a double dial still does not raise the count.
-- **A mesh takes the memory as a required parameter,** so that nobody leaves it out by accident, and an app cannot set the numbers.
+- **Ruled again 2026-12-29: an end says whether it has a link to the peer that it trusts, and nothing is kept for the next session.** This replaces three rulings of
+  2026-12-27: that the loom keeps a drop count for each own peer id, that a seam which ends with a peer counts a drop, and that a mesh takes that memory as a
+  required parameter. [The model](../superpowers/formal/link-rank/README.md) found that a dial could still lose to a dead link under the count.
 
 **Rejected:**
 
+- **The two drop counts, added** (`ProtocolVersion` 23 to 29). Two ends that had let different numbers of others go could reach the same sum on a dead link and on the
+  next one, so the nonce chose. A far end that had started again needed a second dial.
+- **The later of two counts, one for each peer, and one more at each drop or redial.** It is closest to what was chosen, and still not enough. A link opens at
+  the far end only and dies. The end that dialled it never had it, so it has no drop to count. Its next dial ties with the dead link.
+- **Each link that opens counts, so the newest always wins.** Then every dial that a sighting sets off would replace a healthy link.
 - **`GatedStateFlow` from #2752 in the same release.** It changes `Seam.state`. It waits until the moves are done, when
   it is clear how many hand-written lifecycles are left.
 
-- **A drop count held by the seam.** nw has that, and its seam lives on when it is alone. A client of a hub gets a new seam
-  with each dial, and in a prototype such a count still kept it out for ever.
-- **One drop count for a loom, whatever ids it presents.** It would tie together the ids that `KtorHubLinkLoom` gives a
-  device's rooms, at any hub that watches the number.
 - **A second version of `Hello`, with everything in one frame.** It saves nw a crossing. It turns away every program
   written against `docs/tcp-wire.md`.
 - **A list of typed, sized fields in `Open`, or a version number.** A length is something a peer can lie about, and

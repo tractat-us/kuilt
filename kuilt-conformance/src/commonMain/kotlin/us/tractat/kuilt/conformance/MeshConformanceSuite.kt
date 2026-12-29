@@ -633,7 +633,8 @@ public abstract class MeshConformanceSuite {
     /**
      * The old link is healthy after all, and somebody who doubts it dials. Nothing may be lost, repeated or put out of order: not what was
      * sent just before the redial, and not what is sent while it goes on. Neither end may ever miss the other. Whichever link the
-     * fabric keeps, both ends have to keep the same one, also when both of them dial at one moment.
+     * fabric keeps, both ends have to keep the same one, also when both of them dial at one moment. Then two new links cross, and the
+     * order has the exception of [twoFirstLinksThatCross], for the frames of the new link that loses.
      */
     @Test
     public fun aHealthyLinkThatIsDialledAgain(): TestResult =
@@ -678,6 +679,8 @@ public abstract class MeshConformanceSuite {
             delay(rig.step)
             val wrong = when {
                 changes.value.isNotEmpty() -> "an end missed the other: ${changes.value}"
+                both -> wrongAfterACrossing(listOf(atAwake.texts(), atAsleep.texts()), sent, firstLinks = false)
+                    ?.let { "$it: ${pair.awake.selfId.value} heard ${atAwake.texts()}, ${pair.asleep.selfId.value} heard ${atAsleep.texts()}" }
                 atAsleep.texts() != sent -> "${pair.asleep.selfId.value} heard ${atAsleep.texts()}"
                 atAwake.texts() != sent -> "${pair.awake.selfId.value} heard ${atAwake.texts()}"
                 arrived == null -> "the sends never ended"
@@ -685,6 +688,65 @@ public abstract class MeshConformanceSuite {
             }
             "the draw favours $favours, ${if (both) "both ends dial" else "one end dials"}" to wrong
         }
+
+    /**
+     * Two peers that have never met dial each other at one moment, and each has its own link open before the other's. One of the two
+     * replaces the other, perhaps after frames have gone on it. Nothing may be lost or repeated, and each end lists the other once and for good.
+     *
+     * **The order may have one flaw, at one of the ends.** What the far end wrote on the losing link before it had the winner can come late, as one
+     * run that starts at its first frame, in its own order and whole. If the winner's frames are here before the loser opens, nobody can know that
+     * there are others to wait for.
+     */
+    @Test
+    public fun twoFirstLinksThatCross(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) { runTwoFirstLinksThatCross() }
+
+    internal suspend fun runTwoFirstLinksThatCross() {
+        val rig = when (val declared = deadLink()) {
+            is DeadLink.NeverTwoLinks, is DeadLink.CannotStage -> return
+            is DeadLink.LetsThePeerBack -> declared.rig
+            is DeadLink.KeepsThePeerOut -> declared.rig
+        }
+        val runs = withContext(rig.context) { Favours.entries.map { favours -> async { "the draw favours $favours" to crossingRun(rig, favours) } }.awaitAll() }
+        assertAll(*runs.map { (what, wrong) -> { assertNull(wrong, "$what: $wrong") } }.toTypedArray())
+    }
+
+    /** What went wrong. Each end sends from the moment it lists the other. */
+    private suspend fun crossingRun(rig: DeadLinkRig, favours: Favours): String? = coroutineScope {
+        val pair = rig.strangers(favours)
+        val ends = listOf(pair.awake, pair.asleep)
+        val both = ends.map { it.selfId }.toSet()
+        val watching = mutableListOf<Job>()
+        try {
+            ends.forEach { assertEquals(setOf(it.selfId), it.peers.value, "rig: they have met") }
+            val rosters = MutableStateFlow(emptyList<Set<PeerId>>())
+            watching += ends.map { seam ->
+                launch(start = CoroutineStart.UNDISPATCHED) { seam.peers.drop(1).collect { now -> rosters.update { it + listOf(now) } } }
+            }
+            val heard = ends.map { reading(it) }.also { all -> watching += all.map { it.job } }
+            val sent = List(REDIAL_FRAMES) { "$it" }
+            val senders = ends.zip(ends.reversed()).map { (from, to) ->
+                launch(start = CoroutineStart.UNDISPATCHED) {
+                    from.peers.first { to.selfId in it }
+                    sent.forEach { text -> bestEffort { from.sendTo(to.selfId, text.encodeToByteArray()) } }
+                }
+            }.also { watching += it }
+            pair.redialFromBothEnds()
+            val arrived = withTimeoutOrNull(rig.patience) {
+                senders.joinAll()
+                while (heard.any { it.texts().size < sent.size }) delay(rig.step / 10)
+            }
+            delay(rig.step)
+            fun whatWasHeard() = ends.zip(heard).joinToString { (end, its) -> "${end.selfId.value} heard ${its.texts()}" }
+            when {
+                rosters.value != listOf(both, both) -> "the rosters became ${rosters.value}"
+                arrived == null -> "the sends never ended. ${whatWasHeard()}"
+                else -> wrongAfterACrossing(heard.map { it.texts() }, sent, firstLinks = true)?.let { "$it: ${whatWasHeard()}" }
+            }
+        } finally {
+            watching.forEach { it.cancel() }
+            withContext(NonCancellable) { pair.release() }
+        }
+    }
 
     private suspend fun redialInDoubtRun(rig: DeadLinkRig, favours: Favours, comesBack: MeshReturn, talking: Boolean): DeadLinkRun =
         onDeadLinkPair(rig, favours, comesBack, talking) { pair, atAsleep, readers ->

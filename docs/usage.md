@@ -268,18 +268,16 @@ ticket-in-query is the honest ceiling there.
 ### Dialling a hub again
 
 A client of a hub (`KtorMeshClientLoom`, or `KtorHubLinkLoom` for a persona) gets a new `Seam` with each `join`.
-**Keep one loom, and join from it each time.** Say your phone sleeps and its socket dies. The hub may not have noticed, and still
-holds the dead link when you dial. What then lets you back in depends on the hub:
+Say your phone sleeps and its socket dies. The hub may not have noticed, and still
+holds the dead link when you dial. You are back in at the first dial all the same, also with a new loom or after your app has started again.
+In [two rare cases](extending-fabrics.md#n-peer-cluster-meshseam) a hub with one mesh for everybody takes a second dial.
 
 - **`MuxServerLoom` writes to the link it last heard you on,** so your new one takes over as soon as your room says its
   first word there. It holds an id only
   against someone signed in as somebody else.
 - **`hostedMesh` and `hostedOverlay` have one mesh for everybody,** and both ends have to choose the same link of the two.
-  Your loom remembers how often it has let the hub go and says so on each new link, so the hub sees which link
-  is the later one. An app that makes a new loom for each dial has nothing to say, and may never get back in by
-  dialling alone. An app that has just started again is back at its second dial at the latest.
-
-A `MuxClientLoom` over either of them keeps its base loom, so it is enough to keep the `MuxClientLoom`.
+  Your new link says that you have no other, so the hub takes it. Where it still keeps the dead one, your `Seam` ends after about 2 s, or
+  the `join` throws. Join again, as after any loss. Mostly that is after you gave up a dial and dialled again at once.
 
 ## mDNS discovery (`kuilt-mdns`, JVM/Android)
 

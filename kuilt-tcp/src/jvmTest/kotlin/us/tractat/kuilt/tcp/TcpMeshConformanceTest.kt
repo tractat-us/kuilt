@@ -20,6 +20,7 @@ import us.tractat.kuilt.conformance.RedialInDoubt
 import us.tractat.kuilt.conformance.StallRig
 import us.tractat.kuilt.conformance.StalledMember
 import us.tractat.kuilt.conformance.meshDeadLinkPair
+import us.tractat.kuilt.conformance.meshStrangers
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.fabric.Connection
@@ -95,11 +96,16 @@ class TcpMeshConformanceTest : MeshConformanceSuite() {
     }
 
     override fun deadLink(): DeadLink = DeadLink.LetsThePeerBack(
-        DeadLinkRig(MeshReturn.entries.toSet(), step = 2.seconds, patience = 6.seconds, inDoubt = RedialInDoubt.Wins, context = Dispatchers.IO) { favours, comesBack ->
-            meshDeadLinkPair(favours, comesBack, drainBound = 100.milliseconds) {
-                val (dialed, accepted) = socketPair()
-                tcpConnection(dialed, Dispatchers.IO) to tcpConnection(accepted, Dispatchers.IO)
-            }
+        DeadLinkRig(
+            MeshReturn.entries.toSet(), step = 2.seconds, patience = 6.seconds, inDoubt = RedialInDoubt.Wins, context = Dispatchers.IO,
+            strangers = { favours -> meshStrangers(favours, drainBound = 100.milliseconds) { linkPair() } },
+        ) { favours, comesBack ->
+            meshDeadLinkPair(favours, comesBack, drainBound = 100.milliseconds) { linkPair() }
         },
     )
+
+    private suspend fun linkPair(): Pair<Connection, Connection> {
+        val (dialed, accepted) = socketPair()
+        return tcpConnection(dialed, Dispatchers.IO) to tcpConnection(accepted, Dispatchers.IO)
+    }
 }

@@ -298,13 +298,14 @@ Now it has nw's rule, told by `PACED`'s reports:
 
 **A link that is probably dead has 2 s and not 10.** Say a phone wakes. Its peer has let it go and dialled again, and the phone has just sent
 something on the old link, which is dead. Step 1 alone would keep that link for 10 s, and the phone would hear nothing on the new one until then. But each
-`Open` says how often its sender has let a peer go. If the far end said a higher count on another link than on the old one, it has let a peer go
-since. Then the old link has 2 s to show a report, or if it owes none, the next piece of its frame. One is enough: after it, the link has the full 10 s again,
-inside the 30 s. This goes for every older link that is still there.
+`Open` says whether its sender has a link to us that it trusts. If the far end says on a new link that it has none, the old link has 2 s to show a report, or if it
+owes none, the next piece of its frame. One is enough: after it, the link has the full 10 s again,
+inside the 30 s. This goes for every link to that peer that was open here before the new one began to greet. One that opened since may be healthy, and not open at
+the far end yet as it wrote that.
 
-**What that can cost.** The count does not say who was let go. If it was somebody else, the old link may be healthy, and it is cut all the same when
+**What that can cost.** The far end may have doubted a link that is healthy. It is cut all the same when
 nothing is reported for 2 s. Its far app may be busy for that long, or a piece of 64 KiB may take that long on a slow link. Then the
-frames that were handed over and not reported are lost, one window at most. A frame that was still waiting goes out on the new link. A count for each peer would end this, but it would need a change on the wire.
+frames that were handed over and not reported are lost, one window at most. A frame that was still waiting goes out on the new link.
 
 **Our own goodbye does not count in step 1.** A cut loses nothing with it, since the end of the link says the same. If it counted, a dead link
 would hold back its peer's new one for 10 s and not 2 s. That was found while building it.
@@ -345,38 +346,36 @@ Raft message comes that late. `DEFAULT_MESH_MAX_QUEUED_BYTES` says what follows.
   sends too much before it has opened is cut.
 - **`LinkTraits`:** encrypted, no answer to a flush, and a path that is watched from `connectionStates`.
 - **`NwLoom`** dials, listens and redials as now. It keeps the map from an endpoint to a peer, so `settledEndpoints` moves
-  there. It holds the `LinkMemory`, so a new session remembers what the last one counted.
+  there.
 - **One dial for each endpoint at a time.** The next waits until the last one has opened or failed, and 10 s at most, since a
   dial can hang with neither. Otherwise a sleeping phone would collect a half-open link every few seconds. The redial jitter
   stays, because both ends dial.
-- **`NwLoom` does not dial a peer that it lists.** A phone that wakes dials once its own mesh has let the peer go. That counts as a drop, so
+- **`NwLoom` does not dial a peer that it lists.** A phone that wakes dials once its own mesh has let the peer go. Its `Open` says so, and
   the new link wins. Today there is one exception. A phone that was only dialled has not learned which endpoint the other is, so it dials it once more, though it
   lists it. A sighting that came with the peer's id says enough: the loom takes it as settled while that id is in `peers`. Only a sighting
-  without an id is still dialled. The loom cannot know whom it dials there, so it counts nothing, and the nonce chooses.
-- **An end that dials a peer it still lists counts a drop first,** on nw and on every other mesh. The next paragraphs say why, and what happens if
-  the far end has started again.
+  without an id is still dialled. The loom cannot know whom it dials there, so it names nobody, and the nonce chooses.
+- **An end that doubts the link to a peer it still lists says so as it dials,** on nw and on every other mesh. The next paragraphs say why.
 - **`maxPayloadBytes` is `null` until a link is open,** as on every mesh. On nw it is a constant today.
 - **The settings keep their names.** `replacementBound` is the 30 s above.
 
-**A dead link that both ends hold.** A link dies, and neither end has noticed. If one end dials now, both counts are the same as on the dead link, and
+**A dead link that both ends hold.** A link dies, and neither end has noticed. If one end dials now, the new link has the same number as the dead one, and
 the nonce chooses. Half the time it chooses the dead link. Both ends then drain the healthy one, and the next dial may go the same way.
 
-**The rule: an end that dials a peer it still lists adds one to its drop count, and then dials.** Its `Open` says so, and both ends move to the new
-link. The peer stays in `peers`, and nothing changes on the wire. Only the end that dials can do it, since nobody else knows that it did. The model has
+**The rule: an end that dials a peer it still lists says in its `Open` that it has no link it trusts.** Then both ends move to the new
+link. The peer stays in `peers`. Only the end that dials can do it, since nobody else knows that it did. The model has
 the case: without the rule the pair can go on for ever, and with it both end on the live link
 ([`peerDoubtTieOne`, `peerDoubtOne`](../superpowers/formal/nw-link-loss/README.md#an-end-that-dials-although-it-lists-the-peer-4572-2026-12-28)).
 
-**One case is left: the far end has started again since the dead link opened,** and we have not noticed. It has lost its own count, so one more on ours
-can still be less than what the two ends said on the dead link. Then the first redial loses, as `Duplicate`. The far end hears its old count
-there, so the second wins. The next change to the rank ends that: the later of the two counts, and a count for each peer.
+It also holds if the far end has started again since the dead link opened, and we have not noticed. A model of its own checks the choice
+([`link-rank/`](../superpowers/formal/link-rank/README.md)).
 
 **Dial like that for a reason, and until one dial has opened:** the app has come back to the front, say, or the network has changed. Never on every
 sighting. The rule makes each such dial win, so a loom that dialled at each sighting would swap a healthy link for a new one time and again. The model has
 that too (`peerDoubtStormOne`).
 
-**What a wrong guess costs.** If the old link was healthy, it is replaced and drained. The far end has heard a higher count, so it gives that
+**What a wrong guess costs.** If the old link was healthy, it is replaced and drained. The far end has heard that we do not trust it, so it gives that
 link the 2 s of a link that is probably dead. If our app reads nothing for that long, up to one window of what the far end sent is lost, as [above](#4572-step-5-kuilt-nw-moves-onto-the-shared-mesh).
-Our own side keeps its 10 s. If both ends dial at once, each with a drop counted, both have the 2 s.
+Our own side keeps its 10 s. If both ends dial at once, each in doubt, both have the 2 s.
 
 **Built in the mesh:** a dial names the peer with `Mesh.addLink(conn, redialOf = peer)`. `MeshConformanceSuite` has `aLinkThatNeitherEndKnowsIsDead`
 beside `aLinkThatOneEndKnowsIsDead`, and `aHealthyLinkThatIsDialledAgain` for the wrong guess, from one end and from both. Step 5 makes `NwLoom` keep to the rule.
@@ -385,7 +384,7 @@ beside `aLinkThatOneEndKnowsIsDead`, and `aHealthyLinkThatIsDialledAgain` for th
 
 | Goes | Because |
 |---|---|
-| `NwHello`, `Echo`, the count in the seam, `NwLinkRank` | `Hello` and `Open` carry them, and `LinkMemory` keeps them |
+| `NwHello`, `Echo`, the count in the seam, `NwLinkRank` | `Hello` and `Open` say what is needed, and nothing is kept |
 | `NwLinkOrder` | `Open` comes before data by construction, and part 1 says what keeps the goodbye last |
 | `NwOutbox` and its hand-over | the peer's queue |
 | the back-off after a first stall | see below |
@@ -482,8 +481,8 @@ it does when full decide whether a healthy link lives.
 - **But not when the app has stopped.** It takes the extra frame only if a frame has gone to the app since the last one, or none was waiting to. So an app
   that has stopped is found out 10 s after the last report, as on any link.
 
-**Which of two replaced links is older.** The two ends have to agree on it, so no clock is asked. On each link both ends said their drop count, and the
-sum of the two decides: the lower one is older. If the sums are equal, neither end had let a peer go in between, so the links were opened at about the same time. Then the one
+**Which of two replaced links is older.** The two ends have to agree on it, so no clock is asked. Each link has a number that both ends make
+from their two `Open`s, and the lower one is older. If the numbers are equal, neither end had lost or doubted a link in between. Then the one
 with the larger nonce is taken as older. That is the order in which a mesh chooses its live link (`LinkRank`), and the model does the same.
 
 **Whose progress counts: the seam's.** The app may be reading the other members while this one's old link stands still. That

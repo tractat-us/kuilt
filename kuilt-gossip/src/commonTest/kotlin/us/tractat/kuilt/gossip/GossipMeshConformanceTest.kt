@@ -17,6 +17,7 @@ import us.tractat.kuilt.conformance.RedialInDoubt
 import us.tractat.kuilt.conformance.StallRig
 import us.tractat.kuilt.conformance.StalledMember
 import us.tractat.kuilt.conformance.meshDeadLinkPair
+import us.tractat.kuilt.conformance.meshStrangers
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.fabric.Connection
@@ -73,7 +74,10 @@ class GossipMeshConformanceTest : MeshConformanceSuite() {
 
     /** The links are the mesh's below, and so is the choice between two of them. */
     override fun deadLink(): DeadLink = DeadLink.LetsThePeerBack(
-        DeadLinkRig(MeshReturn.entries.toSet(), step = DEFAULT_MESH_DRAIN_BOUND * 2, patience = 60.seconds, inDoubt = RedialInDoubt.Wins) { favours, comesBack ->
+        DeadLinkRig(
+            MeshReturn.entries.toSet(), step = DEFAULT_MESH_DRAIN_BOUND * 2, patience = 60.seconds, inDoubt = RedialInDoubt.Wins,
+            strangers = { favours -> meshStrangers(favours, DEFAULT_MESH_DRAIN_BOUND, over = ::gossiping) { connectionPair() } },
+        ) { favours, comesBack ->
             meshDeadLinkPair(favours, comesBack, DEFAULT_MESH_DRAIN_BOUND, over = ::gossiping) { connectionPair() }
         },
     )
