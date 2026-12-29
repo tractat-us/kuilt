@@ -74,9 +74,8 @@ import us.tractat.kuilt.core.SeamTorn
  * between that and the queue, or while the send waits for room. Then the queue says that the frame is lost, and
  * the caller gets the same [SeamTorn] as from the first check.
  *
- * **Inbox backpressure.** Inbound frames are delivered through an [AppInbox] whose capacity
- * and overflow behaviour are governed by [policy] (default [DeliveryPolicy.Reliable],
- * capacity [DeliveryPolicy.DEFAULT_CAPACITY], overflow [us.tractat.kuilt.core.Overflow.SUSPEND]).
+ * **What waits for the app.** [policy] says how many frames may, and what becomes of the next one. Their bytes are limited
+ * too, to 4 MiB with the default: see [DeliveryPolicy.capacity].
  *
  * **Outbox.** What waits to be sent is limited to [DEFAULT_MESH_MAX_QUEUED_BYTES], as it is for each peer of a mesh (#4834).
  * Each frame counts for 128 bytes more than its own. While the queue is full, `broadcast` and `sendTo` wait, and nothing is
@@ -86,8 +85,8 @@ import us.tractat.kuilt.core.SeamTorn
  *   `Dispatchers.Default.limitedParallelism(1)`; test callers pass a
  *   `TestCoroutineDispatcher` derived from the test scheduler so that the seam's
  *   read/write loops share the same virtual clock as the test's `withTimeout`.
- * @param policy Governs the inbox's capacity and overflow behaviour.
- *   Defaults to [DeliveryPolicy.Reliable] (bounded, backpressured, lossless).
+ * @param policy how much may wait for the app, in frames and in bytes, and what becomes of the next frame.
+ *   Defaults to [DeliveryPolicy.Reliable], which makes the far end wait and drops nothing.
  */
 public fun identified(
     conn: Connection,
@@ -142,7 +141,7 @@ internal class LinkSeam(
 
     override fun arrivedFrom(peer: PeerId): Long? = if (peer == remoteId && peer in _peers.value) link.arrived else null
 
-    private val inbox = AppInbox(policy, DEFAULT_MESH_MAX_UNREAD_BYTES, extraEvery = link.stallBound / EXTRAS_PER_STALL_BOUND)
+    private val inbox = AppInbox(policy, unreadBytesFor(policy.capacity), extraEvery = link.stallBound / EXTRAS_PER_STALL_BOUND)
     override val incoming: Flow<Swatch> = inbox.incoming
 
     /** Guards [outbox]. */

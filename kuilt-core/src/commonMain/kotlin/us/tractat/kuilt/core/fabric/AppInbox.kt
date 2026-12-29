@@ -24,6 +24,14 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Swatch
 import kotlin.time.Duration
 
+private const val KIB = 1024L
+
+/**
+ * How many bytes may wait for an app where [frames] frames may: 16 KiB for each, and never less than 4 MiB (#4897). So the 256 frames that are
+ * the default come with 4 MiB, and an app that asks for more frames has room for more bytes.
+ */
+internal fun unreadBytesFor(frames: Int): Long = maxOf(4 * KIB * KIB, frames * 16 * KIB)
+
 /**
  * The way to the app of a mesh, which all its links share, or of a [LinkSeam], which has one. Frames that wait for the app take turns, in
  * the order they came to wait, and each gets its number as its turn comes. So the numbers are in the order of delivery.
@@ -43,7 +51,7 @@ import kotlin.time.Duration
 @OptIn(ExperimentalCoroutinesApi::class) // Channel.isEmpty. Only the holder of [turn] sends, so what it sees empty stays so.
 internal class AppInbox(
     private val policy: DeliveryPolicy,
-    private val maxBytes: Int,
+    private val maxBytes: Long,
     private val extraEvery: Duration,
     private val headerBytes: Int = 0,
 ) {
@@ -131,7 +139,7 @@ internal class AppInbox(
                 Overflow.SUSPEND -> if (!closed.value) return false
                 Overflow.DROP_OLDEST -> buffer.tryReceive().getOrNull()?.let(::left)
                 Overflow.DROP_LATEST -> break
-                Overflow.FAIL -> if (!closed.value) throw FrameOverflow("the app has not read ${policy.capacity} frames or $maxBytes bytes")
+                Overflow.FAIL -> if (!closed.value) throw FrameOverflow(whyFull(next.payloadSize))
             }
         }
         moves.update { it + 1 }
@@ -142,6 +150,11 @@ internal class AppInbox(
         val fits = bytes + size <= maxBytes || buffer.isEmpty || (hasWaited && tookOne)
         if (fits) bytes += size
         fits
+    }
+
+    private fun whyFull(size: Int): String = lock.withLock {
+        if (bytes + size <= maxBytes) "the app has ${policy.capacity} frames to read, which is the limit"
+        else "the app has $bytes bytes to read, and $size more are over the limit of $maxBytes"
     }
 
     /** [frame] is in the buffer no more. */

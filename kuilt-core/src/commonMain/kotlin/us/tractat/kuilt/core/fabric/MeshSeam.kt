@@ -305,8 +305,8 @@ private class Link(private val formed: FormedLink, replaceable: BothEnds, scope:
  *   virtual clock as the test's `withTimeout`.
  * @param random Source of per-connection nonces. Production defaults to [Random.Default]; tests
  *   pass a seeded [Random] so the dedup tiebreak is deterministic.
- * @param policy Delivery policy for the seam's inbound [Spool]. Defaults to [DeliveryPolicy.Reliable]
- *   (bounded, backpressured). Pass [DeliveryPolicy.Lossy] for a lossy radio-style fabric or
+ * @param policy how much may wait for the app, in frames and in bytes ([DeliveryPolicy.capacity]), and what becomes of the next frame.
+ *   Defaults to [DeliveryPolicy.Reliable], which makes the sender wait and drops nothing. Pass [DeliveryPolicy.Lossy] for a lossy radio-style fabric or
  *   [DeliveryPolicy.Strict] in tests that assert no overflow.
  * @param admission Per-link admission policy, asked within each link's greeting and before the link is published, both for
  *   [connections] and for every later [Mesh.addLink]. By default everyone is let in. Once supplied it decides for **every** link,
@@ -406,19 +406,6 @@ public val DEFAULT_MESH_STALL_BOUND: Duration = 10.seconds
  * A smaller limit makes both less likely, and a broadcast then waits sooner for the slowest peer.
  */
 public const val DEFAULT_MESH_MAX_QUEUED_BYTES: Int = 4 * 1024 * 1024
-
-/**
- * How many bytes wait at most for an app that reads slowly: 4 MiB in the seam's inbox, and as much again in the hold of each peer, where frames
- * wait while an older link to that peer may still have something ([DEFAULT_MESH_ORDERING_HOLD_CAPACITY]). The limits in frames
- * count as well, 256 for each. A frame that is larger than the whole limit goes in once nothing else is there.
- *
- * **Full, it is as with 256 frames.** The peer's next frame waits and what it sends then waits at its own end. A peer is kept as long as the
- * app goes on reading, however slowly. One whose frames an app has not read for [DEFAULT_MESH_STALL_BOUND] lets this device go.
- *
- * **An app that reads slowly can have more there.** A frame that has waited for a third of the stall bound goes in though the limit is reached, one for
- * each that the app takes. The far end would hear of no progress otherwise. `docs/architecture/link-stall.md` has the rule (#4897).
- */
-public const val DEFAULT_MESH_MAX_UNREAD_BYTES: Int = 4 * 1024 * 1024
 
 /** How often within one stall bound a full hold or inbox takes one more frame, so that the far end hears of progress in good time. */
 internal const val EXTRAS_PER_STALL_BOUND = 3
@@ -635,7 +622,7 @@ private class MeshSeam(
         var frames: Int = 0
     }
 
-    private val inbox = AppInbox(policy, limits.maxUnreadBytes, extraEvery = settings.stallBound / EXTRAS_PER_STALL_BOUND, MeshWire.TYPE_BYTES)
+    private val inbox = AppInbox(policy, unreadBytesFor(policy.capacity), extraEvery = settings.stallBound / EXTRAS_PER_STALL_BOUND, MeshWire.TYPE_BYTES)
 
     /** For each peer, its links that still have something for the app or may get it, in order. Guarded by [lock]. */
     private val arrivals = mutableMapOf<PeerId, PeerArrivals<Link>>()
@@ -943,7 +930,7 @@ private class MeshSeam(
     /** MUST be called with [lock] held. */
     private fun arrivalsOf(peer: PeerId): PeerArrivals<Link> = arrivals.getOrPut(peer) {
         PeerArrivals(
-            peer, limits.orderingHoldCapacity, limits.maxUnreadBytes, extraEvery = settings.stallBound / EXTRAS_PER_STALL_BOUND, inbox, scope, OPENING_WAIT,
+            peer, limits.orderingHoldCapacity, unreadBytesFor(limits.orderingHoldCapacity), extraEvery = settings.stallBound / EXTRAS_PER_STALL_BOUND, inbox, scope, OPENING_WAIT,
             onFull = { frames, bytes -> tell(MeshDisplacement.OrderingHoldOverflowed(peer, frames, limits.orderingHoldCapacity, bytes)) },
             onRefused = { link, why -> letGo(link, loss = null, why) },
             onEmpty = {

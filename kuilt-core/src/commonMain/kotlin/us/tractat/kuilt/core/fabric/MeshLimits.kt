@@ -20,8 +20,6 @@ import kotlin.time.Duration.Companion.seconds
  *   [DEFAULT_MESH_DRAIN_BOUND].
  * @property orderingHoldCapacity how many frames of a peer's newer link are held while the app has still to read what arrived on an older
  *   one, or while a link that may be older is still opening. More at [DEFAULT_MESH_ORDERING_HOLD_CAPACITY].
- * @property maxUnreadBytes how much may wait for this end's app, in the seam's inbox and again in the hold of each peer. More at
- *   [DEFAULT_MESH_MAX_UNREAD_BYTES].
  * @property drainLimit how long a link that another has replaced is kept in all, however much is still under way on it: 30 s by default.
  * @property pathBound how long one outage of a link's path may last before the link is given up: 30 s by default. It counts only on a link
  *   whose transport watches its path ([LinkTraits.path]).
@@ -35,14 +33,12 @@ public class MeshLimits(
     public val orderingHoldCapacity: Int = DEFAULT_MESH_ORDERING_HOLD_CAPACITY,
     public val drainLimit: Duration = 30.seconds,
     public val pathBound: Duration = 30.seconds,
-    public val maxUnreadBytes: Int = DEFAULT_MESH_MAX_UNREAD_BYTES,
 ) {
     init {
         require(stallBound.isFinite() && stallBound >= 1.milliseconds) {
             "stallBound must be finite and at least 1 ms (got $stallBound): with none, every send that waits at all drops its peer"
         }
         require(maxQueuedBytes > 0) { "maxQueuedBytes must be positive (got $maxQueuedBytes)" }
-        require(maxUnreadBytes > 0) { "maxUnreadBytes must be positive (got $maxUnreadBytes)" }
         require(drainBound.isPositive()) { "drainBound must be positive (got $drainBound): with none, a replaced link is cut with frames still on it" }
         // A hold of nothing would switch the order off, and not tune it.
         require(orderingHoldCapacity > 0) {
@@ -54,11 +50,11 @@ public class MeshLimits(
 
     override fun equals(other: Any?): Boolean = other is MeshLimits && stallBound == other.stallBound && maxQueuedBytes == other.maxQueuedBytes &&
         drainBound == other.drainBound && orderingHoldCapacity == other.orderingHoldCapacity &&
-        drainLimit == other.drainLimit && pathBound == other.pathBound && maxUnreadBytes == other.maxUnreadBytes
+        drainLimit == other.drainLimit && pathBound == other.pathBound
 
-    override fun hashCode(): Int = listOf(stallBound, maxQueuedBytes, drainBound, orderingHoldCapacity, drainLimit, pathBound, maxUnreadBytes).hashCode()
+    override fun hashCode(): Int = listOf(stallBound, maxQueuedBytes, drainBound, orderingHoldCapacity, drainLimit, pathBound).hashCode()
 
     override fun toString(): String =
         "MeshLimits(stallBound=$stallBound, maxQueuedBytes=$maxQueuedBytes, drainBound=$drainBound, orderingHoldCapacity=$orderingHoldCapacity, " +
-            "drainLimit=$drainLimit, pathBound=$pathBound, maxUnreadBytes=$maxUnreadBytes)"
+            "drainLimit=$drainLimit, pathBound=$pathBound)"
 }

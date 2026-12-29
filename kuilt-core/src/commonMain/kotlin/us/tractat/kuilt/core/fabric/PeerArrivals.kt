@@ -56,7 +56,7 @@ import kotlin.time.Duration.Companion.milliseconds
 internal class PeerArrivals<L : Any>(
     private val peer: PeerId,
     private val capacity: Int,
-    private val maxBytes: Int,
+    private val maxBytes: Long,
     private val extraEvery: Duration,
     private val inbox: AppInbox,
     private val scope: CoroutineScope,
