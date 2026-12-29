@@ -161,6 +161,8 @@ public class GamePresence(
         initial = EphemeralMap.empty(),
         valueSerializer = EphemeralMap.serializer(String.serializer()),
         scope = presenceScope,
+        // The board is read by peer id.
+        replica = ReplicaId(seam.selfId.value),
         config = QuilterConfig(expectVirtualTime = expectVirtualTime),
         clock = clock,
         random = random,

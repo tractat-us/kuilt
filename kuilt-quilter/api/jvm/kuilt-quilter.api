@@ -372,6 +372,7 @@ public abstract interface annotation class us/tractat/kuilt/quilter/QuilterInter
 public final class us/tractat/kuilt/quilter/QuilterKt {
 	public static final fun Quilter-vsEfi8Q (Lus/tractat/kuilt/core/Seam;Lus/tractat/kuilt/crdt/Quilted;Lkotlinx/serialization/KSerializer;Lkotlinx/coroutines/CoroutineScope;Ljava/lang/String;Lus/tractat/kuilt/quilter/QuilterConfig;Lus/tractat/kuilt/quilter/MonotonicMillis;Lkotlinx/serialization/BinaryFormat;Lkotlin/jvm/functions/Function1;Lkotlin/random/Random;)Lus/tractat/kuilt/quilter/Quilter;
 	public static synthetic fun Quilter-vsEfi8Q$default (Lus/tractat/kuilt/core/Seam;Lus/tractat/kuilt/crdt/Quilted;Lkotlinx/serialization/KSerializer;Lkotlinx/coroutines/CoroutineScope;Ljava/lang/String;Lus/tractat/kuilt/quilter/QuilterConfig;Lus/tractat/kuilt/quilter/MonotonicMillis;Lkotlinx/serialization/BinaryFormat;Lkotlin/jvm/functions/Function1;Lkotlin/random/Random;ILjava/lang/Object;)Lus/tractat/kuilt/quilter/Quilter;
+	public static final fun freshReplicaId-ngToHgY (Ljava/lang/String;)Ljava/lang/String;
 }
 
 public final class us/tractat/kuilt/quilter/ReplicationTimeGuardKt {
