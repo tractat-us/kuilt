@@ -2447,7 +2447,7 @@ abstract class us.tractat.kuilt.conformance/SeamConformanceSuite { // us.tractat
     final fun hostBurstSurvivesFlushThenClose() // us.tractat.kuilt.conformance/SeamConformanceSuite.hostBurstSurvivesFlushThenClose|hostBurstSurvivesFlushThenClose(){}[0]
 
     // Targets: [apple]
-    final fun hostBurstToASlowConsumerStillSendingIsAnInOrderPrefix() // us.tractat.kuilt.conformance/SeamConformanceSuite.hostBurstToASlowConsumerStillSendingIsAnInOrderPrefix|hostBurstToASlowConsumerStillSendingIsAnInOrderPrefix(){}[0]
+    final fun hostBurstToASlowConsumerStillSendingArrivesWhole() // us.tractat.kuilt.conformance/SeamConformanceSuite.hostBurstToASlowConsumerStillSendingArrivesWhole|hostBurstToASlowConsumerStillSendingArrivesWhole(){}[0]
 
     // Targets: [apple]
     final fun hostStateIsWovenEvenAlone() // us.tractat.kuilt.conformance/SeamConformanceSuite.hostStateIsWovenEvenAlone|hostStateIsWovenEvenAlone(){}[0]
@@ -2468,7 +2468,7 @@ abstract class us.tractat.kuilt.conformance/SeamConformanceSuite { // us.tractat
     final fun joinerBurstSurvivesFlushThenClose() // us.tractat.kuilt.conformance/SeamConformanceSuite.joinerBurstSurvivesFlushThenClose|joinerBurstSurvivesFlushThenClose(){}[0]
 
     // Targets: [apple]
-    final fun joinerBurstToASlowConsumerStillSendingIsAnInOrderPrefix() // us.tractat.kuilt.conformance/SeamConformanceSuite.joinerBurstToASlowConsumerStillSendingIsAnInOrderPrefix|joinerBurstToASlowConsumerStillSendingIsAnInOrderPrefix(){}[0]
+    final fun joinerBurstToASlowConsumerStillSendingArrivesWhole() // us.tractat.kuilt.conformance/SeamConformanceSuite.joinerBurstToASlowConsumerStillSendingArrivesWhole|joinerBurstToASlowConsumerStillSendingArrivesWhole(){}[0]
 
     // Targets: [apple]
     final fun membershipDrainDeclarationIsHonest() // us.tractat.kuilt.conformance/SeamConformanceSuite.membershipDrainDeclarationIsHonest|membershipDrainDeclarationIsHonest(){}[0]
@@ -2600,7 +2600,7 @@ abstract class us.tractat.kuilt.conformance/SeamConformanceSuite { // us.tractat
     final fun hostBurstSurvivesFlushThenClose(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/SeamConformanceSuite.hostBurstSurvivesFlushThenClose|hostBurstSurvivesFlushThenClose(){}[0]
 
     // Targets: [wasmJs]
-    final fun hostBurstToASlowConsumerStillSendingIsAnInOrderPrefix(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/SeamConformanceSuite.hostBurstToASlowConsumerStillSendingIsAnInOrderPrefix|hostBurstToASlowConsumerStillSendingIsAnInOrderPrefix(){}[0]
+    final fun hostBurstToASlowConsumerStillSendingArrivesWhole(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/SeamConformanceSuite.hostBurstToASlowConsumerStillSendingArrivesWhole|hostBurstToASlowConsumerStillSendingArrivesWhole(){}[0]
 
     // Targets: [wasmJs]
     final fun hostStateIsWovenEvenAlone(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/SeamConformanceSuite.hostStateIsWovenEvenAlone|hostStateIsWovenEvenAlone(){}[0]
@@ -2621,7 +2621,7 @@ abstract class us.tractat.kuilt.conformance/SeamConformanceSuite { // us.tractat
     final fun joinerBurstSurvivesFlushThenClose(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/SeamConformanceSuite.joinerBurstSurvivesFlushThenClose|joinerBurstSurvivesFlushThenClose(){}[0]
 
     // Targets: [wasmJs]
-    final fun joinerBurstToASlowConsumerStillSendingIsAnInOrderPrefix(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/SeamConformanceSuite.joinerBurstToASlowConsumerStillSendingIsAnInOrderPrefix|joinerBurstToASlowConsumerStillSendingIsAnInOrderPrefix(){}[0]
+    final fun joinerBurstToASlowConsumerStillSendingArrivesWhole(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/SeamConformanceSuite.joinerBurstToASlowConsumerStillSendingArrivesWhole|joinerBurstToASlowConsumerStillSendingArrivesWhole(){}[0]
 
     // Targets: [wasmJs]
     final fun membershipDrainDeclarationIsHonest(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/SeamConformanceSuite.membershipDrainDeclarationIsHonest|membershipDrainDeclarationIsHonest(){}[0]

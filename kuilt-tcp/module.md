@@ -45,7 +45,11 @@ nothing limits how long a frozen end is waited for. `docs/tcp-wire.md` in the re
 
 When the far end leaves, your app can still read the messages that had arrived, up to the 256 that the seam keeps. With
 more than that, the seam waits for your app to take some, and ends with an error once it has taken none for 10 s.
-With an older far end, read before you send: a send that fails ends the seam, and only the kept messages are left.
+With an older far end there can be more than your app has been given. If a send fails then, your app has 10 s to read the rest.
+
+`close` returns at once. The socket itself stays open in the background until the far end closes too, so that nothing you
+sent is lost if the far end was still sending. It waits until the far end has been silent for 10 s, and for 60 s at most.
+Then a far end that has not read everything gets 60 s more. So a frozen far end can hold a socket for a minute or two.
 
 ## Real IO, real clock
 
