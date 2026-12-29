@@ -147,13 +147,14 @@ goes the same way. The model draws from two nonces, so it shows that nothing bou
 
 - **An end that is wrong,** and dials over a healthy link. The pair settles, the order holds and nothing is lost without an excuse (`peerDoubtWrongOne`, `peerDoubtTwo`).
   The old link is replaced, so what was unread there can be cut with it, as with any replaced link (`lost:window`).
-- **Both ends dial at once,** each with a drop counted. That takes three links: the old one and two new ones (`peerDoubtBoth…`). The two new ones
-  tie, the nonce chooses, and both ends choose alike.
+- **Both ends dial at once,** each with a drop counted. That takes three links: the old one and two new ones. The two new ones tie, the nonce
+  chooses, and both ends choose alike, over a healthy link (`peerDoubtBoth`) and over a dead one (`peerDoubtBothDead`).
 - **An end that dials over a healthy link time and again** never settles (`peerDoubtStormOne`), since each new link wins. Without the rule the smallest nonce ends that
   (`peerDoubtStormTieOne`). **So the rule needs its second half: such a dial has a reason, and there is one for each reason.** That cannot come from the mesh. It is
   for the fabric to keep, and `nw-send.md` says how.
 
-The 2 s for the drained link are a matter of time, and not modelled, as below. Three links were run for the order with nothing dead, and with a dead link for one frame.
+The 2 s for the drained link are a matter of time, and not modelled, as below. With three links the order was run
+with nothing dead (`peerDoubtBothTwo`). With a dead link they were run with one frame, so not for the order.
 
 **Not modelled here:**
 
@@ -508,10 +509,11 @@ two workers, and its log, with any counterexample, is in `$OUT/<variant>-<check>
 rows, H2 and H3 took about 4 minutes with `JOBS=3` on a loaded 16-core laptop. A three-link row that
 holds takes several minutes: see `expected.txt`. `TIMEOUT`, in seconds, fences one run, and a run that does
 not finish prints `ERROR`. The 75 `silent…` rows took about 20 minutes with `JOBS=2`, and those 193 rows about 40. With
-the `peer…` rows there are 330. They took 36 minutes with `JOBS=6`, on a machine busy with other work.
+the `peer…` rows there were 330. They took 36 minutes with `JOBS=6`, on a machine busy with other work. The `peerDoubt…` rows came after that.
+Those with three links took up to 40 minutes on the same machine.
 
 The new constants leave the older variants as they were: `mergedTwo`, `f1wireTwo`, `numMarkTwo` and `reviewedCapTwo`
-reach the same number of states as before them. After the first three of the four of #4572, the 40 rows that hold in ten older variants do too.
+reach the same number of states as before them. After the first three of the four of #4572, the 40 rows that hold in ten older variants do too. After `Doubt` and `DoubtCounts`, 69 rows of older two-link variants gave the verdicts that they gave before.
 
 ## The scene
 
@@ -577,7 +579,7 @@ reach the same number of states as before them. After the first three of the fou
   come from 20 s on" are one step here: a replaced link that holds back its winner may be cut at any
   moment before its last piece is handed over.
 - **A fourth link, a second failure, a third frame.** The three-link rows run without the stall timer.
-- **Liveness at three links.** `Agree`, `DrainsEnd` and `Accounted` were run at two.
+- **Liveness at three links,** outside `peerDoubtBoth…`. `Agree`, `DrainsEnd` and `Accounted` were run at two.
 - **`b` learning of a link late.** A link is known to both ends from the step it opens. With `numbered`,
   a frame on a link `b` has not heard of yet could be given up as a gap, and dropped when it comes.
 - **Whether a redial ever succeeds, outside the `silent…` variants.** There, with every link spent the model
