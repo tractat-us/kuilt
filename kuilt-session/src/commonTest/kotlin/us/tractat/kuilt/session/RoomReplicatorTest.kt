@@ -20,6 +20,7 @@ import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.QuilterConfig
+import us.tractat.kuilt.test.assertAll
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -89,4 +90,23 @@ class RoomReplicatorTest {
             joinerRoom.leave()
             hostRoom.leave()
         }
+
+    /** An app that stores its state passes the id it wrote under before (#4821). */
+    @Test
+    fun `a replicator writes under the id it is given, and under a new one if it is given none`() = runTest(UnconfinedTestDispatcher()) {
+        val factory = SeamRoomFactory(InMemoryLoom(), backgroundScope, { kotlin.time.Instant.fromEpochMilliseconds(0L) }, fakeKeyStore(0), actAs = { ActAs.Device }, deviceId = { "device-0" })
+        val room = factory.host(Pattern("Alice"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
+        val clock = MonotonicMillis { testScheduler.currentTime }
+        val stored = ReplicaId("stored-id")
+        val given = RoomReplicator(room, "given", GCounter.ZERO, GCounter.serializer(), backgroundScope, config, clock, Random(1L), replica = stored)
+        val unnamed = List(2) { RoomReplicator(room, "unnamed-$it", GCounter.ZERO, GCounter.serializer(), backgroundScope, config, clock, Random(2L)) }
+
+        given.mutate { it.inc(given.replica, 3L) }
+
+        assertAll(
+            { assertEquals(stored, given.replica) },
+            { assertEquals(GCounter.ZERO.inc(stored, 3L).delta, given.state.value) },
+            { assertEquals(3, (unnamed.map { it.replica } + ReplicaId(room.selfId.value)).toSet().size, "each is new, and none is the peer's own") },
+        )
+    }
 }

@@ -17,7 +17,9 @@ So `Quilter` writes under a new id each time you make one, `freshReplicaId(seam.
 persona always does. Read the id from `replicator.replica` when a write asks for one.
 
 Pass an id of your own only if the app stores the state and restores it before it writes. That is worth doing
-where a peer starts often and the data lives for years, because every id that has written stays in the data.
+where a peer starts often and the data lives for years, because every id that has written stays in the data. For a
+set, a counter or an `Rga` that is about 64 bytes for each start that wrote. An `ORMap` keeps one whole value for each
+key and each start that wrote it, so for a map store the state and pass one id.
 
 ## Two-peer GCounter convergence
 

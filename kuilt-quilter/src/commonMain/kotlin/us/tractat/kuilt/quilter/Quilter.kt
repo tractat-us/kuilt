@@ -606,15 +606,17 @@ public class Quilter<S : Quilted<S>>(
     private val expectedReceiveSeq: MutableMap<ReplicaId, Long> = mutableMapOf()
 
     /**
-     * The receive cursor of each evicted author, for when it comes back ([forgetReplicaOf]). Our vector
-     * does not carry it. It is asked only where a whole state cannot be taken and the first deltas are
-     * gone, since any other state brings its own cursor ([refuseWholeState]). The oldest of
-     * [REMEMBERED_CURSORS] goes first. Under [lock].
+     * The place of each author we forgot ([forgetReplicaOf]). Our vector does not carry it. It is asked
+     * when a peer's digest names the author ([forgottenOf]), and when the author comes back: then a
+     * confirmed one is its cursor again ([takeUpPlaceOf]), and any other is asked only where its whole
+     * state cannot be taken and its first deltas are gone, since any other state brings its own cursor
+     * ([refuseWholeState]). The oldest of [REMEMBERED_CURSORS] goes first. Under [lock].
      */
-    private val rememberedCursors: LinkedHashMap<ReplicaId, Long> = LinkedHashMap()
+    private val rememberedCursors: LinkedHashMap<ReplicaId, RememberedCursor> = LinkedHashMap()
 
     /** Exposed internally so tests can count what is remembered. */
-    internal val rememberedCursorsForTest: Map<ReplicaId, Long> get() = lock.section { rememberedCursors.toMap() }
+    internal val rememberedCursorsForTest: Map<ReplicaId, Long>
+        get() = lock.section { rememberedCursors.mapValues { (_, place) -> place.next } }
 
     /** Buffered out-of-order inbound deltas: pendingInbound[sender][seq] = delta. */
     private val pendingInbound: MutableMap<ReplicaId, MutableMap<Long, S>> = mutableMapOf()
@@ -1569,25 +1571,53 @@ public class Quilter<S : Quilted<S>>(
      *
      * Safe to forget: if that replica's deltas arrive again, the first one opens a gap from seq 1,
      * whose [QuiltMessage.Resend] the sender answers with a whole state once it has GC'd the
-     * range, and that state resyncs the cursor. A peer's later digest that still carries the pruned
-     * component reads as one showing something we lack, so it costs one capped whole-state
-     * request, and the next root match restores the component. That ends once every peer that
-     * linked to the replica has evicted it too. A replica we only ever heard of through a relay
+     * range, and that state resyncs the cursor. A replica we only ever heard of through a relay
      * names no peer here, and is not pruned.
      *
-     * One thing is lost with the cursor where that replica's whole states cannot be read: which of
-     * its deltas we have had. Its place is therefore remembered apart ([rememberedCursors]).
+     * Its place is remembered apart ([rememberedCursors]), for two uses. A peer's later digest that still
+     * carries the component shows nothing we lack, and does not bring it back into our vector: two peers
+     * that forget at different times would otherwise hand it to each other for good. And where that
+     * replica's whole states cannot be read, nothing else says which of its deltas we have had.
      */
     private fun forgetReplicaOf(peer: PeerId) {
         val gone = replicaOf.remove(peer) ?: return
         if (gone in replicaOf.values) return
         expectedReceiveSeq[gone]?.let { cursor ->
             rememberedCursors.remove(gone) // so that it goes to the end
-            rememberedCursors[gone] = cursor
+            rememberedCursors[gone] = RememberedCursor(next = cursor, confirmed = false)
             if (rememberedCursors.size > REMEMBERED_CURSORS) rememberedCursors.remove(rememberedCursors.keys.first())
         }
         forgetReceived(gone)
     }
+
+    /** Whether we forgot [author] and have heard nothing of its own since. One that writes again has a cursor or a stop. Under [lock]. */
+    private fun isForgotten(author: ReplicaId): Boolean =
+        author in rememberedCursors && author !in expectedReceiveSeq && author !in stoppedAt
+
+    /**
+     * Notes that a peer whose state equals ours has seen the forgotten [author] through [high]. So have we,
+     * then, in whatever numbering the author is now. Under [lock].
+     */
+    private fun confirmPlaceOf(author: ReplicaId, high: Long) {
+        val confirmedBefore = rememberedCursors.getValue(author).takeIf { it.confirmed }?.next ?: 0L
+        rememberedCursors[author] = RememberedCursor(next = maxOf(confirmedBefore, high + 1), confirmed = true)
+    }
+
+    /** Hears [author], which has sent something of its own, from its confirmed place if we forgot it. Under [lock]. */
+    private fun takeUpPlaceOf(author: ReplicaId) {
+        val place = rememberedCursors[author]?.takeIf { it.confirmed && isForgotten(author) } ?: return
+        rememberedCursors.remove(author)
+        expectedReceiveSeq[author] = place.next
+    }
+
+    /**
+     * What we have seen of the authors in [seen] that we forgot. Only of those, so that vectors equal but
+     * for them stay equal, and not of [sender], whose digest it is: it is back, and a
+     * [QuiltMessage.Resend] asks it for all that our cursor does not cover. Under [lock].
+     */
+    private fun forgottenOf(seen: VersionVector, sender: ReplicaId): VersionVector = VersionVector.of(
+        seen.entries.keys.filter { it != sender && isForgotten(it) }.associateWith { rememberedCursors.getValue(it).next - 1 },
+    )
 
     /**
      * Records that [peer] writes as [named], and forgets the replica it wrote as before
@@ -1598,6 +1628,7 @@ public class Quilter<S : Quilted<S>>(
         if (replicaOf[peer] == named) return
         forgetReplicaOf(peer)
         replicaOf[peer] = named
+        takeUpPlaceOf(named)
     }
 
     private fun isStale(peer: PeerId, nowMs: Long): Boolean {
@@ -1827,6 +1858,7 @@ public class Quilter<S : Quilted<S>>(
      */
     private fun onDelta(sender: PeerId, msg: QuiltMessage.Delta) {
         val senderReplica = msg.sender
+        takeUpPlaceOf(senderReplica)
         val delta = readState(sender, msg.needs, msg.delta)
         if (delta == null) {
             stopAt(sender, senderReplica, msg.seq)
@@ -2230,7 +2262,7 @@ public class Quilter<S : Quilted<S>>(
     private fun refuseWholeState(sender: PeerId, author: ReplicaId, bytes: ByteArray, upThrough: Long, collectedThrough: Long) {
         unreadableRoots[sender] = fnv1a64(bytes)
         if ((expectedReceiveSeq[author] ?: 1L) <= collectedThrough) {
-            val heardThrough = (rememberedCursors.remove(author) ?: 1L) - 1
+            val heardThrough = (rememberedCursors.remove(author)?.next ?: 1L) - 1
             if (heardThrough <= upThrough) resyncReceiveCursor(sender, author, heardThrough)
         }
         val next = expectedReceiveSeq[author] ?: 1L
@@ -2334,13 +2366,14 @@ public class Quilter<S : Quilted<S>>(
                 when (author) {
                     replica -> Unit
                     msg.sender -> resyncReceiveCursor(sender, author, high)
-                    else -> raiseReceiveCursor(sender, author, high)
+                    // Raising the cursor would put the author back in our digest, for this peer to take back once it forgets it too.
+                    else -> if (isForgotten(author)) confirmPlaceOf(author, high) else raiseReceiveCursor(sender, author, high)
                 }
             }
             return
         }
         // Our held writes count as seen: a peer that lacks them is behind us, and has nothing for us.
-        val ours = seenVector(own = newestWriteSeq())
+        val ours = seenVector(own = newestWriteSeq()).ceilWith(forgottenOf(seen, msg.sender))
         // The last delta of the sender's own that asking by Resend can still bring us.
         val resendable = minOf(seen[msg.sender], stopOf(msg.sender) - 1)
         when {
@@ -2828,6 +2861,9 @@ internal fun <S : Quilted<S>> checkPublishIsTheJoin(old: View<S>, new: View<S>) 
 /** Whether [new] is the join of [old] and itself: the oracle's question, without the throw. */
 internal fun <S : Quilted<S>> isTheJoin(old: View<S>, new: View<S>): Boolean = old.state.piece(new.state) == new.state
 
+/** The [next] seq to expect of an author that was forgotten. It is [confirmed] once a peer with an equal state has named it since. */
+private class RememberedCursor(val next: Long, val confirmed: Boolean)
+
 /** The roots of a peer's whole state and of our own at one moment. */
 private data class StatePair(val theirs: Long, val ours: Long)
 
@@ -2846,16 +2882,19 @@ private class OutstandingFullStateRequest(val peer: PeerId, val seen: VersionVec
  * is often the same in each run. One that acts as a persona always has the same.
  *
  * It starts with the peer's id so that a log can be read, and so that two peers that write at once are ordered by their own
- * ids and not by chance. So the peer that wrote as an id is what stands before its last `#`. That is no proof, since a peer can
+ * ids and not by chance. (Where one id is the start of the other, the character that follows is compared with the `#`.) The peer that wrote as an id is what stands before its last `#`. That is no proof, since a peer can
  * write under any id. A peer id of more than 128 bytes is cut there, because a [us.tractat.kuilt.crdt.JsonCrdt] takes no
  * replica id of more than 256. An app that has to match the two for sure sends the pair itself.
  *
- * Every id that has written stays in the data for good, at about the length of the id. So a peer that starts often, in a room
- * whose data lives for years, is better off with one id of its own, if it stores the data. [ReplicaId] says when that is safe.
+ * Every id that has written stays in the data for good. A set, a counter or an [us.tractat.kuilt.crdt.Rga] keeps about the length
+ * of the id for each start that wrote. An [us.tractat.kuilt.crdt.ORMap] keeps far more: for each key, one whole value for each
+ * start that wrote it, where one id would have replaced its own last value. So where a peer starts often, or the data is a map,
+ * store the state, restore it before the first write, and pass one id of your own. [ReplicaId] says when that is safe.
  */
 @OptIn(ExperimentalUuidApi::class)
 public fun freshReplicaId(peer: PeerId): ReplicaId {
-    val digits = Uuid.random().toULongs { high, low -> listOf(high, low) }
+    // The low 16 bits of the first half hold the fixed version number.
+    val digits = Uuid.random().toULongs { high, low -> listOf(high shr 16, low) }
         .joinToString("") { (it % FRESH_ID_LIMIT).toString(FRESH_ID_RADIX).padStart(FRESH_ID_DIGITS, '0') }
     return ReplicaId("${peer.value.cutTo(FRESH_ID_PEER_BYTES)}#$digits")
 }

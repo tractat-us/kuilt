@@ -14,7 +14,6 @@ import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.crdt.Patch
 import us.tractat.kuilt.crdt.Rga
-import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.crdt.RgaId
 import us.tractat.kuilt.crdt.RgaOp
 import us.tractat.kuilt.quilter.MonotonicMillis
@@ -53,12 +52,12 @@ import kotlin.test.assertEquals
  * `PolymorphicSerializer(Any::class)` for the element type [V] in
  * [RgaOp.Insert.value], which CBOR cannot encode. Use [Rga.wireSerializer]
  * (backed by [us.tractat.kuilt.crdt.RgaOpSerializer]) and pass the result to [Quilter]
- * as its `stateSerializer`.
+ * as its `valueSerializer`.
  *
  * ## API surface exercised
  *
  * - [InMemoryLoom] + `host`/`join` for in-process transport
- * - [Quilter] with a custom `stateSerializer`
+ * - [Quilter] with a custom `valueSerializer`
  * - [Rga.insertAt] to insert at an arbitrary visible position
  * - [Rga.removeAt] to delete a character and broadcast the tombstone
  * - [Quilter.apply] with `Patch(Rga.empty<Char>().apply(op))` — the
@@ -77,10 +76,9 @@ class RgaCollabEditTest {
         random: Random,
     ) =
         Quilter(
-            replica = ReplicaId(seam.selfId.value),
             seam = seam,
             initial = Rga.empty<Char>(),
-            stateSerializer = rgaSerializer,
+            valueSerializer = rgaSerializer,
             scope = scope,
             config = replicatorCfg,
             clock = clock,
