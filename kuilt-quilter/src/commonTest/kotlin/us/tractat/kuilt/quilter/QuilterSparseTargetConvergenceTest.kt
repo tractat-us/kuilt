@@ -23,6 +23,10 @@
 
 package us.tractat.kuilt.quilter
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.job
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.InMemoryLoom
@@ -158,81 +162,80 @@ class QuilterSparseTargetConvergenceTest {
      * only, never the final value.
      */
     @Test
-    fun convergenceIsIndependentOfAntiEntropySeed() {
-        val seeds = (1L..20L).toList()
-        for (seed in seeds) {
-            runTest(UnconfinedTestDispatcher()) {
-                val loom = InMemoryLoom()
-                val rawSeamA = loom.host(Pattern("seed-$seed"))
-                val seamB = loom.join(InMemoryTag("b-$seed"))
-                val seamC = loom.join(InMemoryTag("c-$seed"))
+    fun convergenceIsIndependentOfAntiEntropySeed() = runTest(UnconfinedTestDispatcher()) {
+        for (seed in 1L..20L) {
+            val round = CoroutineScope(backgroundScope.coroutineContext + Job(backgroundScope.coroutineContext.job))
+            val loom = InMemoryLoom()
+            val rawSeamA = loom.host(Pattern("seed-$seed"))
+            val seamB = loom.join(InMemoryTag("b-$seed"))
+            val seamC = loom.join(InMemoryTag("c-$seed"))
 
-                val chaosA = ChaosSeam(
-                    rawSeamA,
-                    ChaosConfig(dropProbability = 1.0),
-                    backgroundScope,
-                    seed = seed * 17L,
-                )
-                val aReplica = ReplicaId(rawSeamA.selfId.value)
+            val chaosA = ChaosSeam(
+                rawSeamA,
+                ChaosConfig(dropProbability = 1.0),
+                round,
+                seed = seed * 17L,
+            )
+            val aReplica = ReplicaId(rawSeamA.selfId.value)
 
-                val repA = Quilter(
-                    replica = aReplica,
-                    seam = chaosA,
-                    initial = GCounter.ZERO,
-                    stateSerializer = SPARSE_MSG_SER.stateSerializer,
-                    scope = backgroundScope,
-                    config = config,
-                    deltaTargets = { peers -> peers.filterTo(mutableSetOf()) { it == seamB.selfId } },
-                    random = Random(seed),
-                    clock = MonotonicMillis { testScheduler.currentTime },
-                )
-                val repB = Quilter(
-                    replica = ReplicaId(seamB.selfId.value),
-                    seam = seamB,
-                    initial = GCounter.ZERO,
-                    stateSerializer = SPARSE_MSG_SER.stateSerializer,
-                    scope = backgroundScope,
-                    config = config,
-                    clock = MonotonicMillis { testScheduler.currentTime },
-                    random = Random(5),
-                )
-                val repC = Quilter(
-                    replica = ReplicaId(seamC.selfId.value),
-                    seam = seamC,
-                    initial = GCounter.ZERO,
-                    stateSerializer = SPARSE_MSG_SER.stateSerializer,
-                    scope = backgroundScope,
-                    config = config,
-                    clock = MonotonicMillis { testScheduler.currentTime },
-                    random = Random(6),
-                )
+            val repA = Quilter(
+                replica = aReplica,
+                seam = chaosA,
+                initial = GCounter.ZERO,
+                stateSerializer = SPARSE_MSG_SER.stateSerializer,
+                scope = round,
+                config = config,
+                deltaTargets = { peers -> peers.filterTo(mutableSetOf()) { it == seamB.selfId } },
+                random = Random(seed),
+                clock = MonotonicMillis { testScheduler.currentTime },
+            )
+            val repB = Quilter(
+                replica = ReplicaId(seamB.selfId.value),
+                seam = seamB,
+                initial = GCounter.ZERO,
+                stateSerializer = SPARSE_MSG_SER.stateSerializer,
+                scope = round,
+                config = config,
+                clock = MonotonicMillis { testScheduler.currentTime },
+                random = Random(5),
+            )
+            val repC = Quilter(
+                replica = ReplicaId(seamC.selfId.value),
+                seam = seamC,
+                initial = GCounter.ZERO,
+                stateSerializer = SPARSE_MSG_SER.stateSerializer,
+                scope = round,
+                config = config,
+                clock = MonotonicMillis { testScheduler.currentTime },
+                random = Random(6),
+            )
 
-                testScheduler.advanceUntilIdle()
+            testScheduler.advanceUntilIdle()
 
-                repA.apply(repA.state.value.inc(aReplica, 5L))
-                testScheduler.advanceUntilIdle()
+            repA.apply(repA.state.value.inc(aReplica, 5L))
+            testScheduler.advanceUntilIdle()
 
-                // 15 rounds sufficient for a 3-node room (C gets ~7-8 expected picks).
-                testScheduler.advanceTimeBy(antiEntropyMs * 15 + 1)
-                testScheduler.runCurrent()
+            // 15 rounds sufficient for a 3-node room (C gets ~7-8 expected picks).
+            testScheduler.advanceTimeBy(antiEntropyMs * 15 + 1)
+            testScheduler.runCurrent()
 
-                assertAll(
-                    {
-                        assertEquals(
-                            5L,
-                            repB.state.value.value,
-                            "seed=$seed: B must converge",
-                        )
-                    },
-                    {
-                        assertEquals(
-                            5L,
-                            repC.state.value.value,
-                            "seed=$seed: C must converge regardless of anti-entropy peer-pick order",
-                        )
-                    },
-                )
-            }
+            assertAll(
+                {
+                    assertEquals(
+                        5L,
+                        repB.state.value.value,
+                        "seed=$seed: B must converge",
+                    )
+                },
+                {
+                    assertEquals(
+                        5L,
+                        repC.state.value.value,
+                        "seed=$seed: C must converge regardless of anti-entropy peer-pick order",
+                    )
+                },
+            )
+            round.cancel()
         }
     }
 }

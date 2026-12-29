@@ -5,20 +5,33 @@
 
 package us.tractat.kuilt.quilter
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
+import us.tractat.kuilt.crdt.ElementGoneException
+import us.tractat.kuilt.crdt.ElementId
 import us.tractat.kuilt.crdt.GCounter
+import us.tractat.kuilt.crdt.JsonContent
+import us.tractat.kuilt.crdt.JsonCrdt
+import us.tractat.kuilt.crdt.JsonEditor
+import us.tractat.kuilt.crdt.JsonPath
 import us.tractat.kuilt.crdt.LWWMap
 import us.tractat.kuilt.crdt.Patch
 import us.tractat.kuilt.crdt.PNCounter
 import us.tractat.kuilt.crdt.Rga
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.crdt.RgaId
+import us.tractat.kuilt.crdt.piece
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.test.FakeSeam
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import kotlinx.serialization.cbor.Cbor
@@ -113,6 +126,179 @@ internal fun sampleQuilterMutateOrSkip() = runTest(
     assertEquals(true, claim("north", "alice", 1L), "the seat was free — published")
     assertEquals(false, claim("north", "bob", 2L), "already taken — nothing published, no frame sent")
     assertEquals("alice", seats.state.value["north"])
+}
+
+// ── Quilter shared document ───────────────────────────────────────────────────
+
+/**
+ * A [JsonCrdt] that two phones share: add an element and keep its id, make two writes as one change, and
+ * handle a tap on an element that somebody else has just removed.
+ */
+@Suppress("unused")
+internal fun sampleQuilterSharedDocument() = runTest(
+    StandardTestDispatcher(),
+    timeout = TEST_WEDGE_BACKSTOP,
+) {
+    val loom = InMemoryLoom()
+    val seamAnn = loom.host(Pattern("dinner"))
+    val seamBob = loom.join(InMemoryTag("bob"))
+
+    val cfg = QuilterConfig(expectVirtualTime = true)
+    val virtualTime = MonotonicMillis { testScheduler.currentTime }
+
+    // At each start of the app: the document that was stored, if there is one. The `Quilter` takes a new id to write under.
+    fun share(seam: Seam, stored: JsonCrdt = JsonCrdt.empty()) = Quilter(
+        seam = seam,
+        initial = stored,
+        valueSerializer = JsonCrdt.serializer(),
+        scope = backgroundScope,
+        config = cfg, clock = virtualTime, random = Random(seed = 1), // an app leaves these three out
+    )
+    val ann = share(seamAnn)
+    val bob = share(seamBob)
+    kotlinx.coroutines.delay(1)
+
+    val venues = JsonPath("venues")
+
+    // Ann adds a venue at the end of the list, and keeps its id to find it again.
+    fun addVenue(name: String): ElementId {
+        lateinit var added: ElementId
+        ann.mutate { doc ->
+            doc.edit(ann.replica) {
+                added = insert(venues, after = elements(venues).lastOrNull(), JsonContent.Object("name" to JsonContent.Value(name)))
+            }
+        }
+        return added
+    }
+    val cafe = venues / addVenue("Café")
+    addVenue("Park")
+    kotlinx.coroutines.delay(10)
+
+    // Bob writes a new name and a price as one change, so nobody sees one without the other.
+    bob.mutate { doc ->
+        doc.edit(bob.replica) {
+            set(cafe / "name", JsonContent.Value("Café Rosa"))
+            set(cafe / "price", JsonContent.Value(20))
+        }
+    }
+    kotlinx.coroutines.delay(10)
+    val rosa = JsonContent.Object("name" to JsonContent.Value("Café Rosa"), "price" to JsonContent.Value(20))
+    assertEquals<JsonContent?>(rosa, ann.state.value[cafe])
+
+    // Bob taps a new price. Says whether the café was still there. Nothing is changed or sent if not.
+    fun tapPrice(price: Int): Boolean =
+        try {
+            bob.mutate { doc -> doc.edit(bob.replica) { set(cafe / "price", JsonContent.Value(price)) } }
+            true
+        } catch (gone: ElementGoneException) {
+            false // tell Bob that somebody removed the café
+        }
+    assertTrue(tapPrice(18))
+    kotlinx.coroutines.delay(10)
+
+    // Ann has seen that price and removes the café. That reaches Bob, and he taps once more.
+    ann.mutate { doc -> doc.edit(ann.replica) { remove(cafe) } }
+    kotlinx.coroutines.delay(10)
+    assertEquals(false, tapPrice(16))
+    assertEquals(ann.state.value, bob.state.value)
+}
+
+/**
+ * A [JsonCrdt] that outlives the app, written under **a new id at each start**. Then it may be stored at any time.
+ */
+@Suppress("unused")
+internal fun sampleQuilterStoredDocument() = runTest(
+    StandardTestDispatcher(),
+    timeout = TEST_WEDGE_BACKSTOP,
+) {
+    val loom = InMemoryLoom()
+    val seamBob = loom.host(Pattern("list"))
+    val cfg = QuilterConfig(expectVirtualTime = true)
+    val virtualTime = MonotonicMillis { testScheduler.currentTime }
+    var file: ByteArray? = null
+
+    fun start(seam: Seam, scope: CoroutineScope): Quilter<JsonCrdt> {
+        val stored = file?.let { Cbor.decodeFromByteArray(JsonCrdt.serializer(), it) } ?: JsonCrdt.empty()
+        val list = Quilter(
+            seam = seam,
+            initial = stored,
+            valueSerializer = JsonCrdt.serializer(),
+            scope = scope,
+            config = cfg, clock = virtualTime, random = Random(seed = 1), // an app leaves these three out
+        )
+        // Store the document each time it changes, whoever changed it.
+        scope.launch { list.state.collect { doc -> file = Cbor.encodeToByteArray(JsonCrdt.serializer(), doc) } }
+        return list
+    }
+
+    val bob = Quilter(
+        seamBob, JsonCrdt.empty(), JsonCrdt.serializer(), backgroundScope,
+        config = cfg, clock = virtualTime, random = Random(seed = 2),
+    )
+    val firstRun = CoroutineScope(backgroundScope.coroutineContext + Job())
+    val before = start(loom.join(InMemoryTag("ann")), firstRun)
+    before.mutate { doc -> doc.edit(before.replica) { set(JsonPath("milk"), JsonContent.Value(true)) } }
+    kotlinx.coroutines.delay(10)
+    firstRun.cancel()
+
+    val after = start(loom.join(InMemoryTag("ann again")), backgroundScope)
+    assertEquals(setOf("milk"), after.state.value.keys, "it was in the file")
+    after.mutate { doc -> doc.edit(after.replica) { set(JsonPath("eggs"), JsonContent.Value(true)) } }
+    kotlinx.coroutines.delay(10)
+    assertEquals(setOf("eggs", "milk"), bob.state.value.keys)
+}
+
+/**
+ * A [JsonCrdt] written under **the same id at each start**. Then each write has to be stored before it is sent. The app is killed
+ * here right after it has stored one, and nothing is lost.
+ */
+@Suppress("unused")
+internal fun sampleQuilterStoreThenSend() = runTest(
+    StandardTestDispatcher(),
+    timeout = TEST_WEDGE_BACKSTOP,
+) {
+    val loom = InMemoryLoom()
+    val seamBob = loom.host(Pattern("list"))
+    val cfg = QuilterConfig(expectVirtualTime = true)
+    val virtualTime = MonotonicMillis { testScheduler.currentTime }
+    fun open(seam: Seam, stored: JsonCrdt, scope: CoroutineScope) = Quilter(
+        seam, stored, JsonCrdt.serializer(), scope,
+        config = cfg, clock = virtualTime, random = Random(seed = 1),
+    )
+
+    var file = JsonCrdt.empty()
+    var killed = false
+    suspend fun save(doc: JsonCrdt) {
+        file = doc
+        if (killed) kotlinx.coroutines.awaitCancellation()
+    }
+    val me = ReplicaId("Ann's phone")
+    val oneAtATime = Mutex()
+
+    // Make the change, store the document with it, and only then send it. One write at a time.
+    suspend fun Quilter<JsonCrdt>.storeThenSend(write: JsonEditor.() -> Unit) = oneAtATime.withLock {
+        val change = state.value.edit(me, write)
+        save(state.value.piece(change))
+        apply(change)
+    }
+
+    val bob = open(seamBob, JsonCrdt.empty(), backgroundScope)
+    val firstRun = CoroutineScope(backgroundScope.coroutineContext + Job())
+    val before = open(loom.join(InMemoryTag("ann")), file, firstRun)
+    before.storeThenSend { set(JsonPath("milk"), JsonContent.Value(true)) }
+    kotlinx.coroutines.delay(10)
+    killed = true
+    firstRun.launch { before.storeThenSend { set(JsonPath("bread"), JsonContent.Value(true)) } }
+    kotlinx.coroutines.delay(10)
+    firstRun.cancel()
+    kotlinx.coroutines.delay(10)
+    assertEquals(setOf("milk"), bob.state.value.keys, "the bread is stored and was never sent")
+
+    killed = false
+    val after = open(loom.join(InMemoryTag("ann again")), file, backgroundScope)
+    after.storeThenSend { set(JsonPath("eggs"), JsonContent.Value(true)) }
+    kotlinx.coroutines.delay(10)
+    assertEquals(setOf("bread", "eggs", "milk"), bob.state.value.keys)
 }
 
 // ── A peer on a newer build ──────────────────────────────────────────────────

@@ -116,8 +116,6 @@ class GamePresenceRejoinTest {
             val (oldSeam, oldBoard) = boards.single()
             oldBoard.declareVacate()
             advance(FRAME_TIME)
-            assertNotNull(table.session.livenessMonitor).requestEvictionForTest(EvictionRequest.Vacated(xavier))
-            advance(FRAME_TIME)
             assertEquals(setOf(table.hostId), table.node.membership.value.voters, "rig: his seat came free")
             oldSeam.close()
 
@@ -217,16 +215,17 @@ class GamePresenceRejoinTest {
 
     /**
      * Two live instances under one id. Each takes the other's entry for an old one, and if each answered every such entry
-     * they would write for ever. With as many answers left to each, the one that declared later has the last word.
+     * they would write for ever. With as many answers left to each, the one that declared later has the last word: it had
+     * met the other's entry, so it counted higher, whatever its clock said.
      */
     @Test
     fun `two live instances come to rest and the later one has the last word`() = twoLiveInstances(secondClock = 1.hours)
 
     @Test
-    fun `two live instances on clocks an hour apart come to rest and the later one has the last word`() {
-        twoLiveInstances(secondClock = 0.hours)
-        twoLiveInstances(secondClock = 2.hours)
-    }
+    fun `the later one has the last word with a clock an hour behind`() = twoLiveInstances(secondClock = 0.hours)
+
+    @Test
+    fun `the later one has the last word with a clock an hour ahead`() = twoLiveInstances(secondClock = 2.hours)
 
     /** The first one's clock stands at 1 h. */
     private fun twoLiveInstances(secondClock: Duration) =
@@ -302,6 +301,8 @@ class GamePresenceRejoinTest {
         initial = EphemeralMap.empty<String>(),
         valueSerializer = EphemeralMap.serializer(String.serializer()),
         scope = backgroundScope,
+        // As a [GamePresence] does, so that both write the slot of one player.
+        replica = ReplicaId(seam.selfId.value),
         config = QuilterConfig(expectVirtualTime = true),
         clock = monotonic(),
         random = Random(seed),

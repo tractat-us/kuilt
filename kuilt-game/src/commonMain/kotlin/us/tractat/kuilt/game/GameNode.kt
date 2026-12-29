@@ -5,6 +5,8 @@ package us.tractat.kuilt.game
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -13,6 +15,7 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -212,7 +215,9 @@ public class JoinTimeoutException(
  *
  * Distinct from [SpectateTimeoutException] so callers can diagnose "spectators are disabled
  * or the gallery is full" vs "host gone / crashed mid-handshake". Surface this as a
- * user-visible error (e.g. "spectating is not allowed for this game") rather than retrying.
+ * user-visible error (e.g. "spectating is not allowed for this game") rather than retrying at once. A full
+ * gallery can have a place later. Close the seam: a peer that stays connected is still taken for a spectator
+ * who waits, and gets that place.
  */
 public class SpectatorsClosedException(
     message: String = "spectators are not allowed or the spectator cap has been reached",
@@ -423,7 +428,9 @@ internal fun CoroutineScope.bootstrapRosterGiven(
  *   see [gameSpectate].
  * @param maxSpectators Maximum number of spectators to admit. Ignored when [allowSpectators] is
  *   `false`. Once this cap is reached, additional [gameSpectate] calls throw
- *   [SpectatorsClosedException]. Must be ≥ 0.
+ *   [SpectatorsClosedException]. Must be ≥ 0. A spectator who comes back through [gameJoin] and gets a
+ *   seat frees his place, and so does one whose link is gone for longer than the `reconnectWindow` of
+ *   [livenessConfig]. With no [livenessConfig] a spectator who is gone keeps it.
  * @param storage Durable Raft state. Defaults to [InMemoryRaftStorage].
  * @param raftConfig Timing and behaviour parameters. Tests pass
  *   `RaftConfig(expectVirtualTime = true)` — this is the only supported path to
@@ -543,7 +550,7 @@ public suspend fun CoroutineScope.gameHost(
     // The one membership writer the admission, spectator and eviction loops share (#3135).
     val membership = HostMembership(node, self)
     val latecomerLoop = admitToReturnPolicy(seam, membership, peerCount, presence, returnAt)
-    val spectatorLoop = launchSpectatorManagement(seam, membership, presence, allowSpectators, maxSpectators)
+    val spectatorLoop = launchSpectatorManagement(seam, membership, presence, allowSpectators, maxSpectators, livenessConfig?.reconnectWindow)
 
     // Voter liveness monitoring — optional; enabled when the caller supplies a [livenessConfig].
     // The leader observes PeerLost events and evicts the dead voter, then re-opens the admission
@@ -690,10 +697,17 @@ public suspend fun CoroutineScope.gameJoin(
  * `maxSpectators >= 1`. If spectators are disabled (the default) or the cap is already reached,
  * [gameSpectate] throws [SpectatorsClosedException] immediately — never a silent hang.
  *
- * **Permanent role — no promotion.** A spectator's [GameSession.node] role is permanently
- * [RaftRole.Learner]. Unlike [gameJoin]'s learner, which the host promotes to voter on
- * admission, a spectator is never promoted. Promoting one mid-game, which handing a live
- * game's leadership to a spectator would need, is deferred to #1445.
+ * **No promotion.** A spectator's [GameSession.node] role stays [RaftRole.Learner]. Unlike [gameJoin]'s
+ * learner, he is not promoted to voter on admission. To play, he closes this session and comes back
+ * through [gameJoin], under the same peer id if he likes, and gets a seat if one is open. A player the
+ * host has evicted gets none again in this session once every seat has been taken for the first time.
+ * Promoting a spectator mid-game, which handing a live game's leadership to him would need, is deferred
+ * to #1445. One thing can still seat him: any peer can write his entry on the lobby board (#3080), and
+ * the host believes one that says he plays.
+ *
+ * **Losing his place.** With a `livenessConfig` the host gives a spectator's place away once his link has
+ * been gone for longer than the `reconnectWindow`. If his link comes back later he is let in again when a
+ * place is free. If the gallery is full by then, he gets no more of the game, and nothing tells him.
  *
  * **Coming back to watch after leaving a seat.** A voter who called [GameSession.leave] and returns here
  * under the same peer id gives his seat up first, and is a learner once the host has freed it. Only a
@@ -1065,7 +1079,14 @@ private suspend fun CoroutineScope.admitToReturnPolicy(
  * On every new spectator declaration:
  *   - If [allowSpectators] and the [maxSpectators] cap is not yet reached → admit the peer as a
  *     permanent learner.
- *   - Otherwise → publish spectators-closed and exit.
+ *   - Otherwise → publish spectators-closed. It stands until a place comes free, and for good if
+ *     [allowSpectators] is `false`.
+ *
+ * A spectator gives his place up in two ways (#4837): he comes back to play and gets a seat, or his link is gone
+ * for longer than [reconnectWindow]. Only the second goes by his link. The first goes by his entry on the board, which any
+ * peer can write (#3080): while he is connected and a seat is open, a false "present" takes him out of the gallery and
+ * seats him. He tells nobody that he leaves, since [GameSession.leave] does nothing for a spectator. With no
+ * [reconnectWindow] nobody decides that he is gone, as for a voter's seat.
  *
  * A voter who left and came back to watch can still hold his seat (#3684). While the gallery is open he
  * waits, without holding up anyone else or taking a place, until the seat is free. The liveness monitor
@@ -1083,22 +1104,63 @@ private fun CoroutineScope.launchSpectatorManagement(
     presence: GamePresence,
     allowSpectators: Boolean,
     maxSpectators: Int,
+    reconnectWindow: Duration?,
 ): Job =
     launch {
+        if (reconnectWindow != null) launch { freePlacesOfTheGone(seam, membership, reconnectWindow) }
+        val placeFree = membership.spectators.map { allowSpectators && it.size < maxSpectators }
+        val placed = combine(membership.spectators, membership.voters) { spectators, voters -> spectators + voters }
         membership.keepAdmitting {
             while (true) {
-                // Only this loop admits spectators, so the answer holds while it waits for the next one.
-                val open = allowSpectators && membership.spectators.value.size < maxSpectators
-                if (!open) {
-                    nextSpectatorPeer(presence, seam, excluded = membership.spectators)
+                // Only this loop admits spectators, so a place that is free stays free while it waits for the next one.
+                if (placeFree.first()) {
+                    presence.declareSpectatorsOpen()
+                    membership.admitSpectator(nextSpectatorPeer(presence, seam, excluded = placed))
+                } else if (somebodyIsTurnedAway(placeFree) { nextSpectatorPeer(presence, seam, excluded = membership.spectators) }) {
                     presence.declareSpectatorsClosed()
-                    break
+                    placeFree.first { it }
                 }
-                val placed = combine(membership.spectators, membership.voters) { spectators, voters -> spectators + voters }
-                membership.admitSpectator(nextSpectatorPeer(presence, seam, excluded = placed))
             }
         }
     }
+
+/** Waits for [nextSpectator] in a full gallery. `false` if a place comes free first. */
+private suspend fun somebodyIsTurnedAway(placeFree: Flow<Boolean>, nextSpectator: suspend () -> NodeId): Boolean =
+    merge(
+        flow {
+            nextSpectator()
+            emit(true)
+        },
+        placeFree.filter { it }.map { false },
+    ).first()
+
+/**
+ * Takes each spectator out whose link has been gone for all of [window], until cancelled. A link that comes back stops
+ * the count. A link that is up and silent is not counted: a spectator answers no pings.
+ */
+private suspend fun freePlacesOfTheGone(seam: Seam, membership: HostMembership, window: Duration) {
+    fun isAway(spectator: NodeId) = PeerId(spectator.value) !in seam.peers.value
+    membership.keepAdmitting {
+        coroutineScope {
+            val gone = Channel<NodeId>(Channel.UNLIMITED)
+            launch {
+                val counting = mutableMapOf<NodeId, Job>()
+                combine(membership.spectators, seam.peers) { _, _ -> }.collect {
+                    val away = membership.spectators.value.filter(::isAway).toSet()
+                    (counting.keys - away).forEach { counting.remove(it)?.cancel() }
+                    (away - counting.keys).forEach { spectator ->
+                        counting[spectator] = launch {
+                            delay(window)
+                            gone.send(spectator)
+                        }
+                    }
+                }
+            }
+            // The change is made here, so that a link that comes back does not cancel it half way.
+            for (spectator in gone) membership.dismissSpectator(spectator) { isAway(spectator) }
+        }
+    }
+}
 
 /**
  * Admit connecting voter peers as learner→voter until the cluster reaches [target] voters.
@@ -1106,7 +1168,8 @@ private fun CoroutineScope.launchSpectatorManagement(
  * Drives the shared admit loop used by both the synchronous return-watermark phase and the
  * background latecomer phase of [gameHost], and by [VoterLivenessMonitor]'s replacement. Each
  * promotion goes through [membership], which keeps every other member. Skips any admitted spectator
- * — a permanent learner must not consume a voter seat — and any peer in [excluded],
+ * — a permanent learner must not consume a voter seat — until he says that he has come back to play,
+ * and any peer in [excluded],
  * which is asked again each time the peers or the voters change.
  *
  * The roster can fill without this loop, when a failed eviction turns out to have been undone (#4636).
@@ -1126,7 +1189,7 @@ internal suspend fun admitVotersUntil(
 
 /**
  * Suspends until a voter-intending peer appears in [seam.peers] that is neither an admitted voter,
- * an admitted spectator, nor in [excluded], then returns that peer's [NodeId]. Returns null if the
+ * an admitted spectator who still watches, nor in [excluded], then returns that peer's [NodeId]. Returns null if the
  * roster reaches [target] voters first.
  *
  * Spectator NodeIds are excluded: they are identified by checking [presence.spectating] and
@@ -1142,10 +1205,17 @@ private suspend fun nextVoterPeer(
 ): NodeId? {
     // Combine peers, declared spectators and the admitted rosters so the exclusion set refreshes whenever
     // any of them changes: a spectator that declares just before connecting is still excluded, one that
-    // comes back to play is not (#4828), and a peer another admission loop has just admitted is not picked again.
-    return combine(seam.peers, presence.spectating, membership.voters, membership.spectators) { peerSet, _, voters, spectators ->
-        // Read here: what `spectating` delivers can be older than the peer that `peers` shows.
-        val allExcluded = voters + spectators + excluded() + presence.spectators().map { NodeId(it.value) }
+    // comes back to play is not (#4828, #4837), and a peer another admission loop has just admitted is not picked again.
+    return combine(
+        seam.peers,
+        presence.spectating,
+        presence.playing,
+        membership.voters,
+        membership.spectators,
+    ) { peerSet, _, _, voters, spectators ->
+        // The board is read here: what its two flows deliver can be older than the peer that `peers` shows.
+        val inTheGallery = spectators - presence.players().map { NodeId(it.value) }.toSet()
+        val allExcluded = voters + inTheGallery + excluded() + presence.spectators().map { NodeId(it.value) }
         val full = voters.size >= target
         NextVoter(full, peerSet.map { NodeId(it.value) }.firstOrNull { !full && it !in allExcluded })
     }
@@ -1169,8 +1239,9 @@ private suspend fun nextSpectatorPeer(
 ): NodeId {
     // Combine spectator declarations with connected peers so the result stays fresh as
     // new declarations arrive, a returning peer's included, or new peers connect.
-    return combine(presence.spectating, seam.peers, excluded) { spectators, peerSet, excludedIds ->
-        val spectatorNodeIds = spectators.map { NodeId(it.value) }.toSet()
+    return combine(presence.spectating, seam.peers, excluded) { _, peerSet, excludedIds ->
+        // Read here, as in [nextVoterPeer].
+        val spectatorNodeIds = presence.spectators().map { NodeId(it.value) }.toSet()
         val connectedPeerIds = peerSet.map { NodeId(it.value) }.toSet()
         (spectatorNodeIds intersect connectedPeerIds - excludedIds).firstOrNull()
     }

@@ -34,11 +34,11 @@ import kotlin.time.Duration.Companion.seconds
 class DeclaredSpectatorSeatTest {
 
     @Test
-    fun `a declared spectator is not seated`() = repeat(200) { order ->
-        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
-            val net = PresenceNet(backgroundScope)
-            val board = GamePresence(net.open("host"), backgroundScope, true, monotonic(), Random(1), STOPPED_WALL_CLOCK)
-            val watcher = GamePresence(net.open("x"), backgroundScope, true, monotonic(), Random(2), STOPPED_WALL_CLOCK)
+    fun `a declared spectator is not seated`() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        inEachOf(0 until 200) { order, round ->
+            val net = PresenceNet(round)
+            val board = GamePresence(net.open("host"), round, true, monotonic(), Random(1), STOPPED_WALL_CLOCK)
+            val watcher = GamePresence(net.open("x"), round, true, monotonic(), Random(2), STOPPED_WALL_CLOCK)
             val self = NodeId("host")
             val node = RiggedNode(FakeRaftNode(self, initialRole = RaftRole.Leader, initialMembership = ClusterConfig.ofVoters(setOf(self))))
             val membership = HostMembership(node, self)
@@ -47,7 +47,7 @@ class DeclaredSpectatorSeatTest {
                 override val peers = peers
             }
             val pool = AnyOrder(Random(order))
-            val scope = CoroutineScope(SupervisorJob(backgroundScope.coroutineContext.job) + pool)
+            val scope = CoroutineScope(SupervisorJob(round.coroutineContext.job) + pool)
             scope.launch { admitVotersUntil(seam, membership, target = 2, board) }
             pool.runAll()
 
