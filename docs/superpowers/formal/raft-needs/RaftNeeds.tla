@@ -25,6 +25,7 @@ CONSTANTS
     LetsGo,         \* a caretaker: "hands", or "stepsDown" and lets anybody stand
     HandCaughtUp,   \* it hands over only to a node that has its whole log
     HandToNewer,    \* it hands over only to a node that is not too old itself
+    HandToOne,      \* it hands over to a second node only once an election timeout has passed
     AddsNoOp,       \* it adds an entry of its own term, as any new leader does
     SnapSays,       \* a snapshot says what a reader of it has to know
     ForwardSays,    \* so does a forwarded proposal, and a leader that knows less refuses it
@@ -192,6 +193,8 @@ Hand(i, j) ==
     /\ HandCaughtUp => HasLogOf(j, i)
     /\ HandToNewer => ~TooOld(j)
     /\ tn[j] # term[i]
+    \* By then the first one's election is over, or it never began.  So nobody is about to stand, and no candidate can still win.
+    /\ HandToOne => \A k \in Up : tn[k] # term[i] /\ (role[k] = "C" => ~CanWin(k))
     /\ tn' = [tn EXCEPT ![j] = term[i]]
     /\ UNCHANGED <<term, voted, log, base, snap, up, role, votes, commit, chosen, lost, budgets>>
 

@@ -35,7 +35,7 @@ if [ "${1:-}" = "--matrix" ]; then
 fi
 
 [ $# -eq 3 ] || { echo "usage: run-tlc.sh <variant> <scope> <property> | --matrix" >&2; exit 2; }
-stand=caretaker letsGo=hands caughtUp=TRUE toNewer=TRUE noOp=FALSE snap=TRUE forward=TRUE logCheck=TRUE ownTerm=TRUE
+stand=caretaker letsGo=hands caughtUp=TRUE toNewer=TRUE toOne=TRUE noOp=FALSE snap=TRUE forward=TRUE logCheck=TRUE ownTerm=TRUE
 case $1 in
     design) ;;
     neverStands) stand=never ;;
@@ -45,6 +45,7 @@ case $1 in
     stepsDown) letsGo=stepsDown ;;
     handsEarly) caughtUp=FALSE ;;
     handsToAnyone) toNewer=FALSE ;;
+    handsToTwo) toOne=FALSE ;;
     snapshotSilent) snap=FALSE ;;
     forwardSilent) forward=FALSE ;;
     noLogCheck) logCheck=FALSE ;;
@@ -65,6 +66,7 @@ case $2 in
     twoOldCrashes) nodes="n1, o1, o2" old="o1, o2" same="n1" moves=1 ;;
     threeBuilds) nodes="n1, m1, o1" mid="m1" same="n1" crashes=1 ;;
     snapshots) moves=1 crashes=1 compacts=1 ;;
+    fourVoters) nodes="n1, n2, o1, o2" old="o1, o2" same="o1, o2" begun=n1 moves=0 crashes=1 ;;
     learner) nodes="n1, n2, o1, o2" old="o1, o2" first="n1, o1, o2" learners="n2" same="n1" moves=1 crashes=1 ;;
     promotesNew) nodes="n1, n2, o1, o2" old="o1, o2" first="n1, o1, o2" next="n1, n2, o1" learners="n2" same="n1" begun=n1 moves=0 changes=1 crashes=1 ;;
     removesNew) nodes="n1, n2, o1, o2" old="o1, o2" first="n1, n2, o1" next="n1, o1, o2" learners="o2" same="n1" begun=n1 moves=0 changes=1 crashes=1 ;;
@@ -118,6 +120,7 @@ cp "$here/RaftNeeds.tla" "$dir/"
     LetsGo = "$letsGo"
     HandCaughtUp = $caughtUp
     HandToNewer = $toNewer
+    HandToOne = $toOne
     AddsNoOp = $noOp
     SnapSays = $snap
     ForwardSays = $forward

@@ -247,7 +247,8 @@ Waiting until a majority knows X does not help. Here a majority did. So:
 - It writes nothing, not even the empty entry that a new leader begins with. Raft commits older entries only through one of the leader's own term, so
   a caretaker commits nothing. It does not have to: the next leader's empty entry commits all that was copied.
 - It takes no proposal, read, change of membership or `transferLeadership`. It does not finish a change of membership either. The next leader does.
-- As soon as a voter has all of its log and is not too old, it sends that voter `TimeoutNow`. If it still leads after an election timeout, it does so again.
+- As soon as a voter has all of its log and is not too old, it sends that voter `TimeoutNow`. If it still leads after an election timeout, it does so again, to the same voter or another.
+- **It hands over to one voter at a time.** Two of them would split the vote, the caretaker could win again, and so on. The model found this.
 - If no such voter is up, it stays, and keeps the log for whoever comes. It steps down without a majority, as any leader does.
 
 In the example O wins, copies X to N2 and hands over. N2 leads and commits X. If the caretaker crashes on the way, nothing is lost but time: what it copied stays,
@@ -411,7 +412,7 @@ No test sees a rule of Raft that changed without a byte. That stays with review,
 - **A Raft node that is too old for its log never leads.** It leaves a group of three stuck when one new node goes. So does a rule that lets it stand until
   such an entry is committed: the old node may not know that it is, and one that does know is stuck as before.
 - **A caretaker that steps down at once,** in place of handing over. It is as likely as anybody to win again, so elections can go round without an end. So they can if it
-  hands over to a node that lacks part of the log, or to another old one.
+  hands over to a node that lacks part of the log, to another old one, or to two at once.
 - **A caretaker that writes the empty entry.** The model finds no fault in it. But then a build decides what is committed without knowing what it is, and the group gains nothing.
 - **Two known faults under the floor.** Compacting a `Fugue` or an `Rga` can swap visible elements (#4750, [`list-compaction.md`](list-compaction.md)), and a key that is removed from an `ORMap` or a `JsonCrdt` and written again can
   lose a write (#3126). Both fixes change what is written or how it merges, so the floor would keep the faults. @keddie ruled on 2026-12-28 that neither is covered until it is fixed.
