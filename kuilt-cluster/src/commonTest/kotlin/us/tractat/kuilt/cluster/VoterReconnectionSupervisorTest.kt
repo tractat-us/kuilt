@@ -461,6 +461,7 @@ private class FakeMesh(
     override val incoming: Flow<Swatch> = emptyFlow()
     override val attestedPrincipals: StateFlow<Map<PeerId, Principal>> =
         MutableStateFlow<Map<PeerId, Principal>>(emptyMap()).asStateFlow()
+    override val refused: StateFlow<Set<PeerId>> = MutableStateFlow(emptySet<PeerId>()).asStateFlow()
 
     fun drop(peer: PeerId) = _peers.update { it - peer }
 

@@ -392,6 +392,9 @@ internal class PacedConnection(
         tickerWake.trySend(Unit)
     }
 
+    /** How long the far end has been seen to read on ([LinkPace.readOnFor]). */
+    val readOnFor: Duration get() = pace.readOnFor()
+
     private fun lookWhetherQuiet() {
         val said = quiet.value ?: return
         lock.withLock { said.value = outbox.all { it.last } && pace.isQuiet() }
