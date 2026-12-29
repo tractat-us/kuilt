@@ -35,7 +35,7 @@ CONSTANTS
     LogCheck,       \* a vote goes only to a log as good as the voter's
     VotesOnce,      \* a voter gives one vote in a term
     OwnTermOnly,    \* a leader counts copies only of entries of its own term
-    Gate,           \* whom a node lets lead it: "anyone"; "own", a voter of its own configuration; or "vouched", also one that such a voter follows
+    Gate,           \* whom a node lets lead it: "anyone"; "own", a voter of its own configuration; or "vouched", also one that such a voter follows and has in its own configuration
     Begun,          \* the leader that the group has when the search begins, with an entry that only the newest know; or NoNode
     NoNode
 
@@ -86,9 +86,9 @@ Names(v, l) == l \in VotersOf(CfgOf(log[v]))
 \* v takes a message of l now
 Takes(l, v) ==
     \/ Gate = "anyone" \/ Names(v, l)
-    \/ Gate = "vouched" /\ \E k \in (VotersOf(CfgOf(log[v])) \cap Reach(v)) \ {v} : up[k] /\ term[k] = term[l] /\ hears[k] = l
+    \/ Gate = "vouched" /\ \E k \in (VotersOf(CfgOf(log[v])) \cap Reach(v)) \ {v} : up[k] /\ term[k] = term[l] /\ hears[k] = l /\ Names(k, l)
 \* Those that would come to take l's messages if it led: of those that it sends to, whoever knows it, whoever knows one of those, and so on
-More(l, S) == S \cup {v \in Up \cap Targets(l) \cap Reach(l) : Names(v, l) \/ \E k \in (S \cap Reach(v)) \ {l} : Names(v, k)}
+More(l, S) == S \cup {v \in Up \cap Targets(l) \cap Reach(l) : Names(v, l) \/ \E k \in (S \cap Reach(v)) \ {l} : Names(v, k) /\ Names(k, l)}
 WouldFollow(l) == IF Gate = "anyone" THEN {v \in Reach(l) : up[v]} ELSE More(l, More(l, More(l, {l})))
 Answer(l) == IF Gate = "own" THEN {l} \cup {v \in Reach(l) : up[v] /\ Names(v, l)} ELSE WouldFollow(l)
 Heard(j, i) == IF Gate = "anyone" THEN hears ELSE [hears EXCEPT ![j] = i]

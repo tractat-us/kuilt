@@ -31,7 +31,7 @@ that log and is not too old: to one at a time, and to each such voter once befor
 - **Elections that nobody needed,** begun by a slow network while there is a leader (*flaps*), and a `TimeoutNow` that is lost.
 - **Uneven links:** two nodes that never hear each other, though others hear both. This is in one scope only.
 - **Learners, and a change of voters** through a joint configuration, which takes effect once it is in the log.
-- **Whom a node lets lead it,** in the scopes `addsNew` and `replaces`. It takes messages from a leader that its own configuration names, or that a voter named there is following in that term. The other scopes are older, and there a node takes them from anybody.
+- **Whom a node lets lead it,** in the scopes `addsNew` and `replaces`. It takes messages from a leader that its own configuration names, or that a voter named there is following in that term and has in its own configuration. The other scopes are older, and there a node takes them from anybody.
 
 | Property | Says |
 |---|---|
@@ -95,7 +95,10 @@ Nothing is lost.
 **The vouching** holds `All` in both of its scopes, and `NoStrangers` in `addsNew`. Without it, a healthy leader leaves out for good a node that was away (`knowsOnlyItsOwn`).
 
 **Its limit: `NoStrangers` fails** (`replaces`). A leader puts a new voter in the place of one of three, while another of the three is away. Then it goes. The new voter is elected, by the one that was away. That one knows
-the leader that has gone, and the voter that was replaced, and neither can tell it who leads now. So the new leader has no majority until the old one comes back. Without the vouching it is the same. #4906 is about a node in that place.
+the leader that has gone, and the voter that was replaced, and neither can tell it who leads now. So the new leader has no majority until the old one comes back. Without the vouching it is the same.
+
+**It takes no crash.** With two changes of voters, which is one more than this model has, every node can be up. `a` is the only voter, and `c` is away and knows only `a`. Then `b` takes `a`'s place, and makes `c` a voter. `c` comes back and refuses `b`. `a` is up, and follows
+nobody since it was removed. A node that restarts, or meets a new term, half way through a leader's log can be in that place too, if the configuration in that half names only nodes that have left. #4906 is about both.
 
 Each variant changes one rule:
 
@@ -165,5 +168,7 @@ The matrix takes about 45 minutes with four runs at once (`JOBS=4`) on a busy la
 - **A group that today's Raft leaves stuck as well.** `randomChange` found one, with no entry in it that is too new for anybody. A leader wrote a change that makes a learner a voter, and only it has that change. Another leader's
   entry reached only the learner. Then two of the five voters are down, that other leader among them. The first leader now needs the learner's vote, and the learner refuses, since its own log is newer. The other two that are
   up have no majority without the first leader. It ends when either of the two comes back. *Able* leaves this out, and the caretaker does not change it.
-- **The question itself.** A node that was away sees at once whom its voters follow. In the code it asks them, once in an election timeout.
+- **The question itself.** A node that was away sees at once whom its voters follow, and looks again each time. In the code it asks them, once in an election timeout, and an answer holds for the rest of that term.
+- **What each condition of the vouching is for.** The only variant here is no vouching at all. That the word is for one term, one leader and one voter of the node's own configuration, and that two names are an alarm, rests on the tests `VouchedLeaderTest` and
+  `VouchedLeaderInAGroupTest`.
 - **Damaged storage and hostile nodes.** So it says nothing about a voter that lies about whom it follows.
