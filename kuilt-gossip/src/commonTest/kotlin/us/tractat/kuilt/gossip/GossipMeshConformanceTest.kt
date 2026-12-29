@@ -11,6 +11,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.first
 import us.tractat.kuilt.conformance.DeadLink
 import us.tractat.kuilt.conformance.DeadLinkRig
+import us.tractat.kuilt.conformance.LateLoser
 import us.tractat.kuilt.conformance.MeshConformanceSuite
 import us.tractat.kuilt.conformance.MeshReturn
 import us.tractat.kuilt.conformance.RedialInDoubt
@@ -75,6 +76,7 @@ class GossipMeshConformanceTest : MeshConformanceSuite() {
     override fun deadLink(): DeadLink = DeadLink.LetsThePeerBack(
         DeadLinkRig(
             MeshReturn.entries.toSet(), step = DEFAULT_MESH_DRAIN_BOUND * 2, patience = 60.seconds, inDoubt = RedialInDoubt.Wins,
+            lateLoser = LateLoser.KeepsTheOrder,
             strangers = { favours -> meshStrangers(favours, DEFAULT_MESH_DRAIN_BOUND, over = ::gossiping) { connectionPair() } },
         ) { favours, comesBack ->
             meshDeadLinkPair(favours, comesBack, DEFAULT_MESH_DRAIN_BOUND, over = ::gossiping) { connectionPair() }
