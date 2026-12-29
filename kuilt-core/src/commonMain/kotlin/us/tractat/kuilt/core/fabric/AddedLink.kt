@@ -17,8 +17,10 @@ public sealed interface AddedLink {
     }
 
     /**
-     * The link opened, and another one to [peer] is in use. So there is nothing more to dial. The mesh closes this one
-     * once the app has all that arrived on it.
+     * The link opened, and another one to [peer] is in use. The mesh closes this one once the app has all that arrived on it.
+     *
+     * There is nothing more to dial, unless you named the peer as `redialOf`. **Then dial once more in the same way:** if the far end has
+     * started again, the link in use may be the dead one. [Mesh.addLink] says why the second dial wins.
      */
     public data class Duplicate(public val peer: PeerId) : AddedLink {
         override fun toString(): String = "Duplicate(${peer.forLog()})"
@@ -30,13 +32,18 @@ public sealed interface AddedLink {
     /**
      * The mesh let [peer] go while this link was still opening, and has closed it. The link had told the far end too old a count, so
      * the far end could have kept the dead one. **Dial again now:** the next link says the new count.
+     *
+     * A link that both ends rank above the dead one is not stale, but [Live].
      */
     public data class Stale(public val peer: PeerId) : AddedLink {
         override fun toString(): String = "Stale(${peer.forLog()})"
     }
 
     /**
-     * [peer] is in [Mesh.refused], so the link was cut before the far end could list this mesh.
+     * [peer] is in [Mesh.refused], so the link is cut. Mostly that is before the far end can list this mesh. If the peer stalled while this
+     * link was opening, the far end may list it for a moment.
+     *
+     * This is only what this mesh refuses. A *far end* that keeps this one out is a [LinkNotOpenedException], with no time.
      *
      * @property wait about how long that will last, and always more than nothing. A dial before then is turned away as well. To be told
      *   when it is over, watch [Mesh.refused].

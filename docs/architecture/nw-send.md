@@ -351,7 +351,8 @@ Raft message comes that late. `DEFAULT_MESH_MAX_QUEUED_BYTES` says what follows.
   the new link wins. Today there is one exception. A phone that was only dialled has not learned which endpoint the other is, so it dials it once more, though it
   lists it. A sighting that came with the peer's id says enough: the loom takes it as settled while that id is in `peers`. Only a sighting
   without an id is still dialled. The loom cannot know whom it dials there, so it counts nothing, and the nonce chooses.
-- **An end that dials a peer it still lists counts a drop first,** on nw and on every other mesh. The next paragraphs say why.
+- **An end that dials a peer it still lists counts a drop first,** on nw and on every other mesh. The next paragraphs say why, and what happens if
+  the far end has started again.
 - **`maxPayloadBytes` is `null` until a link is open,** as on every mesh. On nw it is a constant today.
 - **The settings keep their names.** `replacementBound` is the 30 s above.
 
@@ -363,7 +364,11 @@ link. The peer stays in `peers`, and nothing changes on the wire. Only the end t
 the case: without the rule the pair can go on for ever, and with it both end on the live link
 ([`peerDoubtTieOne`, `peerDoubtOne`](../superpowers/formal/nw-link-loss/README.md#an-end-that-dials-although-it-lists-the-peer-4572-2026-12-28)).
 
-**Dial like that for a reason, and once for each reason:** the app has come back to the front, say, or the network has changed. Never on every
+**One case is left: the far end has started again since the dead link opened,** and we have not noticed. It has lost its own count, so one more on ours
+can still be less than what the two ends said on the dead link. Then the first redial loses, as `Duplicate`. The far end hears its old count
+there, so the second wins. The next change to the rank ends that: the later of the two counts, and a count for each peer.
+
+**Dial like that for a reason, and until one dial has opened:** the app has come back to the front, say, or the network has changed. Never on every
 sighting. The rule makes each such dial win, so a loom that dialled at each sighting would swap a healthy link for a new one time and again. The model has
 that too (`peerDoubtStormOne`).
 
@@ -372,7 +377,7 @@ link the 2 s of a link that is probably dead. If our app reads nothing for that 
 Our own side keeps its 10 s. If both ends dial at once, each with a drop counted, both have the 2 s.
 
 **Built in the mesh:** a dial names the peer with `Mesh.addLink(conn, redialOf = peer)`. `MeshConformanceSuite` has `aLinkThatNeitherEndKnowsIsDead`
-beside `aLinkThatOneEndKnowsIsDead`. Step 5 makes `NwLoom` keep to the rule.
+beside `aLinkThatOneEndKnowsIsDead`, and `aHealthyLinkThatIsDialledAgain` for the wrong guess, from one end and from both. Step 5 makes `NwLoom` keep to the rule.
 
 **What goes, and why it is safe:**
 

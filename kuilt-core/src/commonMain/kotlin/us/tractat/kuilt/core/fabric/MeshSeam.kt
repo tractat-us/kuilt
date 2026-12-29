@@ -135,10 +135,12 @@ public interface Mesh : Seam, PrincipalRoster {
      * the link either.
      *
      * @throws LinkRejectedException if the mesh's [LinkAdmission] policy rejects the link — a
-     *   non-fatal per-link signal; the seam and all other links stay intact.
+     *   non-fatal per-link signal; the seam and all other links stay intact. The next dial has the same answer until the policy has another.
      * @throws LinkNotOpenedException if the link does not open: it breaks, or the far end says a good Hello and does not let
-     *   this one in, for example.
-     * @throws HelloFormatException if the far end says no Hello within 10 s, or a bad one.
+     *   this one in. **A far end that keeps this one out after a stall is this exception too,** and it does not say for how long. Dial
+     *   again, with a back-off.
+     * @throws HelloFormatException if the far end says no Hello within 10 s, or a bad one. Dial again, with a back-off.
+     * @throws us.tractat.kuilt.core.SeamTorn if the mesh had ended before the call.
      * @param conn A fresh, unread [Connection]. The mesh wraps it with [singleCollection] before reading,
      *   so the greeting and the read loop share ONE collection of [Connection.incoming] — a cold,
      *   single-collection conn (a stream fabric's `framed()`) works as well as a hot channel-backed
@@ -154,13 +156,18 @@ public interface Mesh : Seam, PrincipalRoster {
      *   nothing else to go by, a random draw decides between the two links. With `redialOf` the new one wins at both ends. The peer
      *   stays in [peers], and the old link is closed once the app has all that arrived on it.
      *
-     *   **Do it once for each reason to doubt the link,** such as an app that came back or a network that changed. Never do it each time a
-     *   discovery service sights the peer: every such dial replaces the link, a healthy one too, and one that is replaced
-     *   again and again never settles.
+     *   **Do it for a reason to doubt the link,** such as an app that came back or a network that changed, and name the peer on each dial for
+     *   that reason until one opens. Never do it each time a discovery service sights the peer: every such dial that opens replaces the
+     *   link, a healthy one too, and one that is replaced again and again never settles.
+     *
+     *   **If the answer is [AddedLink.Duplicate], dial once more in the same way.** The far end may have started again since the old link
+     *   opened, and has then forgotten a number that the choice goes by. So the first new link can lose to the dead one. The far end is told the
+     *   number on that link, and the second one wins.
      *
      *   It costs nothing to name a peer that has left [peers] meanwhile: then this is an ordinary dial. If somebody else answers, that
      *   is an ordinary link to them, and no error. What counts is a number that belongs to this whole mesh and not to one peer.
      * @return what became of [conn].
+     * @sample us.tractat.kuilt.core.fabric.sampleRedial
      */
     public suspend fun addLink(conn: Connection, redialOf: PeerId? = null): AddedLink
 }
