@@ -386,8 +386,9 @@ public abstract class MeshConformanceSuite {
      * One member stops reading while another broadcasts. The rest must go on hearing, and the sender must
      * let the member go. See [StalledMember] for the rule, and for what a fabric that falls short declares.
      *
-     * The rest also go on hearing while the member is still listed: they have [HEARD_MEANWHILE] frames by the time it is let go. That is far
-     * more than one link takes on its own, so a fabric needs a queue for each peer (#4572).
+     * The rest also go on hearing while the member is still listed. By the time it is let go they have [QUEUED_MEANWHILE] frames more than
+     * its own end took in ([StallRig.memberTakes]). That is far more than a link takes on its own, so a fabric needs a queue for each
+     * peer (#4572).
      *
      * It sends [STALL_FRAMES] frames, far more than the buffers on the way hold, and stops looking once
      * nothing has arrived for [StallRig.patience]. So a fabric may hold the others up, for less than that.
@@ -408,7 +409,7 @@ public abstract class MeshConformanceSuite {
                     assertAll(
                         { assertEquals(STALL_FRAMES, seen.heard, "one member stopped reading, and another stopped hearing: $seen") },
                         { assertTrue(seen.letGo, "the member that stopped reading was never let go: $seen") },
-                        { assertTrue((seen.heardMeanwhile ?: 0) >= HEARD_MEANWHILE, "the others waited for the member until it was let go: $seen") },
+                        { assertTrue((seen.heardMeanwhile ?: 0) >= declared.rig.memberTakes + QUEUED_MEANWHILE, "the others waited for the member until it was let go: $seen") },
                     )
                 }
                 is StalledMember.FallsShort -> {
@@ -732,10 +733,9 @@ public abstract class MeshConformanceSuite {
         const val STALL_FRAME_BYTES: Int = 16 * 1024
 
         /**
-         * More than a paced link's window and a stopped member's own inbox take together, 16 frames and 256. A queue of 4 MiB holds 255
-         * more.
+         * Nine times the window of a paced link, which is 16 of these frames. A queue of 4 MiB holds 255.
          */
-        const val HEARD_MEANWHILE: Int = 400
+        const val QUEUED_MEANWHILE: Int = 144
 
         /** 1 MiB, an eighth of what a gossip member queues for each neighbour. */
         const val STALL_BURST: Int = 64

@@ -224,6 +224,9 @@ later. Until a new link is open at both ends, nothing about the old one changes.
   the count stays there for as long as the loom lives. The nonce then decides again, towards every peer.
 - **One mesh runs links with different agreed sets.** A transport may have `PACED` by itself. None can have
   `REPLACEABLE`, which is a rule about two links, so a mesh refuses a link that says so.
+- **Each peer has a queue of 4 MiB, and one writer.** `broadcast` returns once the frame is in every queue, and `sendTo` once the
+  transport has it. The writer sends each frame on the link that is live by then, so the frames keep their order when a link is replaced.
+  `flush` waits for the queues and `close` does not. [`nw-send.md`](nw-send.md#4572-step-5-kuilt-nw-moves-onto-the-shared-mesh) has the rules, in part 1.
 - **A dial that the far end does not let in fails.** `peerMesh` and the looms over it throw. They used to hand back a seam
   that ended at once.
 - **Of several links given at the start, each is read as it opens.** They are greeted at once, and the call returns when the last one
@@ -454,13 +457,13 @@ and 4 are 7 and 8, and 6 is 10. Step 5, pacing `NwSeam` where it stands, is drop
 | In `NwSeam` | Where it goes |
 |---|---|
 | `Weaving` while nobody is there, and again when the last peer leaves | `EmptyRoster.Waits`. Nearby's host needs it too. |
-| a queue for each link, so that a broadcast does not wait for the slowest | the mesh, for every fabric |
-| unsent frames move to the link that replaces theirs, for up to 30 s | the mesh, as part of `REPLACEABLE` |
+| a queue for each link, so that a broadcast does not wait for the slowest | built, as a queue for each peer, in the mesh and for every fabric |
+| unsent frames move to the link that replaces theirs, for up to 30 s | built. The queue is the peer's, so nothing moves. |
 | a stalled peer is refused for a while | the mesh |
 | the clock stands still while the path is out | built, from `LinkTraits.path`. nw's 10 s for one outage is a setting it still needs. |
 | dialling, redials, the listener, the dumps | `NwLoom` |
 
-Nothing there contradicts the layer. The queue is the largest piece, and the riskiest for the other meshes. So
+Nothing there contradicts the layer. The queue was the largest piece, and the riskiest for the other meshes. So
 step 5 has a design of its own in [`nw-send.md`](nw-send.md#4572-step-5-kuilt-nw-moves-onto-the-shared-mesh), and where it differs from this
 table, it holds: the queue is the peer's and not a link's, and the refusal starts at the second stall. It costs nw one more crossing before a
 new link carries data. And nw's dial needs its jitter: where both ends dial at once and dial again with no wait, each

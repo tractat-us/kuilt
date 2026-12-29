@@ -1,5 +1,6 @@
 package us.tractat.kuilt.conformance
 
+import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.Seam
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
@@ -62,6 +63,8 @@ public sealed interface StalledMember {
  *   virtual time. Real sockets need a real dispatcher, and so does a send that blocks its thread.
  * @property sendsHeld how many sends to the member are waiting for it now. Needed only by a fabric that
  *   neither lets the member go nor holds up the sender, where nothing else shows that it stopped.
+ * @property memberTakes how many frames the member's own end still takes in once it has stopped: what waits for its app. It is the
+ *   256 of an inbox that nobody collects, and 0 if [stop] cuts the member off from the wire.
  * @property stop makes the second seam stop reading what the first one sends.
  * @property release lets go of whatever is still stuck, so that the test can end.
  */
@@ -69,6 +72,7 @@ public class StallRig(
     public val patience: Duration,
     public val context: CoroutineContext = EmptyCoroutineContext,
     public val sendsHeld: () -> Int = { 0 },
+    public val memberTakes: Int = DeliveryPolicy.DEFAULT_CAPACITY,
     public val stop: suspend (sender: Seam, member: Seam) -> Unit = { _, _ -> },
     public val release: suspend () -> Unit = {},
 )
