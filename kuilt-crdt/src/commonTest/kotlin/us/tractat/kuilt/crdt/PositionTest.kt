@@ -67,6 +67,19 @@ class PositionTest {
         }
     }
 
+    /** Where neither neighbour is one's own, the newer is the likelier to be in the middle of a run. */
+    @Test
+    fun betweenTwoOthersANewElementHangsBesideTheNewer() {
+        val (ann, bob, cy) = people
+        val older = Position.between(null, null, Dot(ann, 1))
+        val behind = Position.between(older, null, Dot(bob, 1))
+        val inFront = Position.between(null, older, Dot(bob, 1))
+        assertAll(
+            { assertEquals(behind.hops, Position.between(older, behind, Dot(cy, 1)).hops.dropLast(1)) },
+            { assertEquals(inFront.hops, Position.between(inFront, older, Dot(cy, 1)).hops.dropLast(1)) },
+        )
+    }
+
     /** No age is too high to go on from, though no real list gets there. */
     @Test
     fun theHighestAgeStillLeavesRoom() {
