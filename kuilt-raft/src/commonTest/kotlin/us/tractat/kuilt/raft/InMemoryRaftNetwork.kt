@@ -10,12 +10,15 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import us.tractat.kuilt.raft.internal.RaftMessage
 import us.tractat.kuilt.raft.internal.raftCbor
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 class InMemoryRaftNetwork(
     /**
@@ -45,6 +48,7 @@ class InMemoryRaftNetwork(
     private val dropped = mutableSetOf<Pair<NodeId, NodeId>>()
     private val latencies = mutableMapOf<Pair<NodeId, NodeId>, Duration>()
     private val stopped = mutableMapOf<Pair<NodeId, NodeId>, CompletableDeferred<Unit>>()
+    private val paced = mutableMapOf<Pair<NodeId, NodeId>, PacedLink>()
     private val nodeBudgets = mutableMapOf<NodeId, Int>()
 
     /**
@@ -98,6 +102,12 @@ class InMemoryRaftNetwork(
      */
     val overBudget: MutableList<OverBudget> = mutableListOf()
 
+    /** Says of each message, as it is sent, whether the network loses it. It is still in [sent]. */
+    internal var loses: ((Sent) -> Boolean)? = null
+
+    /** Told of each message as it comes out of a link with a pace. */
+    internal var arrived: (Sent) -> Unit = {}
+
     fun transport(id: NodeId): RaftTransport {
         val ch = Channel<RaftEnvelope>(Channel.UNLIMITED)
         channels[id] = ch
@@ -109,7 +119,8 @@ class InMemoryRaftNetwork(
             override val incoming: Flow<RaftEnvelope> = ch.receiveAsFlow()
             override val maxPayloadBytes: Int? get() = network.budgetOf(id)
             override suspend fun sendTo(peer: NodeId, message: ByteArray) {
-                if (recording) sent += Sent(id, peer, raftCbor.decodeFromByteArray(RaftMessage.serializer(), message))
+                fun decoded() = Sent(id, peer, raftCbor.decodeFromByteArray(RaftMessage.serializer(), message))
+                if (recording) sent += decoded()
                 val limit = network.budgetOf(id)
                 if (limit != null && message.size > limit) {
                     // Refused on size, ahead of the partition filter — see [overBudget].
@@ -117,19 +128,24 @@ class InMemoryRaftNetwork(
                     return
                 }
                 stopped[id to peer]?.await()
-                if ((id to peer) in dropped) return
-                val latency = latencies[id to peer]
-                if (latency == null) {
-                    channels[peer]?.send(RaftEnvelope(id, message))
-                } else {
-                    // Delayed delivery off the sender's actor loop, so latency never stalls the
-                    // engine. Constant per-link latency + FIFO virtual-time scheduling preserves
-                    // per-link message order.
-                    checkNotNull(deliveryScope).launch {
-                        delay(latency)
-                        channels[peer]?.send(RaftEnvelope(id, message))
-                    }
-                }
+                if ((id to peer) in dropped || loses?.invoke(decoded()) == true) return
+                paced[id to peer]?.let { return it.send(RaftEnvelope(id, message)) }
+                handOver(id, peer, RaftEnvelope(id, message))
+            }
+        }
+    }
+
+    private suspend fun handOver(from: NodeId, to: NodeId, message: RaftEnvelope) {
+        val latency = latencies[from to to]
+        if (latency == null) {
+            channels[to]?.send(message)
+        } else {
+            // Delayed delivery off the sender's actor loop, so latency never stalls the
+            // engine. Constant per-link latency + FIFO virtual-time scheduling preserves
+            // per-link message order.
+            checkNotNull(deliveryScope).launch {
+                delay(latency)
+                channels[to]?.send(message)
             }
         }
     }
@@ -154,6 +170,21 @@ class InMemoryRaftNetwork(
     }
 
     /**
+     * Give the directed link `from → to` a pace. Its messages go one after another, each for as long as its size takes at
+     * [bytesPerSecond]. `sendTo` returns once the link has taken the message, as a paced `Seam` does: it takes [window]
+     * bytes ahead, and one message of any size when nothing else is on its way. A [setLinkLatency] comes on top. Called
+     * again it changes the pace for what goes from now on, and the messages stay in their order.
+     */
+    fun setLinkPace(from: NodeId, to: NodeId, bytesPerSecond: Int, window: Int = 256 * 1024) {
+        val scope = checkNotNull(deliveryScope) { "setLinkPace requires a deliveryScope" }
+        paced[from to to]?.let { return it.become(bytesPerSecond, window) }
+        paced[from to to] = PacedLink(bytesPerSecond, window) {
+            arrived(Sent(from, to, raftCbor.decodeFromByteArray(RaftMessage.serializer(), it.bytes)))
+            handOver(from, to, it)
+        }.also { scope.launch { it.carry() } }
+    }
+
+    /**
      * [to] stops reading what [from] sends: each such `sendTo` waits, as it does on a link whose far end has stopped,
      * until [resume]. A dropped link is the other case, where the send returns at once.
      */
@@ -169,5 +200,40 @@ class InMemoryRaftNetwork(
     /** Inject [bytes] from [from] directly into [to]'s channel, bypassing all partition/drop rules. */
     suspend fun deliver(from: NodeId, to: NodeId, bytes: ByteArray) {
         channels[to]?.send(RaftEnvelope(from, bytes))
+    }
+}
+
+/** A link that carries [bytesPerSecond] and takes [window] bytes ahead. See [InMemoryRaftNetwork.setLinkPace]. */
+private class PacedLink(
+    private var bytesPerSecond: Int,
+    private var window: Int,
+    private val deliver: suspend (RaftEnvelope) -> Unit,
+) {
+    private val queue = Channel<RaftEnvelope>(Channel.UNLIMITED)
+    private val onItsWay = MutableStateFlow(0)
+
+    fun become(bytesPerSecond: Int, window: Int) {
+        this.bytesPerSecond = bytesPerSecond
+        this.window = window
+    }
+
+    suspend fun send(message: RaftEnvelope) {
+        val size = message.bytes.size
+        onItsWay.first { it == 0 || it + size <= window }
+        onItsWay.update { it + size }
+        queue.send(message)
+    }
+
+    suspend fun carry() {
+        var owed = Duration.ZERO   // a delay is a whole number of ms, which many small messages would feel
+        for (message in queue) {
+            val size = message.bytes.size
+            owed += 1.seconds * (size.toDouble() / bytesPerSecond)
+            val whole = owed.inWholeMilliseconds.milliseconds
+            delay(whole)
+            owed -= whole
+            deliver(message)
+            onItsWay.update { it - size }
+        }
     }
 }

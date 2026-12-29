@@ -413,10 +413,10 @@ is sent is good too.** Two followers of one Raft leader have such a link. When o
 on. `MeshAfterOutagesTest` has voters and a client of a host, and `VoterMeshOutagesTest` runs a real voter mesh with Raft.
 
 With less than 10 s of good network between, outages still add up. So do the two slow cases of
-[`link-stall.md`](link-stall.md) that are not kept: a network under about 6.5 KB a second, or 13 while both ends send, and an app that takes less than one frame in 10 s from a link.
+[`link-stall.md`](link-stall.md) that are not kept: a network under about 6.5 KB a second, or 13 while both ends send, and an app that takes less than one frame in 10 s.
 
 **How well that tells an app that hangs.** A report says what the far end's mesh has taken in, not what its app has read, and that mesh
-takes in 256 frames before it waits for the app. Under virtual time (`MeshHungAppTest`):
+takes in 256 frames or 4 MiB before it waits for the app. Under virtual time (`MeshHungAppTest`):
 
 | The app that hangs | Refused |
 |---|---|

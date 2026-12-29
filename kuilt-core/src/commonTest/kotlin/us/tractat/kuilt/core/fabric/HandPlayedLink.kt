@@ -29,6 +29,7 @@ internal class HandPlayedLink(private val ours: Connection, carries: Int?, paces
 
     override val traits: LinkTraits = testLinkTraits(
         sends = if (carries == null) ours.traits.sends else FrameLimit.AtMost(carries),
+        receives = if (carries == null) ours.traits.receives else FrameLimit.AtMost(carries),
         flush = Flush.Confirms { flush.await() },
         native = if (pacesItself) setOf(Paced) else emptySet(),
     ).copy(path = path)
@@ -121,7 +122,7 @@ internal class HandPlayedLink(private val ours: Connection, carries: Int?, paces
 internal suspend fun TestScope.joinByHand(hub: Mesh, peer: PeerId, nonce: Int = 0, carries: Int? = null, pacesItself: Boolean = false, path: Path? = null): HandPlayedLink {
     val (mine, theirs) = connectionPair()
     val far = HandPlayedLink(mine, carries, pacesItself, path ?: mine.traits.path)
-    val theirEnd = HandPlayedLink(theirs, carries = null, pacesItself)
+    val theirEnd = HandPlayedLink(theirs, carries, pacesItself)
     val link = async {
         val wanted = if (pacesItself) setOf(Replaceable) else setOf(Paced, Replaceable)
         val settings = LinkSettings(offers = wanted, needs = wanted)

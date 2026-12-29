@@ -63,6 +63,7 @@ import us.tractat.kuilt.raft.Snapshot
 import us.tractat.kuilt.raft.SnapshotMeta
 import us.tractat.kuilt.raft.StepDownReason
 import us.tractat.kuilt.raft.asCommitted
+import kotlin.math.ceil
 import kotlin.time.Duration
 import kotlin.time.TimeSource
 
@@ -877,7 +878,11 @@ internal class RaftEngine(
      * top of this pre-`init` block (its only constructor input is the `bootstrapConfig` parameter, so it can
      * be initialized first without depending on any other field).
      */
-    private val state = RaftState(bootstrapConfig)
+    private val state = RaftState(
+        bootstrapConfig,
+        // Half the shortest election timeout, in heartbeats. Rounded down, an answer would often be late by the phase alone.
+        patience = ceil(raftConfig.electionTimeoutMin / 2 / raftConfig.heartbeatInterval).toInt(),
+    )
 
     init {
         scope.launch {
@@ -2174,7 +2179,7 @@ internal class RaftEngine(
         val noOp = LogEntry(noOpIndex, state.currentTerm, byteArrayOf(), isNoOp = true)
         state.log += noOp
         storage.appendEntries(listOf(noOp))
-        otherMembers.forEach { sendAppendEntries(it) }
+        otherMembers.forEach { sendEntries(it) }
         // Single-voter: no peers will ACK — check for immediate commit.
         tryAdvanceLeaderCommit()
     }
@@ -2235,6 +2240,7 @@ internal class RaftEngine(
             failPendingConfigChange(cause)
             readIndexTracker.failAll(LeadershipLostException("lost leadership before read confirmed"))
             debug { "relinquishToFollower($reason): failed in-flight proposals, config change, and pending reads" }
+            outboxes.withdrawAppendEntries()   // a new term's streams begin with nothing on their way
             snapshotSender.abandonAll()   // leader-only transfer state — abandon any in-flight snapshot sends
             dedupCache.clear()     // leader-only best-effort dedup cache — a new leader starts cold
             // An in-flight leadership transfer intentionally survives this step-down — see the KDoc.
@@ -2307,31 +2313,74 @@ internal class RaftEngine(
     private suspend fun onHeartbeat() {
         if (_role.value !is RaftRole.Leader) return
         readIndexTracker.bumpRound()   // bump the round counter before sending so ACKs that arrive back reference a round > any pre-send sinceRound
-        otherMembers.forEach { sendAppendEntries(it) }
+        otherMembers.forEach {
+            streamTo(it).heartbeat()
+            sendHeartbeat(it)
+        }
     }
 
-    private suspend fun sendAppendEntries(peer: NodeId) {
-        val ni = state.nextIndex[peer] ?: 1L
-        // §7: the prefix the follower still needs has been compacted away — divert to InstallSnapshot.
-        if (ni <= state.snapshotIndex) {
-            debug { "sendAppendEntries($peer): ni=$ni <= snapshotIndex=${state.snapshotIndex} → divert to InstallSnapshot" }
-            // #1222: onHeartbeat diverts here every tick for the whole transfer (nextIndex stays
-            // ≤ snapshotIndex until it completes), so [sendSnapshotChunk] must RESUME an in-flight
-            // transfer from the follower's acked offset — never restart it from offset 0. It loads a
-            // fresh snapshot only when there is no transfer in flight; any rewind is follower-driven
-            // via ReAdvertise(0). (A `restart = true` affordance once lived here and caused the
-            // livelock — it is deliberately gone so it cannot be reintroduced.)
-            sendSnapshotChunk(peer); return
+    /** Tells [peer] that its leader is there, with entries if it lacks some that are not on their way. */
+    private suspend fun sendHeartbeat(peer: NodeId) {
+        val stream = streamTo(peer)
+        if (!sendEntries(peer)) sendAppendEntries(peer, stream.prevLogIndex, emptyList())
+    }
+
+    /**
+     * Sends [peer] the entries that it lacks and that are not on their way, as many batches as its [EntryStream] takes, or
+     * the next chunk of a snapshot. Returns whether anything was sent.
+     */
+    private suspend fun sendEntries(peer: NodeId): Boolean {
+        val stream = streamTo(peer)
+        if (divertedToSnapshot(peer, stream)) return true
+        var any = false
+        while (stream.takes(1)) {
+            val batch = boundedBatch(logSliceFrom(state.log, state.snapshotIndex, stream.prevLogIndex + 1L))
+            if (batch.entries.isEmpty() || !stream.takes(batch.bytes)) break
+            sendAppendEntries(peer, stream.prevLogIndex, batch.entries)
+            stream.sent(batch.entries.last().index, batch.bytes, readIndexTracker.round)
+            any = true
         }
-        val prevIndex = ni - 1L
+        return any
+    }
+
+    /** A peer that joined after the election has no stream yet. Its first one begins at the start of the log. */
+    private fun streamTo(peer: NodeId): EntryStream = state.streams.getOrPut(peer) { state.newStream(1L, since = newRound()) }
+
+    /** Forgets what is on its way to [peer] and begins again at [nextIndex]. */
+    private suspend fun restartStream(peer: NodeId, nextIndex: Long) {
+        outboxes.withdrawAppendEntries(peer)
+        streamTo(peer).restart(nextIndex, since = newRound())
+        sendHeartbeat(peer)
+    }
+
+    private fun newRound(): Long {
+        readIndexTracker.bumpRound()
+        return readIndexTracker.round
+    }
+
+    /** Whether [peer] needs a snapshot before any entry. If so, its next chunk is sent. */
+    private suspend fun divertedToSnapshot(peer: NodeId, stream: EntryStream): Boolean {
+        // §7: the prefix the follower still needs has been compacted away — divert to InstallSnapshot.
+        if (stream.prevLogIndex >= state.snapshotIndex) return false
+        debug { "divertedToSnapshot($peer): prevLogIndex=${stream.prevLogIndex} < snapshotIndex=${state.snapshotIndex} → divert to InstallSnapshot" }
+        // #1222: onHeartbeat diverts here every tick for the whole transfer (nextIndex stays
+        // ≤ snapshotIndex until it completes), so [sendSnapshotChunk] must RESUME an in-flight
+        // transfer from the follower's acked offset — never restart it from offset 0. It loads a
+        // fresh snapshot only when there is no transfer in flight; any rewind is follower-driven
+        // via ReAdvertise(0). (A `restart = true` affordance once lived here and caused the
+        // livelock — it is deliberately gone so it cannot be reintroduced.)
+        sendSnapshotChunk(peer)
+        return true
+    }
+
+    private suspend fun sendAppendEntries(peer: NodeId, prevIndex: Long, entries: List<LogEntry>) {
         val prevTerm = if (prevIndex == state.snapshotIndex) {
             state.snapshotTerm
         } else {
             state.entryAt(prevIndex)?.term
                 ?: error("prevTerm for in-window index $prevIndex missing (snapshotIndex=${state.snapshotIndex}, lastLogIndex=${state.lastLogIndex})")
         }
-        val entries = boundedBatch(logSliceFrom(state.log, state.snapshotIndex, ni))
-        debug { "sendAppendEntries($peer): ni=$ni prevIndex=$prevIndex prevTerm=$prevTerm entries=${entries.size} commit=${state.currentCommitIndex}" }
+        debug { "sendAppendEntries($peer): prevIndex=$prevIndex prevTerm=$prevTerm entries=${entries.size} commit=${state.currentCommitIndex}" }
         emitTrace(
             RaftTraceEvent.AppendEntries(
                 clock = nextClock(),
@@ -2358,7 +2407,8 @@ internal class RaftEngine(
     }
 
     /**
-     * The entries [logSliceFrom] produced, truncated to what the transport can actually carry (#2150).
+     * The entries [logSliceFrom] produced, truncated to [BATCH_BYTES] (#4833) and to what the transport can actually carry
+     * (#2150). [EntryStream] says how many such batches are on their way at once.
      *
      * `logSliceFrom` returns the **entire** un-replicated tail. On a transport that publishes and
      * enforces a payload budget an over-budget frame is refused at the *sender*, which makes an
@@ -2367,11 +2417,9 @@ internal class RaftEngine(
      * advances; and the next heartbeat mints the identical frame. Nothing self-heals it, and enough
      * wedged followers cost the leader its commit quorum.
      *
-     * **Truncating is safe because AppendEntries is prefix-ordered.** The batch still *begins* at the
-     * follower's `nextIndex`, so the §5.3 consistency check and the per-entry truncate/append scan in
-     * [onAppendEntries] see exactly what they saw before — a prefix of the old batch, not a different
-     * one. The follower acks the prefix it received, `nextIndex` advances, and the tail drains over
-     * successive rounds instead of in one frame.
+     * **Truncating is safe because AppendEntries is prefix-ordered.** The batch *begins* at the follower's
+     * `nextIndex`, or behind the batch sent before it, so the §5.3 consistency check refuses it unless the
+     * follower has all before it. The tail then drains in batches, each sent as soon as there is room for it.
      *
      * **Always at least one entry.** A single entry that cannot fit is sent anyway, alone, and dropped
      * loudly at the transport. Emitting zero would be worse: the frame degrades into a heartbeat the
@@ -2383,7 +2431,7 @@ internal class RaftEngine(
      * drop-with-`warn` in `SeamRaftTransport.sendTo` exists to name.
      *
      * **Cost.** [encodedSize] is called until the budget is exceeded, so at most one entry more than
-     * fits — bounded by the budget, not by the tail. In steady state the tail is one entry or none.
+     * fits — bounded by the batch, not by the tail. In steady state the tail is one entry or none.
      *
      * **This makes the forward-only commit clamp in [onAppendEntries] load-bearing.** A truncated batch
      * carries the leader's own `leaderCommit`, which now routinely sits *above* where the batch ends —
@@ -2391,9 +2439,8 @@ internal class RaftEngine(
      * clamp, and the exact-attestation `lastNewIndex` it clamps against (#1248/#1249), are what stop a
      * follower committing entries it does not yet hold. See `ForwardOnlyCommitClampTest`.
      */
-    private fun boundedBatch(tail: List<LogEntry>): List<LogEntry> {
-        val budget = transport.maxPayloadBytes ?: return tail
-        val limit = (budget - HEADER_BUDGET).coerceAtLeast(0)
+    private fun boundedBatch(tail: List<LogEntry>): Batch {
+        val limit = minOf(BATCH_BYTES, (transport.maxPayloadBytes ?: Int.MAX_VALUE) - HEADER_BUDGET)
         var used = 0
         var fit = 0
         for (entry in tail) {
@@ -2402,8 +2449,10 @@ internal class RaftEngine(
             used += size
             fit++
         }
-        return if (fit == tail.size) tail else tail.subList(0, fit)
+        return Batch(tail.subList(0, fit), used)
     }
+
+    private class Batch(val entries: List<LogEntry>, val bytes: Int)
 
     /**
      * The bytes [entry] contributes to an encoded [RaftMessage.AppendEntries] — **measured, not
@@ -2675,9 +2724,8 @@ internal class RaftEngine(
             }
             is SnapshotSender.AckOutcome.Complete -> {            // fully received
                 state.matchIndex[from] = maxOf(state.matchIndex[from] ?: 0L, outcome.lastIncludedIndex)
-                state.nextIndex[from] = outcome.lastIncludedIndex + 1L
-                debug { "onInstallSnapshotResponse($from): COMPLETE through=${outcome.lastIncludedIndex} → nextIndex=${state.nextIndex[from]}, resume AppendEntries" }
-                sendAppendEntries(from)                           // resume normal replication
+                debug { "onInstallSnapshotResponse($from): COMPLETE through=${outcome.lastIncludedIndex}, resume AppendEntries" }
+                restartStream(from, outcome.lastIncludedIndex + 1L)   // resume normal replication
                 tryAdvanceLeaderCommit()
             }
             SnapshotSender.AckOutcome.SendNext -> {
@@ -3300,9 +3348,9 @@ internal class RaftEngine(
         // term, and over-attesting. It was safe only because the first batch entry already sits at/above
         // the first divergence, so the per-entry scan lands on exactly the same truncate/append. That
         // premise used to rest on the leader shipping the whole suffix from `nextIndex`; since #2150 the
-        // batch is TRUNCATED to fit the transport, so it rests instead on the batch still BEGINNING at
-        // `nextIndex` — a prefix of the old batch, never a different one. Truncation moves only where the
-        // batch ends, which is below any divergence, not above it. This remains behaviour-preserving
+        // batch is TRUNCATED to fit the transport, and since #4833 it can begin behind an earlier one that is
+        // still on its way. So it rests instead on the check of `prevLogIndex` above: a batch is refused unless
+        // our log matches the leader's up to where it begins. This remains behaviour-preserving
         // hardening for every reachable input; it removes the standing proof-obligation either way.
         if (m.entries.isNotEmpty()) {
             var appendFrom = -1
@@ -3409,19 +3457,32 @@ internal class RaftEngine(
             // Clamp to lastLogIndex: a leader can never have replicated entries it doesn't hold, so a
             // real follower's match never exceeds lastLogIndex; the clamp only bites on a malformed/
             // foreign response, turning a downstream prevTerm-missing crash (#1175) into a benign no-op.
-            state.matchIndex[from] = maxOf(state.matchIndex[from] ?: 0L, minOf(m.matchIndex, state.lastLogIndex))
-            state.nextIndex[from] = state.matchIndex.getValue(from) + 1L
+            val matched = m.matchIndex.coerceIn(0L, state.lastLogIndex)
+            state.matchIndex[from] = maxOf(state.matchIndex[from] ?: 0L, matched)
+            val lost = streamTo(from).accepted(matched, m.echoedRound)
             tryAdvanceLeaderCommit()
             // The commit can finish a membership change that removed [from], and [prunePeerState] then
             // drops its matchIndex. A removed peer counts as not caught up (#4662).
             // §3.10 step 2: if a transfer is in flight and the target's log now fully matches ours
             // (matchIndex == lastLogIndex, not merely commitIndex), send TimeoutNow.
             if (transfer.isTargetCaughtUp(from, state.matchIndex[from] ?: 0L, state.lastLogIndex)) sendTimeoutNow(from)
+            // The commit may have ended this leadership, or this peer's membership.
+            if (_role.value is RaftRole.Leader && isReplicationTarget(from)) sendWhatIsNext(from, lost)
         } else {
             // §5.3 fast backup: jump nextIndex to reduce O(n) recovery to O(#terms)
-            state.nextIndex[from] = nextIndexAfterFailure(state.nextIndex[from] ?: 1L, m, state.log)
-            debug { "onAppendEntriesResponse($from): REJECTED → backup nextIndex=${state.nextIndex[from]} (snapshotIndex=${state.snapshotIndex}), resend" }
-            sendAppendEntries(from)
+            val nextIndex = streamTo(from).restartAfter(m, state.log)
+            debug { "onAppendEntriesResponse($from): REJECTED → nextIndex=$nextIndex (null: from before the last restart)" }
+            if (nextIndex != null) restartStream(from, nextIndex)
+        }
+    }
+
+    /** After an answer from [peer], what now has room on the way to it, and not only at the next heartbeat. */
+    private suspend fun sendWhatIsNext(peer: NodeId, lost: Boolean) {
+        val stream = streamTo(peer)
+        when {
+            lost -> restartStream(peer, stream.nextIndex)
+            // A peer whose next entry is compacted away waits for the heartbeat: a snapshot's own answers bring its chunks.
+            stream.prevLogIndex >= state.snapshotIndex -> sendEntries(peer)
         }
     }
 
@@ -3690,7 +3751,7 @@ internal class RaftEngine(
         emitMetric(RaftMetric.ProposeAccepted(index, state.currentTerm))
         logger.debug { "[raft:${transport.selfId}] propose accepted at index $index term ${state.currentTerm}" }
         pending += index to response
-        otherMembers.forEach { sendAppendEntries(it) }
+        otherMembers.forEach { sendEntries(it) }
         // Single-voter: no peers will ACK — check for immediate commit (peerQuorum == 0).
         tryAdvanceLeaderCommit()
     }
@@ -3953,7 +4014,7 @@ internal class RaftEngine(
     }
 
     private fun peerStateKeys(): PeerStateKeys = PeerStateKeys(
-        nextIndex = state.nextIndex.keys.toSet(),
+        nextIndex = state.streams.keys.toSet(),
         matchIndex = state.matchIndex.keys.toSet(),
         snapshotPeers = snapshotSender.trackedPeers(),
         readAckPeers = readIndexTracker.ackedPeers(),
@@ -4076,7 +4137,7 @@ internal class RaftEngine(
         // so we do not emit it here — doing so would double-emit on the leader.
         recomputeMembership()
         debug { "appendConfigEntry: index=$index payload=$payload membershipState=${state.membershipState}" }
-        state.membershipState.replicationTargets(transport.selfId).forEach { sendAppendEntries(it) }
+        state.membershipState.replicationTargets(transport.selfId).forEach { sendEntries(it) }
         tryAdvanceLeaderCommit()
     }
 
@@ -4307,7 +4368,7 @@ internal class RaftEngine(
         // Sync target's log; send TimeoutNow now iff it is already fully caught up (matchIndex >= lastLogIndex,
         // §3.10 step 2). Otherwise the AppendEntries ACK path (onAppendEntriesResponse → transfer.isTargetCaughtUp)
         // sends it once the target catches up. AppendEntries delivery is best-effort — the heartbeat loop retries.
-        sendAppendEntries(target)
+        sendHeartbeat(target)
         if (transfer.isTargetCaughtUp(target, state.matchIndex[target] ?: 0L, state.lastLogIndex)) sendTimeoutNow(target)
     }
 
