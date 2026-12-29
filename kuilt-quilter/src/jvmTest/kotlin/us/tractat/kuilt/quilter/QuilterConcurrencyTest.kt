@@ -518,6 +518,10 @@ class QuilterConcurrencyTest {
                     val handed = ConcurrentHashMap.newKeySet<String>()
                     val raw = InMemoryLoom().host(Pattern("drain-race-$round"))
                     val seam = object : Seam by raw {
+                        // Somebody is there. With nobody, a seam that tells no limit may only not know it yet, and held writes are not joined.
+                        override val peers = MutableStateFlow(setOf(raw.selfId, PeerId("reader")))
+                        override suspend fun sendTo(peer: PeerId, payload: ByteArray) = Unit
+
                         override suspend fun broadcast(payload: ByteArray) {
                             yield() // a send that suspends, so sends overlap the drain
                             val delta = serializer.decode(payload) as QuiltMessage.Delta

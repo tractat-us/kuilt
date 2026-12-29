@@ -62,17 +62,26 @@ class WarpNodeTooLargeResultTest {
         val scope = CoroutineScope(backgroundScope.coroutineContext + SupervisorJob(backgroundScope.coroutineContext.job) + CoroutineExceptionHandler { _, e -> uncaught += e })
         val byBob = mutableListOf<Int>()
         val ann = node(Limited(loom.host(Pattern("work"))), scope)
-        node(Limited(loom.join(InMemoryTag("bob")), limit = 300), scope, onRun = { byBob += it })
+        val narrow = Limited(loom.join(InMemoryTag("bob")), limit = 300)
+        node(narrow, scope, onRun = { byBob += it })
         drain()
         repeat(6) { n -> ann.enqueue(TaskId("long$n".padEnd(280, 'x')), TaskDescriptor(grow, "1".encodeToByteArray())) }
         drain()
         val before = byBob.size
         repeat(8) { n -> ann.enqueue(TaskId("s$n"), TaskDescriptor(grow, "2".encodeToByteArray())) }
         drain()
+        val longDone = ann.results.taskIds.count { it.value.startsWith("long") }
+        narrow.maxPayloadBytes = LIMIT
+        repeat(2) { n ->
+            ann.enqueue(TaskId("later$n"), TaskDescriptor(grow, "3".encodeToByteArray()))
+            drain()
+        }
 
         assertAll(
             { assertEquals(emptyList(), uncaught) },
-            { assertTrue(ann.results.taskIds.count { it.value.startsWith("long") } < 6, "rig: Bob owns some of the long ones") },
+            { assertTrue(longDone < 6, "rig: Bob owns some of the long ones") },
+            // Whether Ann reads the results depends on when his results learn the new limit, so this counts the runs.
+            { assertEquals(6 - longDone, byBob.count { it == 1 }, "he runs them once his connection carries more") },
             { assertEquals(0, before, "and does not run what he cannot claim") },
             { assertEquals(8, ann.results.taskIds.count { it.value.startsWith("s") }) },
             { assertTrue(byBob.size > 0, "rig: Bob owns some of the short ones") },
@@ -115,8 +124,8 @@ class WarpNodeTooLargeResultTest {
         replicationClock = MonotonicMillis { testScheduler.currentTime },
     )
 
-    private class Limited(private val inner: Seam, private val limit: Int = LIMIT) : Seam by inner {
-        override val maxPayloadBytes: Int get() = limit
+    private class Limited(private val inner: Seam, limit: Int = LIMIT) : Seam by inner {
+        override var maxPayloadBytes: Int = limit
     }
 
     private companion object {

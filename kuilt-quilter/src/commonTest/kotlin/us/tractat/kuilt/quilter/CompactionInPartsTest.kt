@@ -28,7 +28,8 @@ import kotlin.test.assertTrue
  */
 class CompactionInPartsTest {
     private val author = ReplicaId("author")
-    private val vv = VersionVector.of(mapOf(author to 1_000L))
+    private val other = ReplicaId("other")
+    private val vv = VersionVector.of(mapOf(author to 1_000L, other to 1_000L))
     private val covered = MutableStateFlow(CutFrontier(vv, vv))
 
     @Test
@@ -51,14 +52,14 @@ class CompactionInPartsTest {
         ) { state, scope, apply -> FugueGcCoordinator(state, covered, apply, scope) }
     }
 
-    /** A goes under B, then B under A, which is skipped, then A to the root, again and again. Without the first of the three, the second counts. */
+    /** A goes under B, then the other puts B under A, which is skipped, then A goes to the root, again and again. Without the first of the three, the second counts. */
     @Test
     fun movableTree() {
         val (withA, a) = MovableTree.empty<String>().addNode(author, parent = MovableTree.ROOT_ID, value = "a")
         val (withBoth, b) = withA.addNode(author, parent = MovableTree.ROOT_ID, value = "b")
-        val moves = listOf(a to b, b to a, a to MovableTree.ROOT_ID)
+        val moves = listOf(Triple(author, a, b), Triple(other, b, a), Triple(author, a, MovableTree.ROOT_ID))
         compacts(
-            state = (0..REMOVED).fold(withBoth) { tree, n -> moves[n % 3].let { (node, to) -> tree.move(author, node = node, newParent = to).first } },
+            state = (0..REMOVED).fold(withBoth) { tree, n -> moves[n % 3].let { (by, node, to) -> tree.move(by, node = node, newParent = to).first } },
             whole = { it.compact(vv, vv, vv)?.first },
             sizeOf = { it.causalDots().size },
             read = { tree -> listOf(a, b).map(tree::parentOf) },
