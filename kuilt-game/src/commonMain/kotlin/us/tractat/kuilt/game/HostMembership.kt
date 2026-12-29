@@ -18,7 +18,7 @@ import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.raft.NotLeaderException
 import us.tractat.kuilt.raft.RaftNode
 import us.tractat.kuilt.raft.RaftRole
-import us.tractat.kuilt.raft.VoterHasNotAnsweredException
+import us.tractat.kuilt.raft.VoterNotCaughtUpException
 import us.tractat.kuilt.raft.changeMembershipWithRetry
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -99,9 +99,9 @@ internal class HostMembership(private val node: RaftNode, self: NodeId) {
      * Admit [joiner] as a learner, then promote it to voter, unless all [seats] are taken by then. Every
      * other member is kept.
      *
-     * Returns `false` if the node will not promote it yet, because the joiner has not answered (#4906). It is a learner
-     * then, and the caller tries again. This does not wait for the answer: the lock would hold up every other change,
-     * and a joiner that is away may never give one.
+     * Returns `false` if the node will not promote it yet, because the joiner has not caught up (#4906). It is a learner
+     * then, and the caller tries again. This does not wait for it: the lock would hold up every other change,
+     * and a joiner that is away may never catch up.
      *
      * A joiner who was a spectator gives his place in the gallery up for the seat, and keeps it if every seat is taken.
      * He is taken out of the config first: he comes back with an empty log, and what the node remembers of the old
@@ -135,7 +135,7 @@ internal class HostMembership(private val node: RaftNode, self: NodeId) {
         return try {
             node.changeMembership(current.copy(voters = current.voters + joiner, learners = current.learners - joiner))
             true
-        } catch (e: VoterHasNotAnsweredException) {
+        } catch (e: VoterNotCaughtUpException) {
             logger.debug { "admission.waiting joiner=${joiner.value}: ${e.message}" }
             false
         } catch (e: MembershipChangeInProgressException) {

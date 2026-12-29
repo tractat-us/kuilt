@@ -171,4 +171,6 @@ The matrix takes about 45 minutes with four runs at once (`JOBS=4`) on a busy la
 - **The question itself.** A node that was away sees at once whom its voters follow, and looks again each time. In the code it asks them, once in an election timeout, and an answer holds for the rest of that term.
 - **What each condition of the vouching is for.** The only variant here is no vouching at all. That the word is for one term, one leader and one voter of the node's own configuration, and that two names are an alarm, rests on the tests `VouchedLeaderTest` and
   `VouchedLeaderInAGroupTest`.
+- **That a leader makes no voter of a node that has not caught up** (#4906). The leader in the model may make any learner a voter, so the model has more runs than the code. The case behind this rule needs two changes of voters, and a run here has one. A second one would
+  multiply the states of the largest scopes. So the rule rests on the tests in `VoterCatchesUpFirstTest`.
 - **Damaged storage and hostile nodes.** So it says nothing about a voter that lies about whom it follows.

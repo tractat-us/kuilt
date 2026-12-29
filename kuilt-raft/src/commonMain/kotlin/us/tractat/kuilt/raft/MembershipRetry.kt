@@ -7,15 +7,15 @@ import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * Applies a membership change to this node, retrying while a prior change is still settling, or while a learner that is
- * to become a voter has not yet answered the leader.
+ * to become a voter has not yet caught up.
  *
  * Raft serializes membership changes: only one config entry may be uncommitted at a time, so a
  * change requested while an earlier one is still in flight fails with
  * [MembershipChangeInProgressException]. This helper waits [retryDelay] and tries again — once the
  * in-flight change commits, the next attempt succeeds.
  *
- * A learner that has only just been added needs a moment to answer, so [VoterHasNotAnsweredException] is retried in the
- * same way. A node that is no learner is never asked and can never answer, so for one of those it is thrown at once.
+ * A learner that has only just been added needs a moment to read the log, so [VoterNotCaughtUpException] is retried in the
+ * same way. A node that is no learner is sent nothing and never catches up, so for one of those it is thrown at once.
  *
  * The receiver is a **fixed** [RaftNode]: this does not re-acquire the leader between attempts. If
  * leadership is lost mid-retry, [changeMembership] throws [NotLeaderException] or
@@ -24,7 +24,7 @@ import kotlin.time.Duration.Companion.milliseconds
  *
  * Failure contract:
  * - **Success** — returns as soon as an attempt's [changeMembership] commits.
- * - **Give up** — after [maxAttempts] refusals, **throws** [VoterHasNotAnsweredException] if that was the last one,
+ * - **Give up** — after [maxAttempts] refusals, **throws** [VoterNotCaughtUpException] if that was the last one,
  *   and [IllegalStateException] otherwise. This is a hard failure, not a silent no-op: a genuinely stuck cluster
  *   (no leader, or a leader that keeps losing leadership) surfaces to the caller rather than leaving
  *   the change unapplied without a trace.
@@ -35,7 +35,7 @@ import kotlin.time.Duration.Companion.milliseconds
  * @param maxAttempts the maximum number of attempts before giving up.
  * @param retryDelay the delay between retry attempts.
  * @throws IllegalStateException if the change does not commit within [maxAttempts] attempts.
- * @throws VoterHasNotAnsweredException if a new voter is no learner, or has not answered by the last attempt.
+ * @throws VoterNotCaughtUpException if a new voter is no learner, or has not caught up by the last attempt.
  */
 public suspend fun RaftNode.changeMembershipWithRetry(
     newConfig: ClusterConfig,
@@ -50,7 +50,7 @@ public suspend fun RaftNode.changeMembershipWithRetry(
             throw e
         } catch (e: MembershipChangeInProgressException) {
             delay(retryDelay)
-        } catch (e: VoterHasNotAnsweredException) {
+        } catch (e: VoterNotCaughtUpException) {
             if (attempt == maxAttempts - 1 || !membership.value.learners.containsAll(e.nodes)) throw e
             delay(retryDelay)
         }
