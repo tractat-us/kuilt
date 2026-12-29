@@ -360,9 +360,6 @@ class GreetedLinkSeamTest {
     private val SeamState.Torn.loss: LinkLoss?
         get() = ((reason as? CloseReason.Error)?.throwable as? PacedLinkException)?.loss
 
-    /** [settings] that read the test's clock. On the machine's, a pause of 100 ms on a busy runner makes a report due early. */
-    private fun TestScope.onTestTime(settings: LinkSettings): LinkSettings = settings.withTime(testScheduler.timeSource)
-
     /** Bob's end of the wire. */
     private lateinit var far: Connection
 
@@ -378,4 +375,7 @@ class GreetedLinkSeamTest {
             body(both[0], both[1])
             both.forEach { it.close() }
         }
+
+    /** [settings] that read the test's clock. On the machine's, a pause of 100 ms on a busy runner makes a report due early. */
+    private fun TestScope.onTestTime(settings: LinkSettings): LinkSettings = settings.withTime(testScheduler.timeSource)
 }
