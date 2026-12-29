@@ -12,8 +12,8 @@ import kotlin.time.Duration.Companion.seconds
  *
  * @property stallBound how long a peer may show no sign of reading before the mesh lets it go. It is also how long a peer is first kept
  *   out, and how long it has to keep up to start again from the beginning: see [Mesh.refused]. While this end's app reads slowly, a peer may hear of
- *   progress only every third of this. So a peer whose own bound is less than a third of yours can drop a healthy link. More at
- *   [DEFAULT_MESH_STALL_BOUND].
+ *   progress only every third of this, or of the default if that is less. So a peer whose own bound is shorter than the default can drop a healthy
+ *   link. More at [DEFAULT_MESH_STALL_BOUND].
  * @property maxQueuedBytes how much may wait for one peer before a [Seam.broadcast] waits. More at [DEFAULT_MESH_MAX_QUEUED_BYTES].
  * @property drainBound how long a link that another has replaced waits for the far end's goodbye, once nothing is under way on it. It is
  *   also how long such a link has to show that it is alive, if the far end says on a newer link that it has none it trusts. More at

@@ -213,6 +213,27 @@ class LinkPaceTest {
         )
     }
 
+    /** This end's app goes on, and the piece that came is still not counted. */
+    @Test
+    fun aReportIsRepeatedAtOnceAndOnce() {
+        assertNull(pace.pieceArrived(1, now))
+        val before = pace.reportDueIn(now)
+        pace.repeatReport()
+        val due = pace.reportDueIn(now)
+        val count = pace.offerReport(now)
+        pace.repeatReport()
+        val whileOneGoesOut = pace.reportDueIn(now)
+        pace.handedOver(now)
+        val again = pace.reportDueIn(now) to report()
+        assertAll(
+            { assertNull(before) },
+            { assertEquals(ZERO to 0L, due to count) },
+            { assertNull(whileOneGoesOut) },
+            { assertEquals<Pair<Duration?, Long>>(ZERO to 0L, again) },
+            { assertNull(pace.reportDueIn(now)) },
+        )
+    }
+
     @Test
     fun aReportIsOwedAtOnceForAQuarterWindow() {
         take(FULL - 65)

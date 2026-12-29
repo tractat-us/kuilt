@@ -710,10 +710,12 @@ abstract class us.tractat.kuilt.core.fabric/MeshDisplacement : us.tractat.kuilt.
     }
 
     final class OrderingHoldOverflowed : us.tractat.kuilt.core.fabric/MeshDisplacement { // us.tractat.kuilt.core.fabric/MeshDisplacement.OrderingHoldOverflowed|null[0]
-        constructor <init>(us.tractat.kuilt.core/PeerId, kotlin/Int, kotlin/Int) // us.tractat.kuilt.core.fabric/MeshDisplacement.OrderingHoldOverflowed.<init>|<init>(us.tractat.kuilt.core.PeerId;kotlin.Int;kotlin.Int){}[0]
+        constructor <init>(us.tractat.kuilt.core/PeerId, kotlin/Int, kotlin/Int, kotlin/Long) // us.tractat.kuilt.core.fabric/MeshDisplacement.OrderingHoldOverflowed.<init>|<init>(us.tractat.kuilt.core.PeerId;kotlin.Int;kotlin.Int;kotlin.Long){}[0]
 
         final val buffered // us.tractat.kuilt.core.fabric/MeshDisplacement.OrderingHoldOverflowed.buffered|{}buffered[0]
             final fun <get-buffered>(): kotlin/Int // us.tractat.kuilt.core.fabric/MeshDisplacement.OrderingHoldOverflowed.buffered.<get-buffered>|<get-buffered>(){}[0]
+        final val bufferedBytes // us.tractat.kuilt.core.fabric/MeshDisplacement.OrderingHoldOverflowed.bufferedBytes|{}bufferedBytes[0]
+            final fun <get-bufferedBytes>(): kotlin/Long // us.tractat.kuilt.core.fabric/MeshDisplacement.OrderingHoldOverflowed.bufferedBytes.<get-bufferedBytes>|<get-bufferedBytes>(){}[0]
         final val capacity // us.tractat.kuilt.core.fabric/MeshDisplacement.OrderingHoldOverflowed.capacity|{}capacity[0]
             final fun <get-capacity>(): kotlin/Int // us.tractat.kuilt.core.fabric/MeshDisplacement.OrderingHoldOverflowed.capacity.<get-capacity>|<get-capacity>(){}[0]
         final val peer // us.tractat.kuilt.core.fabric/MeshDisplacement.OrderingHoldOverflowed.peer|{}peer[0]
@@ -722,7 +724,8 @@ abstract class us.tractat.kuilt.core.fabric/MeshDisplacement : us.tractat.kuilt.
         final fun component1(): us.tractat.kuilt.core/PeerId // us.tractat.kuilt.core.fabric/MeshDisplacement.OrderingHoldOverflowed.component1|component1(){}[0]
         final fun component2(): kotlin/Int // us.tractat.kuilt.core.fabric/MeshDisplacement.OrderingHoldOverflowed.component2|component2(){}[0]
         final fun component3(): kotlin/Int // us.tractat.kuilt.core.fabric/MeshDisplacement.OrderingHoldOverflowed.component3|component3(){}[0]
-        final fun copy(us.tractat.kuilt.core/PeerId = ..., kotlin/Int = ..., kotlin/Int = ...): us.tractat.kuilt.core.fabric/MeshDisplacement.OrderingHoldOverflowed // us.tractat.kuilt.core.fabric/MeshDisplacement.OrderingHoldOverflowed.copy|copy(us.tractat.kuilt.core.PeerId;kotlin.Int;kotlin.Int){}[0]
+        final fun component4(): kotlin/Long // us.tractat.kuilt.core.fabric/MeshDisplacement.OrderingHoldOverflowed.component4|component4(){}[0]
+        final fun copy(us.tractat.kuilt.core/PeerId = ..., kotlin/Int = ..., kotlin/Int = ..., kotlin/Long = ...): us.tractat.kuilt.core.fabric/MeshDisplacement.OrderingHoldOverflowed // us.tractat.kuilt.core.fabric/MeshDisplacement.OrderingHoldOverflowed.copy|copy(us.tractat.kuilt.core.PeerId;kotlin.Int;kotlin.Int;kotlin.Long){}[0]
         final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.core.fabric/MeshDisplacement.OrderingHoldOverflowed.equals|equals(kotlin.Any?){}[0]
         final fun hashCode(): kotlin/Int // us.tractat.kuilt.core.fabric/MeshDisplacement.OrderingHoldOverflowed.hashCode|hashCode(){}[0]
         final fun toString(): kotlin/String // us.tractat.kuilt.core.fabric/MeshDisplacement.OrderingHoldOverflowed.toString|toString(){}[0]

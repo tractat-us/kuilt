@@ -9,7 +9,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.selects.select
 
 /**
- * The one sanctioned per-receiver inbound buffer for in-process delivery.
+ * The per-receiver inbound buffer for in-process delivery. A fabric uses it rather than a channel of its own.
  *
  * A `Spool` holds incoming frames for a single receiver, the way a spool of thread feeds a
  * loom — and, like the print-spool sense of the word, it is a bounded producer/consumer queue.
@@ -20,7 +20,7 @@ import kotlinx.coroutines.selects.select
  * unbounded-growth risk: the multi-peer **Seam** layer (`Spool<Swatch>`) and the point-to-point
  * **[us.tractat.kuilt.core.fabric.Connection]** transport SPI (`Spool<ByteArray>`). Both — and any
  * third-party fabric implementor — route delivery through one `Spool` rather than re-deriving a
- * bounded channel.
+ * bounded channel. It counts frames and not bytes. kuilt's own mesh counts both, in a buffer of its own.
  *
  * It is **always bounded** — its capacity and overflow behaviour come from the injected
  * [DeliveryPolicy] (default [DeliveryPolicy.Reliable], capacity [DeliveryPolicy.DEFAULT_CAPACITY]).
