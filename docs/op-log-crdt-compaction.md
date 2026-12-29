@@ -157,7 +157,7 @@ The replay determines which op wins for each node: the winning op for node `n` i
 - The replica has delivered all that a live peer has told of (`delivered[x] ≥ F[x]` for all x). Say C writes m1 and then hears of A's m2, which sorts after m1. C's row covers m2, and also its own m1, which A has not got. So A waits. Its own log could not show the gap.
 - The last op of the front stays, also if it was skipped, so that nobody loses the latest time.
 
-**What it costs.** A clean-up waits for the oldest op that is not stable. A peer that is here but slow holds it up. A large tree takes little time: 30,000 random moves took 0.7 s in 12 passes, and other coroutines run between two passes. But there is a log of ordinary moves for which the time grows with the cube of its length (#4872).
+**What it costs.** A clean-up waits for the oldest op that is not stable. A peer that is here but slow holds it up. A large tree takes little time: 10,000 nodes with 20,000 random moves took 0.7 s in 12 passes, and other coroutines run between two passes. But there is a log of ordinary moves for which the time grows with the cube of its length (#4872).
 
 **A member that has left is not waited for,** since nobody may be able to send its last write any more (#4829). The same goes for a member that only some of the others see: see *Over a star* below. A move from there that arrives late can end in another place than it would have without the clean-up. It ends in the same place for everybody, and no node is lost. In 9,983 random histories with such a late move, 670 ended with a node elsewhere, 921 nodes of 67,864. `applyCompact` works the parents out again, because the log it trims can hold an op that the compacting replica had not seen.
 
