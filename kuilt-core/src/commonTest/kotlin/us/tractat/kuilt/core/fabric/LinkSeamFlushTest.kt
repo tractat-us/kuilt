@@ -7,6 +7,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -15,8 +16,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
+import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PeerId
@@ -31,6 +34,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * What only [LinkSeam]'s own internals can show about `flush`: the states `SeamConformanceSuite`
@@ -100,7 +104,7 @@ class LinkSeamFlushTest {
     }
 
     /**
-     * The writer's own send failing tears the seam, and the flush says why.
+     * The writer's own send failing ends the flush, which says why.
      *
      * Reports the send's failure rather than a bare "closed" because that is what a caller needs to
      * read in a log.
@@ -118,14 +122,14 @@ class LinkSeamFlushTest {
      * A marker parked behind a full outbox still ends when the link tears.
      *
      * `Channel.close` wakes no suspended sender, so a marker waiting for room stays parked on a torn
-     * seam, and the writer that would have made room has gone. The sends parked ahead of it are let go in
+     * seam, and the writer that would have made room is stuck in a send. The sends parked ahead of it are let go in
      * the same way ([LinkSeamParkedSendTest]). Unbounded on purpose: a flush that waits on the parked marker
      * alone trips the suite's backstop rather than timing out into a pass.
      */
     @Test
     fun aFlushParkedBehindAFullOutboxEndsWhenTheLinkTears() = runTest {
-        val release = CompletableDeferred<Unit>()
-        val seam = seamOver(FlushTestConnection(sendWith = { release.await(); error("the link died") }))
+        val conn = FlushTestConnection(sendWith = { awaitCancellation() })
+        val seam = seamOver(conn)
         val overfill = DeliveryPolicy.DEFAULT_CAPACITY + 43
         val parkedSends = List(overfill) { launch { runCatchingCancellable { seam.broadcast(byteArrayOf(it.toByte())) } } }
         testScheduler.advanceUntilIdle()
@@ -135,11 +139,11 @@ class LinkSeamFlushTest {
         testScheduler.advanceUntilIdle()
         assertTrue(flush.isActive, "rig: the flush's marker has no room and is parked behind them")
 
-        release.complete(Unit)
+        conn.remoteEnds()
         testScheduler.advanceUntilIdle()
 
         assertAll(
-            { assertIs<SeamState.Torn>(seam.state.value, "rig: the failed write tore the seam") },
+            { assertIs<SeamState.Torn>(seam.state.value, "rig: the end of the far stream tore the seam") },
             { assertTrue(flush.isCompleted, "the tear must end the flush; it is still parked with them") },
         )
         assertIs<FlushOutcome.Failed>(flush.await(), "a torn link cannot say Drained")
@@ -300,7 +304,7 @@ class LinkSeamFlushTest {
 
     /**
      * What a flush's read of `state` rests on: `Torn` is readable before anything can close the connection,
-     * on each of the three paths that close it. Closing first would open the window that read exists to
+     * on each of the three paths that close it here. Closing first would open the window that read exists to
      * shut, and on one thread nothing else would notice.
      */
     @Test
@@ -318,7 +322,7 @@ class LinkSeamFlushTest {
         val paths = mapOf(
             "a local close" to stateAtClose { _, seam -> seam.close() },
             "the remote ending" to stateAtClose { conn, _ -> conn.remoteEnds() },
-            "a failed send" to stateAtClose(sendWith = { error("the link") }) { _, seam -> seam.broadcast(byteArrayOf(1)) },
+            "a failed send, once nothing more comes in" to stateAtClose(sendWith = { error("the link") }) { _, seam -> seam.broadcast(byteArrayOf(1)) },
         )
         assertAll(
             *paths.map { (path, seen) ->
@@ -338,19 +342,11 @@ class LinkSeamFlushTest {
     }
 
     /**
-     * The limit of what `Drained` promises, at its cause and on no clock but this one. A consumer that
-     * has not read everything sends a frame, the send fails on the link its peer's close ended, and the
-     * seam tears and throws away what it had not delivered. The peer's flush said `Drained`, and was right
-     * about its own end.
-     *
-     * **This reds when #3111 fixes the receiver, and that is good news:** widen the promise in
-     * `FlushOutcome` and `docs/agent-cookbook/session.md`, and turn this around. It is the deterministic
-     * half of that limit. `TcpFlushPeerTrafficLimitTest` and `WebSocketFlushPeerTrafficLimitTest` report
-     * what a real socket does, without requiring a loss, since whether a real run loses frames depends on
-     * the machine it ran on.
+     * A consumer that has not read everything sends a frame, and the send fails on the link that its peer's close
+     * ended. Every frame of the peer's still arrives, so its `Drained` was worth something (#3111).
      */
     @Test
-    fun aSendThatFailsThrowsAwayWhatTheSeamHadNotDelivered() = runTest {
+    fun aSendThatFailsCostsNothingThatHadArrived() = runTest {
         val sendsFailed = atomic(0)
         val conn = FlushTestConnection(sendWith = {
             sendsFailed.incrementAndGet()
@@ -359,14 +355,40 @@ class LinkSeamFlushTest {
         val arrived = burstReadAfterTheConsumerSends(conn)
         assertAll(
             { assertEquals(1, sendsFailed.value, "rig: the consumer's send reached the link and failed") },
-            { assertEquals(arrived.indices.toList(), arrived, "what arrives is an in-order prefix") },
-            {
-                assertTrue(
-                    arrived.size < INBOUND_BURST,
-                    "every frame arrived, so the receiver no longer loses them (#3111). Widen the promise in " +
-                        "FlushOutcome and session.md, and turn this test around",
-                )
-            },
+            { assertEquals(List(INBOUND_BURST) { it }, arrived, "every frame, in order") },
+        )
+    }
+
+    /** A link that refuses a send and then says nothing, not even that it has ended, is not waited for for ever. */
+    @Test
+    fun aSeamWhoseSendFailedEndsOnceNothingMoreComesIn() = runTest {
+        val seam = seamOver(FlushTestConnection(sendWith = { error("refused") }))
+        seam.broadcast(byteArrayOf(1))
+        advanceTimeBy(9.seconds)
+        val early = seam.state.value
+        seam.broadcast(byteArrayOf(2))
+        advanceTimeBy(2.seconds)
+        val torn = assertIs<SeamState.Torn>(seam.state.value)
+        assertAll(
+            { assertEquals(SeamState.Woven, early, "what had been sent could still come") },
+            { assertEquals("refused", (torn.reason as? CloseReason.Error)?.throwable?.cause?.message, "$torn") },
+        )
+    }
+
+    /** Nor is one that refuses a send and goes on sending. The app hears nothing of its own frames being dropped. */
+    @Test
+    fun aSeamWhoseSendFailedEndsThoughTheFarEndNeverStops() = runTest {
+        val conn = FlushTestConnection(sendWith = { error("refused") })
+        val seam = seamOver(conn)
+        backgroundScope.launch { seam.incoming.collect { } }
+        backgroundScope.launch { while (true) { conn.arrives(byteArrayOf(1)); delay(1.seconds) } }
+        seam.broadcast(byteArrayOf(1))
+        advanceTimeBy(59.seconds)
+        val early = seam.state.value
+        advanceTimeBy(2.seconds)
+        assertAll(
+            { assertEquals(SeamState.Woven, early) },
+            { assertIs<CloseReason.Error>(assertIs<SeamState.Torn>(seam.state.value).reason) },
         )
     }
 
@@ -397,13 +419,13 @@ class LinkSeamFlushTest {
     private class ClassDelegatingSeam(inner: Seam) : Seam by inner
 }
 
+/** Past the inbox, or there is nothing left for a torn seam to throw away. */
+private const val INBOUND_BURST = DeliveryPolicy.DEFAULT_CAPACITY + 16
+
 /**
  * A connection whose [send] and [flush] are each whatever a test needs. With no `flushWith` it says
  * [Flush.No], which is the case worth testing.
  */
-/** Past the inbox, or there is nothing left for a torn seam to throw away. */
-private const val INBOUND_BURST = DeliveryPolicy.DEFAULT_CAPACITY + 16
-
 private class FlushTestConnection(
     private val sendWith: suspend () -> Unit = {},
     private val flushWith: (suspend () -> FlushOutcome)? = null,

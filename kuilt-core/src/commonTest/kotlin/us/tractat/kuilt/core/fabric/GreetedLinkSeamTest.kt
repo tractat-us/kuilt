@@ -9,7 +9,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.count
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestResult
@@ -246,6 +248,26 @@ class GreetedLinkSeamTest {
     @Test
     fun aSendToAPeerThatLeftCostsNoFrameThoughItIsNotPaced(): TestResult = seams(PACES, PLAIN, body = ::sendsAfterItLeft)
 
+    /** Ann's piece is refused before she can know that he left: nothing has told her, and his last is still on its way. */
+    @Test
+    fun aRefusedPieceCostsNoFrameEither(): TestResult = seams(PACES, PACES) { a, b ->
+        repeat(MORE_THAN_AN_INBOX) { b.broadcast(ByteArray(1)) }
+        runCurrent()
+        wire.refuses = true
+        a.broadcast(ByteArray(1))
+        runCurrent()
+        val before = a.state.value
+        b.broadcast(ByteArray(2))
+        runCurrent()
+        b.close()
+        val got = a.incoming.map { it.payloadSize }.toList()
+        assertAll(
+            { assertEquals(SeamState.Woven, before, "frames are still unread") },
+            { assertEquals(List(MORE_THAN_AN_INBOX) { 1 } + 2, got) },
+            { assertEquals(SeamState.Torn(CloseReason.RemoteRequested), a.state.value) },
+        )
+    }
+
     private suspend fun sendsAfterItLeft(scope: TestScope, a: Seam, b: Seam) = with(scope) {
         repeat(MORE_THAN_AN_INBOX) { b.broadcast(ByteArray(1)) }
         runCurrent()
@@ -341,6 +363,13 @@ class GreetedLinkSeamTest {
     /** A transport that notes how it is let go, and whose stream ends with [cutWith] where that is set. */
     private class Wire(private val delegate: Connection, private val cutWith: Throwable?) : Connection by delegate {
         val ends = mutableListOf<String>()
+        var refuses = false
+
+        override suspend fun send(frame: ByteArray) {
+            check(!refuses) { "refused" }
+            delegate.send(frame)
+        }
+
         override val incoming: Flow<ByteArray> = flow {
             emitAll(delegate.incoming)
             cutWith?.let { throw it }
@@ -360,13 +389,15 @@ class GreetedLinkSeamTest {
     private val SeamState.Torn.loss: LinkLoss?
         get() = ((reason as? CloseReason.Error)?.throwable as? PacedLinkException)?.loss
 
-    /** Bob's end of the wire. */
+    /** Ann's end of the wire, and Bob's. */
+    private lateinit var wire: Wire
     private lateinit var far: Connection
 
     private fun seams(left: LinkSettings, right: LinkSettings, cutWith: Throwable? = null, body: suspend TestScope.(Seam, Seam) -> Unit): TestResult =
         runTest(timeout = TEST_WEDGE_BACKSTOP) {
             val (near, b) = steppedConnectionPair(64 * 1024)
             val a = Wire(near, cutWith)
+            wire = a
             far = b
             val dispatcher = StandardTestDispatcher(testScheduler)
             val ann = async { greetedSeam(a, PeerId("ann"), left, dispatcher) }
