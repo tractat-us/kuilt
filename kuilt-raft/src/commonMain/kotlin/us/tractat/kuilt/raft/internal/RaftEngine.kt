@@ -2659,8 +2659,8 @@ internal class RaftEngine(
 
     /**
      * Sends the next snapshot chunk to [peer], unless one is on its way there (#4893), and returns whether it
-     * did. It resumes the in-flight transfer from the peer's acked offset (loading the stored snapshot fresh from offset 0 only when no transfer is in flight). A
-     * rewind of the same snapshot is never initiated here — the follower drives that via its
+     * did. It resumes the in-flight transfer from the peer's acked offset, and loads the stored snapshot
+     * fresh, from offset 0, only when no transfer is in flight. A rewind of the same snapshot is never initiated here — the follower drives that via its
      * `ReAdvertise(0)` ack; a refused transfer pinned below the stored snapshot restarts on it (#2843).
      * The load/slice/advance arithmetic lives in [snapshotSender]; the engine keeps the trace/send
      * side-effects.
