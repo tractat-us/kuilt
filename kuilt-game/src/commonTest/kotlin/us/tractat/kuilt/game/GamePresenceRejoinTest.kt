@@ -2,6 +2,7 @@
 
 package us.tractat.kuilt.game
 
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -223,16 +224,16 @@ class GamePresenceRejoinTest {
             val (otherSeam, firstSeam, secondSeam) = seats(InMemoryLoom(), 3)
             val other = presence(otherSeam, seed = 1L)
             val first = presence(firstSeam, seed = 2L)
-            val second = presence(SeamAs(firstSeam.selfId, secondSeam), seed = 3L)
+            val second = presence(SeamAs(firstSeam.selfId, secondSeam, lag = FRAME_TIME), seed = 3L)
             assertEquals(first.replica, second.replica, "rig: both instances write one slot")
 
             first.declarePresent()
-            advance(FRAME_TIME)
+            advance(FRAME_TIME * 3)
             repeat(3) { round ->
                 second.declareSpectate()
-                advance(FRAME_TIME)
+                advance(FRAME_TIME * 3)
                 first.declarePresent()
-                advance(FRAME_TIME)
+                advance(FRAME_TIME * 3)
                 val settled = first.selfSlot()
                 advance(PAST_ANTI_ENTROPY)
                 assertAll(
@@ -289,9 +290,19 @@ class GamePresenceRejoinTest {
 
     /**
      * [link] under [selfId], for two live instances with one replica id. An [InMemoryLoom] refuses two
-     * live seams with one id. [link]'s own id stays in `peers`, so what is sent to it is dropped.
+     * live seams with one id. [link]'s own id stays in `peers`, so what is sent to it is dropped. With a [lag], two
+     * instances that answer each other for ever use up virtual time, so a test ends and says so.
      */
-    private class SeamAs(override val selfId: PeerId, private val link: Seam) : Seam by link {
+    private class SeamAs(
+        override val selfId: PeerId,
+        private val link: Seam,
+        private val lag: Duration = Duration.ZERO,
+    ) : Seam by link {
+        override suspend fun broadcast(payload: ByteArray) {
+            delay(lag)
+            link.broadcast(payload)
+        }
+
         override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
             if (peer != link.selfId) link.sendTo(peer, payload)
         }

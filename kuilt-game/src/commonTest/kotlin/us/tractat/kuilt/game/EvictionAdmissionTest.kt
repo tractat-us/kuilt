@@ -125,7 +125,7 @@ class EvictionAdmissionTest {
             )
         }
         val xScope = CoroutineScope(backgroundScope.coroutineContext + Job(backgroundScope.coroutineContext.job))
-        within("Xavier is admitted") { xScope.gameJoin(xRaw, raftConfig = fastRaftConfig(seed = 2L), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(2L)) }
+        within("Xavier is admitted") { xScope.gameJoin(xRaw, raftConfig = fastRaftConfig(seed = 2L), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(2L), presenceWallClock = virtualWallClock()) }
         val otherJoins = (2 until seatedBeforeLoss).map { i ->
             val raw = loom.join(InMemoryTag("early-$i"))
             async { backgroundScope.gameJoin(raw, raftConfig = fastRaftConfig(seed = 1L + i), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(1L + i), presenceWallClock = virtualWallClock()) }
