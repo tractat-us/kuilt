@@ -392,6 +392,9 @@ internal class PacedConnection(
         tickerWake.trySend(Unit)
     }
 
+    /** How long the far end gave no cause for complaint ([LinkPace.wasGoodFor]). */
+    val wasGoodFor: Duration get() = pace.wasGoodFor()
+
     private fun lookWhetherQuiet() {
         val said = quiet.value ?: return
         lock.withLock { said.value = outbox.all { it.last } && pace.isQuiet() }

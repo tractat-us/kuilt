@@ -443,15 +443,15 @@ class MeshLinkGreetingTest {
     }
 
     /**
-     * This end told the far end its older count on that link, so the far end may rank it below the dead one. The next
+     * This end told the far end its older count on that link, and the far end ranks it below the dead one. The next
      * dial says the new count.
      */
     @Test
     fun aLinkOpenedBeforeThePeerWasLetGoIsRefused(): TestResult = test {
         val hub = hub()
-        val first = join(hub, a, LOSES)
+        val first = join(hub, a, WINS)
         val (mine, theirs) = watchedPair()
-        val (hello, open) = meshGreeting(a, WINS)
+        val (hello, open) = meshGreeting(a, LOSES)
         val adding = launch { hub.addLink(mine) }
         theirs.send(hello)
         runCurrent()

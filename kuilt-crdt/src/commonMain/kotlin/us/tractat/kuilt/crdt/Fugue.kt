@@ -181,30 +181,6 @@ public sealed interface FugueOp<out V> {
 }
 
 /**
- * In-memory tree node, used during sequence materialisation. Not serialized —
- * built from the op-log by `buildTree()` and thereafter maintained
- * incrementally across local edits via [FugueSeqState] (#1211).
- */
-internal class FugueNode(
-    val id: FugueId,
-    val parent: FugueNode?,
-    val side: FugueSide,
-    val rightOrigin: FugueNode?,   // non-null only for Right-side nodes
-) {
-    val leftChildren: MutableList<FugueNode> = mutableListOf()
-    val rightChildren: MutableList<FugueNode> = mutableListOf()
-
-    /**
-     * The node that follows this one in the depth-first traversal (the
-     * materialized sequence), or `null` for the last node. On the HEAD
-     * sentinel it points at the first element. Maintained by [FugueSeqState]:
-     * a local insert splices the new node in immediately after its left
-     * origin.
-     */
-    var next: FugueNode? = null
-}
-
-/**
  * A work item for the iterative (stack-based) sequence traversal in
  * [Fugue.traverseSubtree]. A plain node stack cannot express "emit self between
  * the left and right subtrees", so the traversal is driven by tagged steps.
@@ -841,10 +817,7 @@ public class Fugue<V> private constructor(
             val rightOriginNode = place.rightOrigin?.let { nodes[it] ?: headNode }
             val node = FugueNode(id = id, parent = parentNode, side = place.side, rightOrigin = rightOriginNode)
             nodes[id] = node
-            when (place.side) {
-                FugueSide.Left -> parentNode.leftChildren.add(node)
-                FugueSide.Right -> parentNode.rightChildren.add(node)
-            }
+            parentNode.addChild(node)
         }
         return nodes
     }
@@ -857,8 +830,8 @@ public class Fugue<V> private constructor(
      *   sequence position). When rightOriginPositions are equal (e.g., both null/HEAD),
      *   tiebreak by sender-id descending.
      *
-     * Right-child ordering is determined by the [isLess] traversal order, mirroring
-     * the reference implementation's `insertIntoSiblings` for right children.
+     * Right-child ordering is determined by the traversal order ([FugueNode.comesBefore]),
+     * mirroring the reference implementation's `insertIntoSiblings` for right children.
      */
     private fun sortChildrenRecursive(node: FugueNode) {
         // Iterative (explicit LIFO stack) so a degenerate single-spine tree — a
@@ -874,8 +847,7 @@ public class Fugue<V> private constructor(
         stack.addLast(node)
         while (stack.isNotEmpty()) {
             val cur = stack.removeLast()
-            // Left children: ascending FugueId.
-            cur.leftChildren.sortWith(compareBy { it.id })
+            // Left children stand by ascending id already, as [placeNodes] added them.
             // Right children: reverse rightOrigin order (later rightOrigin comes first),
             // tiebreak by sender-id descending.
             sortRightChildren(cur)
@@ -895,9 +867,7 @@ public class Fugue<V> private constructor(
      * copy, so the comparator always sees them by ascending id, which every replica shares.
      */
     private fun sortRightChildren(node: FugueNode) {
-        val sorted = node.rightChildren.sortedWith(rightSiblingComparator())
-        node.rightChildren.clear()
-        node.rightChildren.addAll(sorted)
+        node.reorderRightChildren(node.rightChildren.sortedWith(rightSiblingComparator()))
     }
 
     /**
@@ -928,69 +898,13 @@ public class Fugue<V> private constructor(
      * - null rightOrigin means "end of list" = comes after everything.
      * - null < null = false.
      * - non-null < null = true.
-     * - For two real nodes, use structural tree comparison (isLess).
+     * - For two real nodes, their places in the tree decide ([FugueNode.comesBefore]).
      */
     private fun isRightOriginLess(a: FugueNode?, b: FugueNode?): Boolean = when {
         a == b -> false
         a == null -> false   // null = end of list, not less than anything
         b == null -> true    // a (non-null) comes before end-of-list
-        else -> isNodeLess(a, b)
-    }
-
-    /**
-     * Returns true if node `a` comes before node `b` in the depth-first traversal.
-     * Uses structural tree comparison (depth-equalise, find common ancestor, compare
-     * side + sibling index).
-     *
-     * Mirrors the reference implementation's `isLess` function.
-     */
-    private fun isNodeLess(a: FugueNode, b: FugueNode): Boolean {
-        val aDepth = treeDepth(a)
-        val bDepth = treeDepth(b)
-        var aAnc = a
-        var bAnc = b
-        var lastAncSideOfA = a.side
-        var lastAncSideOfB = b.side
-
-        if (aDepth > bDepth) {
-            var d = aDepth
-            while (d > bDepth) {
-                lastAncSideOfA = aAnc.side
-                aAnc = aAnc.parent ?: return false
-                d--
-            }
-            if (aAnc === b) return lastAncSideOfA == FugueSide.Left
-        }
-        if (bDepth > aDepth) {
-            var d = bDepth
-            while (d > aDepth) {
-                lastAncSideOfB = bAnc.side
-                bAnc = bAnc.parent ?: return false
-                d--
-            }
-            if (bAnc === a) return lastAncSideOfB == FugueSide.Right
-        }
-
-        while (aAnc.parent !== bAnc.parent) {
-            lastAncSideOfA = aAnc.side
-            lastAncSideOfB = bAnc.side
-            aAnc = aAnc.parent ?: break
-            bAnc = bAnc.parent ?: break
-        }
-        if (aAnc.side != bAnc.side) return aAnc.side == FugueSide.Left
-        val ancParent = aAnc.parent ?: return false
-        val siblings = if (aAnc.side == FugueSide.Left) ancParent.leftChildren else ancParent.rightChildren
-        return siblings.indexOf(aAnc) < siblings.indexOf(bAnc)
-    }
-
-    private fun treeDepth(node: FugueNode): Int {
-        var depth = 0
-        var current: FugueNode = node
-        while (true) {
-            current = current.parent ?: break
-            depth++
-        }
-        return depth
+        else -> a.comesBefore(b)
     }
 
     /**
@@ -1098,7 +1012,6 @@ public class Fugue<V> private constructor(
     }
 
     private fun sortChildrenRecursiveOracle(node: FugueNode) {
-        node.leftChildren.sortWith(compareBy { it.id })
         sortRightChildren(node)
         for (child in node.leftChildren) sortChildrenRecursiveOracle(child)
         for (child in node.rightChildren) sortChildrenRecursiveOracle(child)

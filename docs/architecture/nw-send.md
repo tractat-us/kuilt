@@ -351,7 +351,8 @@ Raft message comes that late. `DEFAULT_MESH_MAX_QUEUED_BYTES` says what follows.
   the new link wins. Today there is one exception. A phone that was only dialled has not learned which endpoint the other is, so it dials it once more, though it
   lists it. A sighting that came with the peer's id says enough: the loom takes it as settled while that id is in `peers`. Only a sighting
   without an id is still dialled. The loom cannot know whom it dials there, so it counts nothing, and the nonce chooses.
-- **An end that dials a peer it still lists counts a drop first,** on nw and on every other mesh. The next paragraphs say why.
+- **An end that dials a peer it still lists counts a drop first,** on nw and on every other mesh. The next paragraphs say why, and what happens if
+  the far end has started again.
 - **`maxPayloadBytes` is `null` until a link is open,** as on every mesh. On nw it is a constant today.
 - **The settings keep their names.** `replacementBound` is the 30 s above.
 
@@ -363,7 +364,11 @@ link. The peer stays in `peers`, and nothing changes on the wire. Only the end t
 the case: without the rule the pair can go on for ever, and with it both end on the live link
 ([`peerDoubtTieOne`, `peerDoubtOne`](../superpowers/formal/nw-link-loss/README.md#an-end-that-dials-although-it-lists-the-peer-4572-2026-12-28)).
 
-**Dial like that for a reason, and once for each reason:** the app has come back to the front, say, or the network has changed. Never on every
+**One case is left: the far end has started again since the dead link opened,** and we have not noticed. It has lost its own count, so one more on ours
+can still be less than what the two ends said on the dead link. Then the first redial loses, as `Duplicate`. The far end hears its old count
+there, so the second wins. The next change to the rank ends that: the later of the two counts, and a count for each peer.
+
+**Dial like that for a reason, and until one dial has opened:** the app has come back to the front, say, or the network has changed. Never on every
 sighting. The rule makes each such dial win, so a loom that dialled at each sighting would swap a healthy link for a new one time and again. The model has
 that too (`peerDoubtStormOne`).
 
@@ -371,8 +376,8 @@ that too (`peerDoubtStormOne`).
 link the 2 s of a link that is probably dead. If our app reads nothing for that long, up to one window of what the far end sent is lost, as [above](#4572-step-5-kuilt-nw-moves-onto-the-shared-mesh).
 Our own side keeps its 10 s. If both ends dial at once, each with a drop counted, both have the 2 s.
 
-**The PR of step 4 builds the rule,** with a conformance case beside `aLinkThatOneEndKnowsIsDead`, for a link that neither end knows is dead. Step 5
-makes `NwLoom` keep to it.
+**Built in the mesh:** a dial names the peer with `Mesh.addLink(conn, redialOf = peer)`. `MeshConformanceSuite` has `aLinkThatNeitherEndKnowsIsDead`
+beside `aLinkThatOneEndKnowsIsDead`, and `aHealthyLinkThatIsDialledAgain` for the wrong guess, from one end and from both. Step 5 makes `NwLoom` keep to the rule.
 
 **What goes, and why it is safe:**
 
@@ -391,10 +396,36 @@ awake. The two look alike at the first stall and not after it. So the first one 
 when the path had been out. A second within two minutes refuses the peer for 10 s, and each one after that doubles it, up to
 2 minutes. In the runs on real phones, a woken phone had to wait for the back-off to end, and was back 4 to 11 s after it woke. Now
 it waits for the next dial, at most about 6 s. The refusal comes before `Open`, so the
-far end never lists us, and the fabric is told until when, so that it does not dial in vain.
+far end never lists us, and the mesh says whom it refuses (`Mesh.refused`), so that the fabric does not dial in vain.
+
+"Within two minutes" runs from the end of the last refusal, as on nw today. Counted from the stall itself, a peer that had been refused for
+two minutes would be forgiven for them. The stall itself takes another 10 s to find, and that is not held against the peer. The app's own policy is asked first, so a stranger who names a refused peer hears what any stranger hears.
+
+**A peer that came back and kept up starts again from the beginning.** TCP and WebSocket do not say when their path is out. There an
+outage of 10 s with data on its way looks like a far end that has stopped, at both ends. Three healthy voters, after six
+outages of 12 s with 25 s of good network between, needed 79 to 92 s to have all their links back, where 8 s would do. So the mesh looks at how long
+the link that stalled had been good: from when it opened to when the silence began. That is the last report that named a higher count, or
+the next hand-over after a time in which nothing was unreported. With 10 s or more, this stall is a first one.
+
+A peer whose network was out keeps up as soon as it is back. An app that hangs takes what fits in a buffer, and stops. **A link on which nothing
+is sent is good too.** Two followers of one Raft leader have such a link. When only reports counted, they refused each other from the second outage
+on. `MeshAfterOutagesTest` has voters and a client of a host, and `VoterMeshOutagesTest` runs a real voter mesh with Raft.
+
+With less than 10 s of good network between, outages still add up. So do the two slow cases of
+[`link-stall.md`](link-stall.md) that are not kept: a network under about 6.5 KB a second, and an app that takes less than one frame in 10 s from a link.
+
+**How well that tells an app that hangs.** A report says what the far end's mesh has taken in, not what its app has read, and that mesh
+takes in 256 frames before it waits for the app. Under virtual time (`MeshHungAppTest`):
+
+| The app that hangs | Refused |
+|---|---|
+| more than about 26 frames a second | from the second stall on |
+| fewer, and it comes back on the same seam | from the third stall on, since its buffers are full by then |
+| less than one frame in 10 s | never. It is let go about 10 s after each next frame |
+| fewer, and it comes back with a new seam each time | never. It is listed for as long as its buffer lasts. A heartbeat finds it |
 
 This does not keep a hanging app out for good. It is listed for 10 s or more between two refusals, as on nw today. The record is the
-mesh's, so it works where one mesh outlives a link: nw, `hostedMesh` and `hostedOverlay`. A `MuxServerLoom` makes a mesh for each link, and
+mesh's, so it works where one mesh outlives a link: nw, `hostedMesh`, `hostedOverlay` and the voters of a cluster. A `MuxServerLoom` makes a mesh for each link, and
 stays without a back-off, as now.
 
 **The order to build it in.** Each is a PR of its own, and only the fifth changes a wire.
@@ -406,7 +437,8 @@ stays without a back-off, as now.
    that the others go on hearing while one peer's window is full.
 3. Built: Raft and `RoomHubSeam.broadcast` send to each peer independently, in order for each. No wire change.
 4. The way in for a fabric, with nw's stall, rejoin and replaced-link cases brought over as mesh tests. An end that dials a peer it still lists counts
-   a drop first, and `MeshConformanceSuite` gets the case of a link that neither end knows is dead.
+   a drop first, and `MeshConformanceSuite` gets the case of a link that neither end knows is dead. **Built so far:** both of those, the
+   back-off from the second stall, and what `addLink` answers.
 5. `:kuilt-nw` moves, and the old classes go in the same PR. Each test of `NwSeam` moves, or the PR says what covers it now.
 6. Two iPhones and a Mac run `spike/stalled-reader.sh` again, before the release. It measures how long a woken phone takes, and how fast one large
    transfer is.
@@ -502,7 +534,7 @@ short says in which way, and the test checks that claim. What was measured on 20
   steadily stays (#4546, [`link-stall.md`](link-stall.md)). A `sendTo`
   whose link is dropped or fails throws `PeerNotConnected` (#4519). A queue was rejected for it then, since `broadcast` would
   mean "queued" and need a real `flush`, a back-off and a rule for replaced links. Step 5 above overturned that: nw needs all three, and moves
-  onto it. The back-off is still to come.
+  onto it. All three are built.
 - **Between two peers over WebSocket a send never waits.** Ktor's outgoing queue has no limit by default, so the frames for a
   stalled peer pile up in memory until something ends its session. On a mesh link at most one window waits there. That is a Netty server's write timeout
   after 10 s, or on any engine `KtorConnectionSource`'s ping after two periods, 30 s by default. A dialler

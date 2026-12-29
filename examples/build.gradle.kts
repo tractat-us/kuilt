@@ -33,22 +33,27 @@ dependencies {
 //
 // `src/roomPeer` is a small program that hosts or joins a room and does what its stdin says. It is compiled
 // once for each kuilt in `roomPeerBuilds`, and each time against that kuilt alone: a configuration that names only
-// released coordinates resolves them from Maven Central, and Gradle puts no project in their place. Each child says
+// published coordinates resolves them from a repository, and Gradle puts no project in their place. Each child says
 // which jar it runs, and the tests check it. Building kuilt as an included build of another project does swap them,
 // and that check is what fails there.
 //
-// `src/roomPeer<name>` holds what that kuilt spells in its own way: its `MeshOf.kt`.
+// `src/roomPeer<spelling>` holds what that kuilt spells in its own way: its `MeshOf.kt`. `src/roomPeerSharing` is for
+// the kuilts that share a room and its data.
 
 /** A kuilt to run room peers on: a [release], or this checkout with none. */
-class RoomPeerBuild(val name: String, val release: String?, val sharesARoom: Boolean)
+class RoomPeerBuild(val name: String, val release: String?, val sharesARoom: Boolean, val spelling: String = name)
+
+/** The older kuilt that shares a room and its data with this checkout, if there is one yet: see `gradle.properties`. */
+val oldKuilt: String? = providers.gradleProperty("oldKuilt").orNull?.ifBlank { null }
 
 /**
  * The tests run every build in this list. One that [shares a room][RoomPeerBuild.sharesARoom] hosts this checkout and
- * is its guest. The others are from before the floor, and are refused by name. So a release needs a line here, a
- * `MeshOf.kt`, and nothing in the tests.
+ * is its guest. The others are from before the floor, and are refused by name. Nothing in the tests names a build.
  */
-val roomPeerBuilds = listOf(
+val roomPeerBuilds = listOfNotNull(
     RoomPeerBuild("Current", release = null, sharesARoom = true),
+    // Once `MeshOf.kt` of this checkout no longer compiles on it, it gets one of its own, in `src/roomPeerOld`.
+    oldKuilt?.let { RoomPeerBuild("Old", release = it, sharesARoom = true, spelling = "Current") },
     // Protocol 17.
     RoomPeerBuild("BelowFloor", release = "0.7.9", sharesARoom = false),
 )
@@ -69,11 +74,15 @@ abstract class RoomPeerClasspath : CommandLineArgumentProvider {
 
 roomPeerBuilds.forEach { build ->
     val peer: SourceSet = sourceSets.create("roomPeer${build.name}")
-    kotlin.sourceSets.named(peer.name) { kotlin.srcDir("src/roomPeer/kotlin") }
+    kotlin.sourceSets.named(peer.name) {
+        kotlin.srcDirs("src/roomPeer/kotlin", "src/roomPeer${build.spelling}/kotlin")
+        if (build.sharesARoom) kotlin.srcDir("src/roomPeerSharing/kotlin")
+    }
     peer.resources.srcDir("src/roomPeer/resources")
     dependencies {
         // To compile only: at run time each kuilt brings the coroutines it was released with.
         add(peer.compileOnlyConfigurationName, libs.kotlinx.coroutines.core)
+        add(peer.compileOnlyConfigurationName, libs.kotlinx.serialization.cbor)
         add(peer.runtimeOnlyConfigurationName, libs.logback)
         listOf("kuilt-session", "kuilt-stream").forEach { module ->
             add(peer.implementationConfigurationName, build.release?.let { "us.tractat.kuilt:$module:$it" } ?: project(":$module"))

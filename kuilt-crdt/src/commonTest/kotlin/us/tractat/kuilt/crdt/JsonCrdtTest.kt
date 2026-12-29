@@ -352,6 +352,30 @@ class JsonCrdtTest {
         )
     }
 
+    /**
+     * An app that writes under a new id at each start leaves that id in the document, once, and nothing else. The document
+     * before this one kept a list of all earlier writers for each of them, 405 kB after 100 starts (#4106).
+     */
+    @Test
+    fun aNewIdAtEachStartCostsItsNameOnce() {
+        val idBytes = 71
+        fun id(start: Int) = ReplicaId("$start".padStart(idBytes, '-'))
+        fun afterStarts(starts: Int, keys: Int) = (1..starts).fold(JsonCrdt.empty()) { doc, i ->
+            doc.piece { it.edit(id(i)) { set(JsonPath("k${i % keys}"), text("v$i")) } }
+        }
+        fun size(doc: JsonCrdt) = Cbor.encodeToByteArray(JsonCrdt.serializer(), doc).size
+        assertAll(
+            *listOf(1 to 100, 1 to 400, 20 to 1_000).map { (keys, starts) ->
+                {
+                    val doc = afterStarts(starts, keys)
+                    assertEquals(keys, doc.keys.sumOf { (doc[it] as JsonContent.Value).candidates.size }, "one value for each key")
+                    val most = 50 + 20 * keys + (idBytes + 5) * starts
+                    assertTrue(size(doc) <= most, "$starts starts on $keys keys take ${size(doc)} bytes, and at most $most are right")
+                }
+            }.toTypedArray(),
+        )
+    }
+
     /** Every change arrives twice and in any order. Whoever has them all has the same bytes. */
     @Test
     fun changesInAnyOrderAndTwiceGiveTheSameBytes() {

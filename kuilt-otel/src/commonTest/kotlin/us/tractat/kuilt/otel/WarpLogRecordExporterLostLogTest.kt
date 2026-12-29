@@ -394,6 +394,21 @@ class WarpLogRecordExporterLostLogTest {
         )
     }
 
+    /** The first half of a UUID holds four fixed bits, and two of them would fix these bits of the seven digits. */
+    @Test
+    fun noBitOfTheRandomDigitsIsFixed() {
+        val at = Instant.parse("2027-01-01T00:00:00Z")
+        val random = Random(1)
+        val drawn = List(1_000) { freshAuthor(device, at, Uuid.fromByteArray(random.nextBytes(16)).asVersion4()) }
+        val digits = drawn.map { it.value.takeLast(7).toLong(36) }
+        assertEquals(setOf(0L, 1L, 2L, 3L), digits.map { (it shr 12) and 3L }.toSet())
+    }
+
+    /** The fixed bits that [Uuid.random] sets, on seeded ones. */
+    private fun Uuid.asVersion4(): Uuid = toLongs { high, low ->
+        Uuid.fromLongs((high and 0xF000L.inv()) or 0x4000L, (low and Long.MAX_VALUE) or Long.MIN_VALUE)
+    }
+
     private companion object {
         const val GOLDEN = "device~zd1nrsanz0000000"
     }

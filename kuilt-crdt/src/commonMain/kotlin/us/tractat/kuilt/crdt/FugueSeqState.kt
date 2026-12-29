@@ -79,10 +79,7 @@ internal class FugueSeqState(
             side = op.side,
             rightOrigin = op.rightOrigin?.let { nodes.getValue(it) },
         )
-        when (op.side) {
-            FugueSide.Left -> parent.leftChildren.add(node)
-            FugueSide.Right -> parent.rightChildren.add(node)
-        }
+        parent.addChild(node)
         node.next = leftOrigin.next
         leftOrigin.next = node
         nodes[op.id] = node
