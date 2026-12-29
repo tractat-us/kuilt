@@ -37,8 +37,8 @@ class GamePresenceTest {
         val loom = InMemoryLoom()
         val (s1, s2) = seats(loom, 2)
 
-        val p1 = GamePresence(s1, backgroundScope, clock = MonotonicMillis { testScheduler.currentTime }, random = Random(1))
-        val p2 = GamePresence(s2, backgroundScope, clock = MonotonicMillis { testScheduler.currentTime }, random = Random(2))
+        val p1 = GamePresence(s1, backgroundScope, clock = MonotonicMillis { testScheduler.currentTime }, random = Random(1), wallClock = virtualWallClock())
+        val p2 = GamePresence(s2, backgroundScope, clock = MonotonicMillis { testScheduler.currentTime }, random = Random(2), wallClock = virtualWallClock())
 
         p1.declareHost()
 
@@ -140,7 +140,7 @@ class GamePresenceTest {
         runTest(UnconfinedTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val loom = InMemoryLoom()
             val s1 = seats(loom, 1).single()
-            val presence = GamePresence(s1, backgroundScope, clock = MonotonicMillis { testScheduler.currentTime }, random = Random(1))
+            val presence = GamePresence(s1, backgroundScope, clock = MonotonicMillis { testScheduler.currentTime }, random = Random(1), wallClock = virtualWallClock())
 
             val voters = setOf(NodeId("peer,with,commas"), NodeId("ends:sc"), NodeId("plain"))
             presence.declareAdmissionClosed(voters)
@@ -159,7 +159,7 @@ class GamePresenceTest {
     @Test
     fun admissionOpenKeepsSpectatorsClosedMark() = runTest(UnconfinedTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
         val loom = InMemoryLoom()
-        val presence = GamePresence(seats(loom, 1).single(), backgroundScope, clock = MonotonicMillis { testScheduler.currentTime }, random = Random(1))
+        val presence = GamePresence(seats(loom, 1).single(), backgroundScope, clock = MonotonicMillis { testScheduler.currentTime }, random = Random(1), wallClock = virtualWallClock())
 
         presence.declareHost()
         presence.declareSpectatorsClosed()
@@ -186,7 +186,7 @@ class GamePresenceTest {
     @Test
     fun spectatorsClosedMarkSurvivesReopenAndReclose() = runTest(UnconfinedTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
         val loom = InMemoryLoom()
-        val presence = GamePresence(seats(loom, 1).single(), backgroundScope, clock = MonotonicMillis { testScheduler.currentTime }, random = Random(1))
+        val presence = GamePresence(seats(loom, 1).single(), backgroundScope, clock = MonotonicMillis { testScheduler.currentTime }, random = Random(1), wallClock = virtualWallClock())
         val first = setOf(NodeId("a"), NodeId("b"))
         val refreshed = setOf(NodeId("a"), NodeId("c"))
 

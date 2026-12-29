@@ -60,6 +60,9 @@ class MuxServerLoomConformanceTest : SeamConformanceSuite() {
         ObligationDeclaration.Gap(CapabilityGaps.BLANK_PEER_ID)
 
 
+    /** The joiner is a view of a mesh, which waits for its queue. A hub cannot ask its spokes. */
+    override fun flushFixture(): FlushFixture = FlushFixture.HostUnsupported(CapabilityGaps.FLUSH)
+
     /** Retained so [injectMembershipDrain] can tear the client's transport out from under the hub. */
     private var pair: RoomHubLoomPair? = null
 
@@ -216,7 +219,8 @@ internal class RoomHubLoomPair(private val testScope: TestScope?) {
     }
 
     val clientLoom: Loom = object : Loom {
-        override fun capability(): TransportCapability = testCapability()
+        /** Its link is a mesh's, which paces as the hub's does. So the suite holds both ends to that, and to counting what arrives. */
+        override fun capability(): TransportCapability = testCapability(features = server().capability().features)
 
         override suspend fun weave(rendezvous: Rendezvous): Seam {
             val scope = requireNotNull(testScope) {

@@ -65,6 +65,7 @@ to `settings.gradle.kts`. Adding a module adds a row in both places, in the same
 | `:kuilt-warp-test` | all | Warp's published test infrastructure: the sandboxed-WASM conformance TCK plus `MultiNodeWarpSim` / `warpSimTest` — the deterministic virtual-time multi-node harness (warp's analogue of `:kuilt-raft-test`'s `MultiNodeRaftSim`; use it, don't hand-roll one). |
 | `:kuilt-otel-tap-test` | all | Log-tap test/CI support over `:kuilt-otel-tap` — `awaitLog` / `awaitLogBodyContaining` for live-tailing a tapped device from a test or simulator harness. |
 | `:kuilt-scale` | JVM | Scaling/bench harness: `MeteredSeam` + `SeamMetrics`/`ClusterMetrics` message-complexity counters, `ConvergenceTracker`, and `buildInMemoryMesh(n, topology)` (complete graph / ring / star). **Not published** — plain `kotlinJvm`, no `kuilt.publish`, excluded from the BOM. Real-TCP layer is opt-in via `-Pscale.tcp.tests=true`. |
+| `:kuilt-wire-dump` | JVM | Writes and checks `<module>/api/wire/<module>.wire`, the committed wire formats; not published. |
 
 **Observability**
 

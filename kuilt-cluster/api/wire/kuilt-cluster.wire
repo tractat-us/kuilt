@@ -1,0 +1,17 @@
+// The wire and stored formats of :kuilt-cluster, read from its serializers. The build checks this file.
+// After a change that is meant: ./gradlew :kuilt-cluster:updateWireFormats
+// By hand are only the comments in front of a type, and its first word:
+//   fixed: may not change
+//   growing: may gain optional fields: an older reader skips them, or never gets to read them
+//   open: may also gain kinds: an older reader drops those
+//   outside: is not covered by the floor
+//   unmarked: is new, and somebody has to choose one of the other marks
+
+growing us.tractat.kuilt.cluster.RaftRelay = fields
+  origin: us.tractat.kuilt.raft.NodeId
+  dest: us.tractat.kuilt.raft.NodeId
+  bytes: list<Byte>
+
+growing us.tractat.kuilt.cluster.RoutingEnvelope = fields
+  recipient: us.tractat.kuilt.core.PeerId
+  payload: list<Byte>

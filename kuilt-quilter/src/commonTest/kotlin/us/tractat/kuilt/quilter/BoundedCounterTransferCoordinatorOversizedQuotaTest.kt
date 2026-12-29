@@ -24,6 +24,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.InMemoryLoom
@@ -45,7 +46,7 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 
 private val OVERSIZED_CFG = QuilterConfig(expectVirtualTime = true)
-private val bcSerOversized = QuiltMessage.serializer(BoundedCounter.serializer())
+private val bcSerOversized = QuiltCodec(BoundedCounter.serializer())
 
 private class Wired(val quilter: Quilter<BoundedCounter>, val coordinator: BoundedCounterTransferCoordinator)
 
@@ -62,7 +63,7 @@ private fun wire(
         replica = self,
         seam = mux.channel(0x00),
         initial = initial,
-        messageSerializer = bcSerOversized,
+        stateSerializer = bcSerOversized.stateSerializer,
         scope = scope,
         config = OVERSIZED_CFG,
         clock = virtualClock(scope),
@@ -162,10 +163,10 @@ class BoundedCounterTransferCoordinatorOversizedQuotaTest {
      * of a third of that, so it hands the excess to A and B until its own quota fits again.
      */
     @Test
-    fun theEqualizerDrainsAPeerHoldingPastLongMaxValue() {
+    fun theEqualizerDrainsAPeerHoldingPastLongMaxValue(): TestResult {
         val scheduler = TestCoroutineScheduler()
         val dispatcher = StandardTestDispatcher(scheduler)
-        runTest(dispatcher, timeout = TEST_WEDGE_BACKSTOP) {
+        return runTest(dispatcher, timeout = TEST_WEDGE_BACKSTOP) {
             val loom = InMemoryLoom()
             val rawA = loom.host(Pattern("eq-oversized"))
             val rawB = loom.join(InMemoryTag("b"))

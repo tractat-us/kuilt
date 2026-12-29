@@ -209,9 +209,14 @@ public interface Seam {
     public val capability: StateFlow<TransportCapability>
 
     /**
-     * Frames received from peers, in send order, delivered to **a single collector**.
+     * Frames received from peers, each peer's in send order, delivered to **a single collector**.
      * Cold/single-collection semantics: collect once per [Seam]; fan-out consumers
      * wrap with `shareIn`. A second concurrent collector is unsupported and will race.
+     *
+     * **One exception to the order: two peers that dial each other at one moment,** on a fabric where both can dial. Two links open, and one of
+     * them is closed. What a peer wrote on that one, before it had the other, can come late: after frames that it sent later, as one run in its own order.
+     * Mostly those are the first frames after the two meet. Nothing is lost or repeated. If your protocol needs one frame to come before another, number
+     * them, or send the second when the first has been answered (#4855).
      *
      * **Termination contract:** this flow **completes** (the collection terminates normally)
      * once the seam reaches [SeamState.Torn] — whether via a local [close] call or a
@@ -367,11 +372,11 @@ public interface Seam {
      * The call for "send, then close": without it a frame still queued on this device is lost to the
      * close, and a `delay` only guesses at how long the queue takes.
      *
-     * **Most seams answer [FlushOutcome.Unsupported] today**, `RoomHubSeam`, `MeshSeam` and `NwSeam` among
+     * **Some seams answer [FlushOutcome.Unsupported] today**, `RoomHubSeam` and `NwSeam` among
      * them. `NwSeam` first waits until its transport has taken what it had queued. On all of them, deleting a working `delay` just loses the frame sooner, so keep it or
      * an acknowledgement until your fabric answers. What confirms a drain, a list that only grows:
-     * `LinkSeam` over a WebSocket except an OkHttp client, `LinkSeam` over `framed()` (so TCP), and
-     * `InMemoryLoom`. A seam over other seams, such as `CompositeSeam` or a mux channel, waits for all of them
+     * a `LinkSeam` or a mesh whose links are WebSockets, except from an OkHttp client, or `framed()` (so TCP), and
+     * `InMemoryLoom`. A mesh waits for the queue of every peer, and one that leaves meanwhile does not count. A seam over other seams, such as `CompositeSeam` or a mux channel, waits for all of them
      * and gives the least certain answer.
      *
      * @sample us.tractat.kuilt.core.flushThenCloseSample
@@ -422,4 +427,36 @@ public interface Seam {
      *   does not wait.
      */
     public suspend fun flush(timeout: Duration): FlushOutcome
+
+    /**
+     * How many bytes have come straight from [peer] so far, or `null` if this seam cannot tell.
+     *
+     * **It is a sign of life while a large frame is on its way.** Nothing else gets through meanwhile, no ping and no pong, and
+     * over a slow link that can take minutes. The bytes of that frame show that the peer is there. `HeartbeatPartitionDetector` in
+     * `:kuilt-liveness` looks at this once an interval, and takes growth as a sign (#3620).
+     *
+     * ## What a number promises
+     *
+     * - **The bytes of an unfinished frame are in it.** A seam that can count whole frames only answers `null`: the reader of
+     *   [incoming] knows those already.
+     * - **Only what the peer's own seam sent is in it.** What a link says for itself, such as that it has taken a frame, is not. It
+     *   would go on after the app at the far end has stopped.
+     * - **It does not go down while the peer stays in [peers]** on one session. When a link replaces another, it goes on from there.
+     *   Once the peer has left, or the seam has moved to another connection, it may start again from zero. So a lower number means
+     *   a new start. It never means silence.
+     * - **Only a peer with a direct link has one.** Frames that another peer passed on count for the peer that passed them on.
+     *
+     * A link that counts this way also lets its far end go once that end stops taking what is sent to it.
+     *
+     * `null` for [selfId], for a peer that is not in [peers], and on every seam that cannot count this way. Compare two
+     * readings, and read nothing else into the size: it counts whatever shares the link, framing included.
+     *
+     * ## What a decorator owes
+     *
+     * The answer of the seam below, under that seam's id for the peer. **There is no default, because a decorator that forgot to
+     * pass it on would look like a fabric that cannot tell.** Class delegation (`Seam by inner`) passes it on.
+     *
+     * It does not suspend, and may be called from any thread.
+     */
+    public fun arrivedFrom(peer: PeerId): Long?
 }

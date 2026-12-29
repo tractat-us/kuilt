@@ -12,7 +12,6 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.SeamTorn
 import us.tractat.kuilt.core.runCatchingCancellable
@@ -42,10 +41,8 @@ class LinkSeamParkedSendTest {
 
     private suspend fun TestScope.sendsEndWhen(within: Duration = Duration.ZERO, end: suspend Rig.() -> Unit) {
         val rig = Rig(this)
-        // One is with the writer, and the outbox holds the rest.
-        repeat(DeliveryPolicy.DEFAULT_CAPACITY) { rig.seam.broadcast(byteArrayOf(1)) }
-        runCurrent()
-        rig.seam.broadcast(byteArrayOf(1))
+        // It fills the outbox by itself.
+        rig.seam.broadcast(ByteArray(DEFAULT_MESH_MAX_QUEUED_BYTES))
         val parked = List(43) { n ->
             async { runCatchingCancellable { if (n % 2 == 0) rig.seam.broadcast(byteArrayOf(2)) else rig.seam.sendTo(PeerId("remote"), byteArrayOf(2)) } }
         }

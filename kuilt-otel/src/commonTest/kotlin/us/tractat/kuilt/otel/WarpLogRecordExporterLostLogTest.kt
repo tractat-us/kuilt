@@ -177,13 +177,11 @@ class WarpLogRecordExporterLostLogTest {
     }
 
     /**
-     * Accepted, not wanted. The server's own lines hang on lines of the device's first run. When the merge of the second
-     * run cuts that first run from the middle of the list, they move to the head, where the later lines come first.
-     * No line is lost. If this turns red because the order is right, delete it, with the paragraph in the
-     * exporter's KDoc.
+     * The server's own lines hang on lines of the device's first run. The merge of the second run cuts that first run
+     * from the middle of the list. What it cuts keeps its place (#4750), so the server's lines stay where they are.
      */
     @Test
-    fun aServersOwnLinesCanChangeOrderWhenAnOlderRunIsCut() = runTest {
+    fun aServersOwnLinesStayInOrderWhenAnOlderRunIsCut() = runTest {
         val server = logExporterWritingAs(ReplicaId("server"), RecordingStore(), maxRecords = 30)
         val first = exporter(RecordingStore(), minute = 1)
         server.merge(first.writeOn(1..5))
@@ -196,7 +194,7 @@ class WarpLogRecordExporterLostLogTest {
         assertAll(
             { assertEquals(bodies(1001..1010), before, "the rig: the server's lines began out of order") },
             { assertEquals((bodies(1001..1010) + bodies(131..150)).toSet(), shown.toSet()) },
-            { assertEquals(bodies(1006..1010) + bodies(1001..1005), shown.filter { it in bodies(1001..1010) }) },
+            { assertEquals(bodies(1001..1010), shown.filter { it in bodies(1001..1010) }) },
         )
     }
 
@@ -394,6 +392,21 @@ class WarpLogRecordExporterLostLogTest {
             { assertNotEquals(ids.first(), freshAuthor(device, at, uuid(1))) },
             { assertEquals("device~zzzzzzzzz0000000", freshAuthor(device, Instant.DISTANT_PAST, none).value) },
         )
+    }
+
+    /** The first half of a UUID holds four fixed bits, and two of them would fix these bits of the seven digits. */
+    @Test
+    fun noBitOfTheRandomDigitsIsFixed() {
+        val at = Instant.parse("2027-01-01T00:00:00Z")
+        val random = Random(1)
+        val drawn = List(1_000) { freshAuthor(device, at, Uuid.fromByteArray(random.nextBytes(16)).asVersion4()) }
+        val digits = drawn.map { it.value.takeLast(7).toLong(36) }
+        assertEquals(setOf(0L, 1L, 2L, 3L), digits.map { (it shr 12) and 3L }.toSet())
+    }
+
+    /** The fixed bits that [Uuid.random] sets, on seeded ones. */
+    private fun Uuid.asVersion4(): Uuid = toLongs { high, low ->
+        Uuid.fromLongs((high and 0xF000L.inv()) or 0x4000L, (low and Long.MAX_VALUE) or Long.MIN_VALUE)
     }
 
     private companion object {

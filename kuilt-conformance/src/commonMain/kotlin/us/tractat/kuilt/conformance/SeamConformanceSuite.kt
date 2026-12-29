@@ -1283,13 +1283,18 @@ public abstract class SeamConformanceSuite {
         val looms = newLoomPair(this)
         val features = looms.first.capability().features.support.keys.filter { looms.first.has(it) && looms.second.has(it) }
         if (features.none { case in casesOf(it) }) return
-        featurePair(looms, block)
+        featurePair(looms, block = block)
     }
 
     private fun bothWays(host: Seam, joiner: Seam) = listOf(OneWay(host, joiner), OneWay(joiner, host, joinHandshakeFramesAtHost()))
 
-    private suspend fun TestScope.featurePair(looms: Pair<Loom, Loom>, block: suspend CoroutineScope.(host: Seam, joiner: Seam) -> Unit) {
-        wovenPair(Rendezvous.New(Pattern("host")), Rendezvous.Existing(joinTag()), looms) { host, joiner ->
+    private suspend fun TestScope.featurePair(
+        looms: Pair<Loom, Loom>,
+        hosting: Rendezvous = Rendezvous.New(Pattern("host")),
+        joining: Rendezvous = Rendezvous.Existing(joinTag()),
+        block: suspend CoroutineScope.(host: Seam, joiner: Seam) -> Unit,
+    ) {
+        wovenPair(hosting, joining, looms) { host, joiner ->
             withContext(pacedRig().context) { block(host, joiner) }
         }
     }
@@ -1325,6 +1330,22 @@ public abstract class SeamConformanceSuite {
     @Test
     public fun framesCrossOnceInOrderWhoeverHasAFeature(): TestResult =
         runTest(timeout = TEST_WEDGE_BACKSTOP) { runFramesCrossOnceInOrderWhoeverHasAFeature(this) }
+
+    internal suspend fun runWhatArrivesIsCounted(scope: TestScope) {
+        val looms = newLoomPair(scope)
+        val pacedHere = listOf(looms.first, looms.second).all { it.capability().features[Paced] is FeatureSupport.Shared }
+        scope.featurePair(looms, chosenHost, chosenJoiner) { host, joiner -> whatArrivesIsCounted(bothWays(host, joiner), pacedHere) }
+    }
+
+    /**
+     * What [Seam.arrivedFrom] promises, at either end. A seam that cannot tell may say so. But where kuilt itself paces the link it can, and
+     * a detector needs it to keep a peer whose large frame is still on its way (#3620).
+     *
+     * Both ends have an id of their own choice, so a seam that asks the one below under its own id for the peer, and not under that seam's,
+     * is caught.
+     */
+    @Test
+    public fun whatArrivesIsCounted(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) { runWhatArrivesIsCounted(this) }
 
     // ── (6b) live capability is honest about whether it is observed ─────────
     //
@@ -1859,8 +1880,8 @@ public abstract class SeamConformanceSuite {
      * Send, flush, close, and the peer has every frame, in order. The whole point of `flush`, and the
      * one property a real socket can run.
      *
-     * The burst outruns the outbox a `LinkSeam` keeps, so a tail is still queued when the last send
-     * returns. That tail is what a close without a wait loses.
+     * A send returns once its frame is queued, so many of them are still queued when the last send
+     * returns. Those are what a close without a wait loses.
      *
      * This is the easy case, a peer that keeps up and sends nothing back.
      * [hostBurstToASlowConsumerStillSendingArrivesWhole] is the hard one.
@@ -1977,7 +1998,7 @@ public abstract class SeamConformanceSuite {
         scope.forEachHeldEnd { sender, receiver, hold ->
             val received = async { receiver.incoming.first().decodeToString() }
             hold.hold()
-            sender.sendTo(receiver.selfId, "held".encodeToByteArray())
+            sender.broadcast("held".encodeToByteArray())
             val flush = async { sender.flush(Duration.INFINITE) }
             delay(FLUSH_SETTLE)
             assertAll(
@@ -1997,7 +2018,7 @@ public abstract class SeamConformanceSuite {
             forEachHeldEnd { sender, receiver, hold ->
                 val received = async { receiver.incoming.first().decodeToString() }
                 hold.hold()
-                sender.sendTo(receiver.selfId, "held".encodeToByteArray())
+                sender.broadcast("held".encodeToByteArray())
                 assertEquals(FlushOutcome.TimedOut, sender.flush(FLUSH_SETTLE))
                 assertAll(
                     { assertEquals(1, hold.parkedSends, FLUSH_RIG_DID_NOT_FIRE) },
@@ -2019,10 +2040,10 @@ public abstract class SeamConformanceSuite {
             forEachHeldEnd { sender, receiver, hold ->
                 val received = async { receiver.incoming.take(2).toList().map { it.decodeToString() } }
                 hold.hold()
-                sender.sendTo(receiver.selfId, "before".encodeToByteArray())
+                sender.broadcast("before".encodeToByteArray())
                 val flush = async { sender.flush(FLUSH_SETTLE * 10) }
                 delay(FLUSH_SETTLE)
-                sender.sendTo(receiver.selfId, "after".encodeToByteArray())
+                sender.broadcast("after".encodeToByteArray())
                 delay(FLUSH_SETTLE)
                 assertAll(
                     { assertEquals(1, hold.parkedSends, FLUSH_RIG_DID_NOT_FIRE) },
@@ -2043,7 +2064,7 @@ public abstract class SeamConformanceSuite {
             forEachHeldEnd { sender, receiver, hold ->
                 val received = async { receiver.incoming.take(1).toList().map { it.decodeToString() } }
                 hold.hold()
-                sender.sendTo(receiver.selfId, "last".encodeToByteArray())
+                sender.broadcast("last".encodeToByteArray())
                 val closer = launch {
                     assertEquals(FlushOutcome.Drained, sender.flush(Duration.INFINITE))
                     sender.close()
@@ -2068,7 +2089,7 @@ public abstract class SeamConformanceSuite {
         runTest(timeout = TEST_WEDGE_BACKSTOP) {
             forEachHeldEnd { sender, receiver, hold ->
                 hold.hold()
-                sender.sendTo(receiver.selfId, "lost".encodeToByteArray())
+                sender.broadcast("lost".encodeToByteArray())
                 val flush = async { sender.flush(Duration.INFINITE) }
                 delay(FLUSH_SETTLE)
                 assertEquals(1, hold.parkedSends, FLUSH_RIG_DID_NOT_FIRE)
@@ -2086,7 +2107,7 @@ public abstract class SeamConformanceSuite {
         runTest(timeout = TEST_WEDGE_BACKSTOP) {
             forEachHeldEnd { sender, receiver, hold ->
                 hold.hold()
-                sender.sendTo(receiver.selfId, "lost".encodeToByteArray())
+                sender.broadcast("lost".encodeToByteArray())
                 delay(FLUSH_SETTLE)
                 assertEquals(1, hold.parkedSends, FLUSH_RIG_DID_NOT_FIRE)
                 // Nothing releases the hold, so a close that drained would wedge to the backstop here.
@@ -2102,7 +2123,7 @@ public abstract class SeamConformanceSuite {
             forEachHeldEnd { sender, receiver, hold ->
                 val received = async { receiver.incoming.first().decodeToString() }
                 hold.hold()
-                sender.sendTo(receiver.selfId, "held".encodeToByteArray())
+                sender.broadcast("held".encodeToByteArray())
                 val flush = launch { sender.flush(Duration.INFINITE) }
                 delay(FLUSH_SETTLE)
                 assertEquals(1, hold.parkedSends, FLUSH_RIG_DID_NOT_FIRE)
@@ -2124,7 +2145,13 @@ public abstract class SeamConformanceSuite {
     private val FlushFixture.joinerConfirmsADrain: Boolean
         get() = this is FlushFixture.CannotHold || this is FlushFixture.Holdable
 
-    /** Run [block] sending from each end in turn, over a fresh pair each time. No-op unless holdable. */
+    /**
+     * Run [block] sending from each end in turn, over a fresh pair each time. No-op unless holdable.
+     *
+     * The frame it holds is a broadcast, which returns with the frame still queued on every seam that can
+     * be held. A `sendTo` need not: a mesh's returns once the transport has the frame, so it would wait for
+     * the very hold it is meant to leave behind.
+     */
     private suspend fun TestScope.forEachHeldEnd(
         block: suspend CoroutineScope.(sender: Seam, receiver: Seam, hold: SendHold) -> Unit,
     ) {
@@ -3430,10 +3457,16 @@ public abstract class SeamConformanceSuite {
     // There is no gap to declare: the rendezvous contract gives a loom no way to decline the id it
     // was given. The last fabric that could not honour it went with its module (#4187).
 
+    private val chosenHost: Rendezvous
+        get() = Rendezvous.New(Pattern("host"), ChosenHostId(CHOSEN_HOST_ID, ChosenHostId.OldClients.TellNothing))
+
+    private val chosenJoiner: Rendezvous
+        get() = Rendezvous.Existing(joinTag(CHOSEN_HOST_ID), selfId = CHOSEN_JOINER_ID)
+
     internal suspend fun runChosenSelfIdIsHonoured(scope: TestScope) {
         scope.wovenPair(
-            Rendezvous.New(Pattern("host"), ChosenHostId(CHOSEN_HOST_ID, ChosenHostId.OldClients.TellNothing)),
-            Rendezvous.Existing(joinTag(CHOSEN_HOST_ID), selfId = CHOSEN_JOINER_ID),
+            chosenHost,
+            chosenJoiner,
         ) { host, joiner ->
             assertAll(
                 { assertEquals(CHOSEN_HOST_ID, host.selfId, "the host must present the id its rendezvous chose") },
@@ -3546,7 +3579,7 @@ public abstract class SeamConformanceSuite {
          * have no refutation to pair with it. Same shape as [JoinerRosterOrigin]'s: a sentence naming
          * a mechanism a reviewer can go and read, not a conclusion asserted.
          */
-        /** More frames than `LinkSeam`'s outbox holds, so a tail is still queued when the last send returns. */
+        /** Enough that many are still queued when the last send returns. */
         const val FLUSH_BURST = 600
 
         /** Virtual time for everything runnable to run. Only a virtual-time harness feels it. */

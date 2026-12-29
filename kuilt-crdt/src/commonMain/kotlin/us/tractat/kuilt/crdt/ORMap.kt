@@ -203,11 +203,11 @@ public class ORMap<K, S : Restartable<S>> private constructor(
         val existing = causal.store.entries[key]?.contributions.orEmpty()
         val superseded = existing.keys.filterTo(mutableSetOf()) { it.replica == replica }
         val store = DotMap(mapOf(key to ORMapEntry(mapOf(dot to foldOwn(existing, replica, value)))))
-        return Patch(ORMap(Causal(store, witnessing(superseded + dot))))
+        return Patch(ORMap(Causal(store, DotContext.witnessing(superseded + dot))))
     }
 
     private fun removePatch(key: K): Patch<ORMap<K, S>> =
-        Patch(ORMap(Causal(DotMap(), witnessing(tagsOn(key)))))
+        Patch(ORMap(Causal(DotMap(), DotContext.witnessing(tagsOn(key)))))
 
     /**
      * [value] joined with everything [replica] has already contributed to this key, in [Dot] order.
@@ -221,10 +221,6 @@ public class ORMap<K, S : Restartable<S>> private constructor(
     private fun foldOwn(existing: Map<Dot, S>, replica: ReplicaId, value: S): S =
         existing.keys.filter { it.replica == replica }.sorted()
             .fold(value) { folded, dot -> folded.piece(existing.getValue(dot)) }
-
-    /** A context witnessing exactly [dots] and nothing else — a delta's whole causal claim. */
-    private fun witnessing(dots: Set<Dot>): DotContext =
-        dots.fold(DotContext.EMPTY) { context, dot -> context.add(dot) }
 
     /**
      * The map's presence tags for [key] — not the nested value's dots, which live in their own

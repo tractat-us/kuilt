@@ -119,7 +119,7 @@ consumes and produces** — they line up on the `Connection`↔`Seam` axis:
 |------|-----------|------|
 | `Connection` | — | The point-to-point SPI a transport implements: a duplex, message-framed link between *exactly two* peers. Not a `Seam`. |
 | `identified()` → `LinkSeam` | **Connection → Seam** | One link, both identities known, presented as a 2-peer `Seam` (`broadcast == sendTo(remote)`). |
-| `meshSeam()` → `Mesh` | **Connections → Seam** | *Topology builder.* N point-to-point links woven into one fully-connected N-peer `Seam`; greets each link to learn the remote id. When two links join the same two peers, both ends keep the same one: the later one if either end had let the other go, and otherwise the one with the smaller nonce. A deduplicated loser is **drained, not dropped**: it is read until the remote's in-band goodbye, and the surviving link's frames are held behind that tail, so a simultaneous dial costs no frames and no reordering. A peer that reads slowly stays, and one that has stopped is let go. Admits later joiners via `Mesh.addLink`. |
+| `meshSeam()` → `Mesh` | **Connections → Seam** | *Topology builder.* N point-to-point links woven into one fully-connected N-peer `Seam`; greets each link to learn the remote id. When two links join the same two peers, both ends keep the same one: the later one if either end had let the other go, and otherwise the one with the smaller nonce. A deduplicated loser is **drained, not dropped**: it is read until the remote's in-band goodbye, and the surviving link's frames are held behind that tail, so a simultaneous dial costs no frames and no reordering. A peer that reads slowly stays, and one that has stopped is let go. Each peer has a queue, so a `broadcast` returns once the frame is queued, and a slow peer holds up nobody until its 4 MiB are full. Admits later joiners via `Mesh.addLink`. |
 | `CompositeLoom` → `CompositeSeam` | **Seams → Seam** | *Transport multiplexer.* Several `Seam`s (plies) for the **same** logical session bonded into one multipath `Seam` (see [Multipath](#multipath-one-peer-several-transports)). |
 | `MuxSeam` | **Seam → Seams** | *Channel splitter (byte-tagged).* One `Seam` fanned into up to 256 byte-tagged logical-channel `Seam` views over a single collection. |
 | `NamedMux` | **Seam → Seams** | *Channel splitter (string-keyed).* Unbounded-namespace sibling of `MuxSeam` — frames carry a UTF-8 name prefix (1–255 bytes) instead of a 1-byte tag. Compose by nesting: a `MuxSeam` tag can carry a whole `NamedMux` subtree. |
@@ -268,6 +268,7 @@ interface Seam {
     suspend fun broadcast(payload: ByteArray)
     suspend fun sendTo(peer: PeerId, payload: ByteArray)
     suspend fun flush(timeout: Duration): FlushOutcome
+    fun arrivedFrom(peer: PeerId): Long?         // bytes from a peer, unfinished frames included: a sign of life
     suspend fun close(reason: CloseReason = CloseReason.Normal)
 }
 
@@ -618,31 +619,16 @@ See the [session-metadata example](https://tractat-us.github.io/kuilt/guide/crdt
 
 ## JSON document CRDT (`kuilt-crdt`)
 
-`JsonCrdt` is a recursive, convergent JSON document CRDT that composes three
-primitives from the zoo:
+`JsonCrdt` is a JSON document that several people edit at once: objects, lists and plain values, at any depth up to 100.
 
-- **`ORMap<String, JsonNode>`** — the root and every nested object, with add-wins
-  key semantics.
-- **`Rga<JsonNode>`** — every JSON array: position-stable, concurrent-insert-safe.
-- **`MVRegister<JsonValue>`** — every JSON scalar: concurrent writes from distinct
-  replicas are retained until one replica observes and supersedes them.
+- **One history for the whole document, never reset.** So a key that is removed and written again never reuses the name of an
+  earlier change, and nothing written meanwhile is lost.
+- **All writes go through `edit`, by path, and it returns only the change.** Its size does not depend on what stands beside it.
+- **A list element is named by its position,** which never changes and compares with any other on its own. A removed element leaves
+  no entry, so there is nothing for `Quilter` to collect, and `causalDots()` stays empty.
+- **Different kinds at one place are all kept.** A reader sees the object, or else the list, or else the values.
 
-Cross-type conflicts (concurrent type changes at the same key — e.g. one replica
-turns a scalar into an object while another replica adds items to an array there)
-are resolved by a total precedence rule (`Object > Array > Leaf`). The losing
-subtree is silently discarded; see `JsonNode` KDoc for the v1 rationale.
-
-`JsonCrdt` overrides `causalDots()` to recurse through all embedded `Rga`
-arrays, so `Quilter`'s causal-stability GC barrier fires correctly for
-nested array tombstones.
-
-`set` and `remove` return a `Patch<JsonCrdt>` built from the root `ORMap`'s own
-minimal delta, so one write puts one key on the wire regardless of how large the
-document is. The remaining cost is *within* the node written: a change nested
-inside an existing `JsonNode.Object`/`JsonNode.Array` is expressed by rebuilding
-that node and setting it at the top, so the frame is one key whose value is the
-whole rebuilt subtree. A path-addressed mutator would make that O(depth) —
-[#2469](https://github.com/tractat-us/kuilt/issues/2469).
+Why it is built this way, what it costs, and how its format may grow: [`json-document.md`](architecture/json-document.md).
 
 ## Presence/awareness CRDT (`kuilt-crdt`)
 

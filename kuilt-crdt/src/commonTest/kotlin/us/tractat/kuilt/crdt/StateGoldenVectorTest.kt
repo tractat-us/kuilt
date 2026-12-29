@@ -67,7 +67,7 @@ class StateGoldenVectorTest {
     }
 
     /**
-     * The registers are a list of numbers in plain `Cbor`, and a byte string in the one `:kuilt-otel` stores and sends with.
+     * The registers are a list of numbers in plain `Cbor`, and a byte string in the one that `Quilter` and `:kuilt-otel` write with.
      *
      * The delta of an add also writes `sparseIndex`: the one register it sets, or -2 when it sets
      * none. [HyperLogLog.piece] trusts that field and skips the other registers, and equality ignores it.
@@ -151,6 +151,7 @@ class StateGoldenVectorTest {
     }
 
     private companion object {
+        // wire vectors: more states of :kuilt-crdt
         const val BLOOM_SPARSE =
             "bf63666d740062626319077e626863076277699f00010205090d11151818181cff6277769f1b10000008000004001b000040" +
             "00002000001b00000001000000801b00000400000000001b00000002000000001a0100000019800018401b20000000000000" +
@@ -185,5 +186,6 @@ class StateGoldenVectorTest {
             "bf6663617573616cbf6573746f7265bfbf677265706c696361646d696b656373657101ff1818bf677265706c696361647a75" +
             "6c756373657102ff19012cff67636f6e74657874bf627676bf65616c70686101646d696b6501647a756c7502ff65636c6f75" +
             "649fffffffff"
+        // end of wire vectors
     }
 }

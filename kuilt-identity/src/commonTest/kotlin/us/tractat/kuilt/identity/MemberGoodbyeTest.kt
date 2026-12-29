@@ -10,6 +10,8 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+// not wire vectors: made up for a test, or broken on purpose
+
 /**
  * A member's signed goodbye (#4426). The golden vector is written out by hand, field by field, and never
  * derived from the encoder. Every refusal carries a control that is accepted.
@@ -94,6 +96,7 @@ class MemberGoodbyeTest {
     }
 
     private companion object {
+        // wire vectors: goodbye
         const val TAG_HEX = "6b75696c742f676f6f64627965"
         const val NONCE_HEX = "202122232425262728292a2b2c2d2e2f"
         val NONCE = countingBytes(0x20, 16)
@@ -104,5 +107,6 @@ class MemberGoodbyeTest {
             "0021" + GENERATOR_COMPRESSED_HEX + // member key
             "0010" + NONCE_HEX // joiner nonce
         const val SEATED = HEAD + "0010" + RUN_HEX + "0008" + "0000000000000007" // run, admission 7
+        // not wire vectors: made up for a test, or broken on purpose
     }
 }

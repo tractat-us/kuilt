@@ -25,13 +25,13 @@ import kotlin.test.assertEquals
 class QuilterFalseLengthTest {
     @Test
     fun aDeltaClaimingTwoBillionItemsNeverReachesTheStateSerializer() = refusesAFalseLength { state, seam, scope, clock ->
-        Quilter(ReplicaId("self"), seam, GCounter.ZERO, QuiltMessage.serializer(state), scope, config, clock, random = Random(1))
+        Quilter(ReplicaId("self"), seam, GCounter.ZERO, state, scope, config, clock, random = Random(1))
     }
 
     @Test
     fun norDoesItInACborTheCallerGave() = refusesAFalseLength { state, seam, scope, clock ->
         Quilter(
-            ReplicaId("self"), seam, GCounter.ZERO, QuiltMessage.serializer(state), scope, config, clock,
+            ReplicaId("self"), seam, GCounter.ZERO, state, scope, config, clock,
             binaryFormat = Cbor { ignoreUnknownKeys = true },
             random = Random(1),
         )
@@ -52,13 +52,17 @@ class QuilterFalseLengthTest {
 
         seam.deliver(other, delta(byteArrayOf(0x9A.toByte(), 0x7F, -1, -1, -1)))
         assertEquals(1, state.decodes, "a false length reached the state's serializer")
+
+        // The same lie one layer out: the byte string that holds the state claims two billion bytes.
+        val honest = delta(byteArrayOf(0xA0.toByte()))
+        val at = honest.toHexString().indexOf("41a0") / 2
+        seam.deliver(other, honest.copyOf(at) + byteArrayOf(0x5A, 0x7F, -1, -1, -1) + honest.copyOfRange(at + 1, honest.size))
+        assertEquals(1, state.decodes, "a false byte-string length reached the state's serializer")
     }
 
-    /** `["delta", {"delta": <value>}]`. */
-    private fun delta(value: ByteArray): ByteArray {
-        val name = byteArrayOf(0x65) + "delta".encodeToByteArray()
-        return byteArrayOf(0x82.toByte()) + name + byteArrayOf(0xA1.toByte()) + name + value
-    }
+    /** A delta whose state is [state]. */
+    private fun delta(state: ByteArray): ByteArray =
+        QuiltCodec(GCounter.serializer()).encode(QuiltMessage.Delta(ReplicaId("other"), seq = 1L, delta = state))
 
     private class CountingSerializer(
         private val delegate: KSerializer<GCounter> = GCounter.serializer(),

@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.advanceTimeBy
@@ -28,6 +29,7 @@ import us.tractat.kuilt.core.Principal
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.TransportCapability
+import us.tractat.kuilt.core.fabric.AddedLink
 import us.tractat.kuilt.core.fabric.Connection
 import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.LinkTraits
@@ -123,6 +125,119 @@ class VoterReconnectionSupervisorTest {
             { assertTrue(p !in mesh.peers.value, "$p never came back") },
         )
 
+        job.cancel()
+    }
+
+    /** With no wait after the dial, and lost so soon that nobody who watches `peers` ever saw it back. */
+    @Test
+    fun aVoterThatIsLostAsSoonAsItIsBackIsDialledAgain() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val real = FakeMesh(self, initialPeers = setOf(p))
+        var dials = 0
+        val mesh = object : Mesh by real {
+            override suspend fun addLink(conn: Connection, redialOf: PeerId?): AddedLink {
+                // The first dial fails, so that the watch of `peers` has begun to wait by the second.
+                if (++dials == 1) return AddedLink.Stale(p)
+                // Queued before the roster changes, so it runs before anyone who waits for that.
+                if (dials == 2) backgroundScope.launch { real.drop(p) }
+                return real.addLink(conn)
+            }
+        }
+        val job = superviseVoterReconnection(
+            mesh = mesh,
+            dialTargets = setOf(p),
+            dial = { peer -> FakeConnection(peer) },
+            backoff = ExponentialBackoff(base = 100.milliseconds, cap = 1.seconds, random = Always(0.0, first = 0.5)),
+            dialTimeout = 10.seconds,
+        )
+        runCurrent()
+        real.drop(p)
+        advanceTimeBy(60.seconds)
+        assertAll(
+            { assertEquals(3, dials) },
+            { assertEquals(setOf(self, p), real.peers.value) },
+        )
+        job.cancel()
+    }
+
+    /** Every dial before then would be cut, so it is not made (#4572). */
+    @Test
+    fun aVoterThatIsKeptOutIsDialledOnlyOnceItMayComeBack() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val mesh = FakeMesh(self, initialPeers = setOf(p, q))
+        val job = superviseVoterReconnection(
+            mesh = mesh,
+            dialTargets = setOf(p, q),
+            dial = { peer -> FakeConnection(peer) },
+            backoff = backoff(),
+            dialTimeout = 10.seconds,
+        )
+        runCurrent()
+        mesh.dropAndRefuse(p)
+        advanceTimeBy(60.seconds)
+        val whileKeptOut = mesh.addLinkCount
+        mesh.drop(q)
+        advanceTimeBy(1.seconds)
+        val theOther = mesh.peers.value
+        mesh.letBackIn(p)
+        advanceTimeBy(1.seconds)
+        assertAll(
+            { assertEquals(0, whileKeptOut, "no dial in vain") },
+            { assertEquals(setOf(self, q), theOther, "nobody else waits for it") },
+            { assertEquals(setOf(self, p, q), mesh.peers.value) },
+        )
+        job.cancel()
+    }
+
+    /** It failed for minutes, so the next dial by the back-off is far off. What it is refused for has nothing to do with that. */
+    @Test
+    fun aVoterThatMayComeBackIsDialledAtOnce() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val mesh = FakeMesh(self, initialPeers = setOf(p), republishOnAddLink = false)
+        val dials = mutableListOf<Long>()
+        val job = superviseVoterReconnection(
+            mesh = mesh,
+            dialTargets = setOf(p),
+            dial = { peer -> dials += testScheduler.currentTime; FakeConnection(peer) },
+            backoff = ExponentialBackoff(base = 100.milliseconds, cap = 1.hours, random = Always(0.9)),
+            dialTimeout = 10.seconds,
+        )
+        runCurrent()
+        mesh.drop(p)
+        advanceTimeBy(600.seconds)
+        val before = dials.size
+        mesh.refuse(p)
+        // By the back-off the next dial would come after 137 s.
+        advanceTimeBy(20.seconds)
+        val whileRefused = dials.size
+        val backAt = testScheduler.currentTime
+        mesh.letBackIn(p)
+        advanceTimeBy(1.seconds)
+        assertAll(
+            { assertEquals(before, whileRefused, "no dial in vain") },
+            // 90 ms, then 180 ms, and so on.
+            { assertEquals(listOf(0L, 90L, 270L, 630L), dials.drop(before).map { it - backAt }) },
+        )
+        job.cancel()
+    }
+
+    /** An address book that names this voter under another's id would otherwise be redialled for ever without a word. */
+    @Test
+    fun aDialThatLeadsBackToThisVoterIsReported() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val mesh = FakeMesh(self, initialPeers = setOf(p), republishOnAddLink = false, answer = { AddedLink.Itself })
+        val failures = mutableListOf<Pair<PeerId, Throwable>>()
+        val job = superviseVoterReconnection(
+            mesh = mesh,
+            dialTargets = setOf(p),
+            dial = { peer -> FakeConnection(peer) },
+            backoff = backoff(),
+            dialTimeout = 10.seconds,
+            onDialFailure = { peer, failure -> failures += peer to failure },
+        )
+        runCurrent()
+        mesh.drop(p)
+        advanceTimeBy(1.seconds)
+        assertAll(
+            { assertTrue(failures.isNotEmpty()) },
+            { assertEquals(setOf(p), failures.map { it.first }.toSet()) },
+        )
         job.cancel()
     }
 
@@ -437,6 +552,13 @@ private class FakeConnection(
     override suspend fun abort(): Unit = close()
 }
 
+/** Draws the same share of every delay, but for the [first]. */
+private class Always(private val share: Double, first: Double = share) : Random() {
+    private var next = first
+    override fun nextBits(bitCount: Int): Int = error("only nextDouble is drawn")
+    override fun nextDouble(): Double = next.also { next = share }
+}
+
 /**
  * A minimal [Mesh] whose `peers` set the test drives directly. Only [peers] and [addLink] carry
  * behaviour: [addLink] bumps an atomic counter and (when [republishOnAddLink]) puts the dialed peer
@@ -449,6 +571,7 @@ private class FakeMesh(
     initialPeers: Set<PeerId>,
     private val republishOnAddLink: Boolean = true,
     private val addLinkFailure: (() -> Exception)? = null,
+    private val answer: (PeerId) -> AddedLink = { AddedLink.Stale(it) },
 ) : Mesh {
     private val _peers = MutableStateFlow(initialPeers + selfId)
     override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
@@ -461,21 +584,34 @@ private class FakeMesh(
     override val incoming: Flow<Swatch> = emptyFlow()
     override val attestedPrincipals: StateFlow<Map<PeerId, Principal>> =
         MutableStateFlow<Map<PeerId, Principal>>(emptyMap()).asStateFlow()
+    private val _refused = MutableStateFlow(emptySet<PeerId>())
+    override val refused: StateFlow<Set<PeerId>> = _refused.asStateFlow()
 
     fun drop(peer: PeerId) = _peers.update { it - peer }
 
-    override suspend fun addLink(conn: Connection) {
+    fun refuse(peer: PeerId) = _refused.update { it + peer }
+
+    /** Let [peer] go for its second stall in a row, as a mesh does. */
+    fun dropAndRefuse(peer: PeerId) {
+        refuse(peer)
+        drop(peer)
+    }
+
+    fun letBackIn(peer: PeerId) = _refused.update { it - peer }
+
+    override suspend fun addLink(conn: Connection, redialOf: PeerId?): AddedLink {
         _addLinkCount.incrementAndGet()
         addLinkFailure?.let { throw it() }
-        if (republishOnAddLink) {
-            val peer = (conn as FakeConnection).peer
-            _peers.update { it + peer }
-        }
+        val peer = (conn as FakeConnection).peer
+        if (!republishOnAddLink) return answer(peer)
+        _peers.update { it + peer }
+        return AddedLink.Live(peer)
     }
 
     override suspend fun broadcast(payload: ByteArray) = Unit
     override suspend fun sendTo(peer: PeerId, payload: ByteArray) = Unit
     override suspend fun close(reason: CloseReason) = Unit
 
+    override fun arrivedFrom(peer: PeerId): Long? = null
     override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
 }

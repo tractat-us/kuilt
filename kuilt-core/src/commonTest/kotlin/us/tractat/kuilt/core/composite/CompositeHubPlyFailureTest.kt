@@ -150,6 +150,8 @@ class CompositeHubPlyFailureTest {
         runCurrent()
         assertEquals(listOf(0), heard, "rig: the two ends talk")
         heard.clear()
+        // The joiner's first frame to the room is for the hub, and a composite makes nothing of it.
+        reports.clear()
 
         body(Rig(hubLink, meshLink, host, joiner, heard, reports))
         host.close()

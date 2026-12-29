@@ -116,7 +116,7 @@ hold what identifies it.
 
 A value has to be `Restartable`: `LWWRegister`, `LWWMap` or `GSet`. The compiler refuses a counter or an `ORSet`,
 because one that starts again after a `remove` can lose its new writes to an old copy that somebody writes back. Keep
-those outside the map, or under a key that is never used twice. It does accept `JsonNode`, which is not safe.
+those outside the map, or under a key that is never used twice.
 
 A register or an `LWWMap` in there keeps its writes only if you use one `LWWTimestampSource` for the whole `ORMap`, call
 `advancePast` with each value you merge, and store a `next()` with the map to pass to `advancePast` after a restart. The
@@ -187,43 +187,6 @@ settings = settings.piece { it.set(me, afterRestart.next(), "theme", "sepia") }
 check(settings["theme"] == "sepia")
 ```
 
-**Intent:** a shared **JSON document** — nested objects, arrays and scalars — edited concurrently by several peers and converging without a merge step.
-**Primitive:** `JsonCrdt` (`us.tractat.kuilt.crdt`).
-
-`set`/`remove` return a `Patch` carrying the one key they touched, so editing one field of a
-1,000-field document sends 177 bytes rather than the 127 KB the whole document weighs. A change
-*inside* a nested object is still expressed by rebuilding that object and setting it at the top —
-one key, but that key's value is the whole rebuilt subtree
-([#2469](https://github.com/tractat-us/kuilt/issues/2469)).
-
-**Build each leaf from the register you just read**, `current.register.set(replica, value)`, and
-from `MVRegister.empty()` only for a key nobody has written. A leaf built from an empty register
-mints the writer's first dot again, so a peer that saw the writer's earlier value hides the new one
-for good, and writing again cannot resolve a conflict (#4113). Writing from the register just read
-does both.
-
-<!-- verbatim from kuilt-crdt/src/commonSamples/kotlin/us/tractat/kuilt/crdt/CrdtSamples.kt#sampleJsonCrdt -->
-```kotlin
-// A leaf write starts from the register this replica just read, so it replaces every value
-// the writer has seen. Only a key nobody has written yet starts from an empty register.
-fun JsonCrdt.text(key: String, writer: ReplicaId, value: String): JsonNode.Leaf {
-    val current = (this[key] as? JsonNode.Leaf)?.register ?: MVRegister.empty()
-    return JsonNode.Leaf(current.set(writer, JsonValue.Str(value)))
-}
-
-// Two peers have converged on a document with a title and a long body.
-var alpha = JsonCrdt.empty(a)
-    .piece { it.set("title", it.text("title", a, "Draft")) }
-    .piece { it.set("body", it.text("body", a, "a very long document body")) }
-var bravo = alpha.withReplica(b)
-
-// B retitles the document and puts only that key on the wire. The body does not travel —
-// that is the whole saving, and it holds however large the rest of the document gets.
-val retitle = bravo.set("title", bravo.text("title", b, "Final"))
-check(retitle.delta.keys == setOf("title"))
-check(retitle.delta["body"] == null)
-```
-
 **Intent:** a **nested** map where one peer removes a key and recreates it while another is still
 writing under the old one, and both writes must land. The symptom is a concurrent write that
 vanishes after a remove-and-recreate, because the recreated value started its own history and
@@ -264,10 +227,10 @@ internal fun sampleQuilterSetup() = runTest(
 
     val cfg = QuilterConfig(expectVirtualTime = true)
     val replicator = Quilter(
-        replica = ReplicaId(seam.selfId.value),
+        replica = freshReplicaId(seam.selfId),
         seam = seam,
         initial = GCounter.ZERO,
-        messageSerializer = QuiltMessage.serializer(GCounter.serializer()),
+        stateSerializer = GCounter.serializer(),
         scope = backgroundScope,
         config = cfg,
         // Under runTest, read the test's clock and a seeded random, never the real ones.
@@ -282,6 +245,12 @@ internal fun sampleQuilterSetup() = runTest(
     assertEquals(1L, replicator.state.value.value)
 }
 ```
+
+Leave `replica` at its default, or pass `freshReplicaId(seam.selfId)`. `ReplicaId(seam.selfId.value)` is the trap: a peer
+can have the same id each time its app starts, and one that acts as a persona always does. If it comes back with nothing
+stored, its first writes carry the names of old ones, and the merge drops both or counts one, with no error. Pass a fixed id
+only if the state is stored and restored before the first write, or if peers look each other up by it, as
+`BoundedCounterTransferCoordinator` does.
 
 See [`crdt-quilter.md`](../../Writerside/topics/crdt-quilter.md) for `Quilter`'s wire protocol,
 late-joiner full-state sync, and [Scaling to many peers](#scaling-to-many-peers) below for the
@@ -303,7 +272,7 @@ late-joiner full-state sync, and [Scaling to many peers](#scaling-to-many-peers)
     assertEquals(false, claim("north", "bob", 2L), "already taken — nothing published, no frame sent")
 ```
 
-Use plain `mutate { … }` when the transform always writes.
+Use plain `mutate { … }` when the transform always writes. Neither block may write the same `Quilter`, also not through a helper that calls `mutate`: that throws, since the two writes would delete each other. Make the second write after the first has returned.
 
 **Intent:** publish a last write and then leave — a departure notice, a final score — without the teardown cancelling it. You are about to put a `yield()` or a `delay` between the write and `close()`.
 **Primitive:** `Quilter.drainAndClose()`. `apply` and `mutate` return with the frame still queued on the replica's own scope, and `close()` cancels that scope, so `apply` then `close` loses the frame and the peer lingers as present. A `yield()` only moves the loss: the send gets as far as its first suspension inside the seam and is cancelled there. Wrap the drain in your own timeout, since a seam can hold a send as long as it likes; the replica ends up closed even when the timeout fires.
@@ -316,6 +285,16 @@ Use plain `mutate { … }` when the transform always writes.
 ```
 
 It promises the frame was **handed to the seam**, not delivered. A send that failed, or that was cancelled because the seam tore or someone else closed the replica, also counts as finished, and a seam's own close may still drop what it accepted.
+
+**Intent:** notice that somebody in the room runs a newer kuilt than this one can follow, and ask the user to update. You are about to put a version number of your own into the shared state.
+**Primitive:** `Quilter.peersAhead`, a `StateFlow` of those peers. Nothing of their newer states is applied, while local writes go on. It says nothing about your app's own values: a value that an older version of your app cannot read is dropped there with one warning in the log.
+
+<!-- verbatim from kuilt-quilter/src/commonSamples/kotlin/us/tractat/kuilt/quilter/QuilterSamples.kt#sampleQuilterPeersAhead -->
+```kotlin
+        tally.peersAhead.collect { ahead ->
+            if (ahead.isNotEmpty()) notices += "Update this app to see what ${ahead.size} player(s) add"
+        }
+```
 
 **Intent:** a type that wraps a `Quilter` and takes a clock of its own. You are about to build a default from `TimeSource.Monotonic`.
 **Primitive:** `MonotonicMillis.System`, the very object `Quilter`'s own defaults name. Default your parameter to it and pass it on; a copy reads the same time but is a different object, so a check that recognises the default clock by identity cannot see through your wrapper. Treat a `random` parameter the same way, defaulting it to `Random.Default`. Under a `TestDispatcher`, inject `MonotonicMillis { testScheduler.currentTime }` and a seeded `Random`: the defaults read real time and draw differently on every run, and `Quilter` throws at construction when it finds either, naming what to inject, whatever `QuilterConfig` says (`expectVirtualTime` and `strictTestGuard` govern only the separate dispatcher warning).
@@ -349,10 +328,10 @@ A live room refuses raw payloads that match a reserved protocol prefix with `Res
 <!-- verbatim from kuilt-session/src/commonTest/kotlin/us/tractat/kuilt/session/StarQuilterConvergenceTest.kt#setReplicator -->
 ```kotlin
 private fun setReplicator(room: Room, scope: CoroutineScope, clock: MonotonicMillis, random: Random): Quilter<GSet<String>> = Quilter(
-    replica = ReplicaId(room.selfId.value),
+    replica = freshReplicaId(room.selfId),
     seam = room.channel("star-set"),
     initial = GSet.empty(),
-    messageSerializer = QuiltMessage.serializer(GSet.serializer(String.serializer())),
+    stateSerializer = GSet.serializer(String.serializer()),
     scope = scope,
     config = quilterConfig,
     clock = clock,
@@ -497,13 +476,14 @@ check(peer.piece(delta.delta).toList() == listOf("entry-4", "entry-5"))
 Your own entries fold into a per-author *floor* — one number per author, however many entries you
 drop — which is why a log you alone append to settles back to O(window). An entry **another** peer
 wrote cannot: raising someone else's floor would annihilate entries they have not written yet, so
-`dropWindow` records those individually, and nothing prunes those records. So the honest shape is
+`dropWindow` keeps the place of each, in a few bytes, and nothing prunes those. So the honest shape is
 **bounded on the local-append path, still growing on the gossip path** — a strict improvement on
 retaining the whole entry, but not a bound. Say so wherever you quote a bound.
 
-Two more things to know before you reach for it. The window is *positional*: an entry whose
-predecessor you dropped re-anchors to the front of the list rather than to that predecessor, so
-relative order with older entries is not preserved (see `Rga.compactedBelow`). And if you replicate
+Two more things to know before you reach for it. Your own
+dropped entries leave no place behind: an entry that came after one goes to the front of the list, so
+its order with older entries is not preserved (see `Rga.compactedBelow`). What you drop of another peer's
+keeps its place, and nothing after it moves. And if you replicate
 through `Quilter`, read `causalFloor()` alongside `causalDots()` when you fold a delivered
 frontier — the floored dots leave `causalDots()` entirely, and a walk that counts only dots reports
 a frontier of zero for that author and stalls every downstream collection.
@@ -571,6 +551,56 @@ compiler-generated serializer: the generated one writes a different wire format 
 polymorphic element type under CBOR, putting your bytes outside the golden vectors that pin the
 format across versions. It is on the interface, and on the `Rga`/`Fugue` companions for a decoder
 that has bytes but no replica.
+
+## A shared document people edit
+
+**Intent:** a shared **JSON document** — nested objects, lists and plain values — that several people edit at once, online or not, and that converges without a merge step. You are about to
+write a tree of `LWWMap`s, a map of documents, or a list whose rows are named by an index.
+**Primitive:** `JsonCrdt` (`us.tractat.kuilt.crdt`), with `Quilter`.
+
+`edit(replica) { … }` is the one way to write. All that a block writes travels as one `Patch`, so a new price in a list of a thousand venues sends that price, and nobody sees half a
+change. `insert` returns the `ElementId` of the new element. Name an element by that, never by its index.
+
+<!-- verbatim from kuilt-quilter/src/commonSamples/kotlin/us/tractat/kuilt/quilter/QuilterSamples.kt#sampleQuilterSharedDocument -->
+```kotlin
+// Ann adds a venue at the end of the list, and keeps its id to find it again.
+fun addVenue(name: String): ElementId {
+    lateinit var added: ElementId
+    ann.mutate { doc ->
+        doc.edit(ann.replica) {
+            added = insert(venues, after = elements(venues).lastOrNull(), JsonContent.Object("name" to JsonContent.Value(name)))
+        }
+    }
+    return added
+}
+```
+
+**Expect `ElementGoneException` around a `set` or `insert`:** somebody can remove the element just before the tap. It passes out of `mutate`, and nothing is changed or sent. Catch this type,
+not its parent `IllegalStateException`, which a closed `Quilter` throws.
+
+<!-- verbatim from kuilt-quilter/src/commonSamples/kotlin/us/tractat/kuilt/quilter/QuilterSamples.kt#sampleQuilterSharedDocument -->
+```kotlin
+// Bob taps a new price. Says whether the café was still there. Nothing is changed or sent if not.
+fun tapPrice(price: Int): Boolean =
+    try {
+        bob.mutate { doc -> doc.edit(bob.replica) { set(cafe / "price", JsonContent.Value(price)) } }
+        true
+    } catch (gone: ElementGoneException) {
+        false // tell Bob that somebody removed the café
+    }
+```
+
+**Traps:**
+
+- Two edits made from one and the same document delete each other's writes, without an error. Take the document that `mutate` hands you, and do not call `mutate` inside an `edit`, which throws: give a helper the `JsonEditor`.
+- A value that two people wrote at once has more than one of `JsonContent.Value.candidates`. They come in the same order everywhere, so showing the first is safe.
+- An element that one person removes while another changes it comes back with only the changed fields. Write the whole element if your app wants all or nothing.
+- Write under `quilter.replica`, which is new at each start. The connection's id is not, for a persona, and an id used again can lose writes everywhere. To keep one id, store each write before you send it: `sampleQuilterStoreThenSend`.
+- One `edit` is one message. Larger than `Seam.maxPayloadBytes`, `mutate` throws `WriteTooLarge` and nothing has changed, so write a large document in several edits.
+- Two phones that each write a default list get every element twice. Let the one that opens the room write it.
+- Keep many small documents as one, with a top-level key for each. `ORMap` does not take a `JsonCrdt`.
+
+The guide is `Writerside/topics/crdt-jsoncrdt.md`, with a page each on sharing (`crdt-jsoncrdt-sharing.md`) and on storing (`crdt-jsoncrdt-storing.md`).
 
 ## Scaling to many peers
 
@@ -644,10 +674,10 @@ seed makes every peer pick the same neighbours and collapses that graph. (`spare
 standby list a lost neighbour is replaced from; read it to inspect failover, don't drive it.)
 
 `start(scope)` once, on a scope you own. `sendTo` is deliberately **not** shaped by the overlay: it
-passes straight through to the base seam, so point-to-point still reaches any peer the transport can
+goes straight to the base seam, so point-to-point still reaches any peer the transport can
 address. `incoming` keeps the single-collection contract, and `GossipSeam` is itself the sole
-collector of the base seam's — ping/pong frames are consumed by the per-neighbour detectors and never
-surface to you.
+collector of the base seam's. The overlay's own ping/pong frames are consumed by its per-neighbour
+detectors and never surface to you. Those of a room or a `WarpNode` over it do, so each end needs the overlay.
 
 Reach for it by size, not by reflex: at a handful of peers a partial mesh buys nothing and costs a
 hop, and adding it later is a one-line change where the seam is built. The default
@@ -891,7 +921,8 @@ or a process that replaced the platform random source, fails with `IllegalStateE
 ## A peer's CBOR
 
 **Intent:** decode a frame another device sent, when a list in it states how many items follow. The
-plain format makes room for that many before it reads one, so a few false bytes can use up all the memory.
+plain format makes room for that many before it reads one, so a few false bytes can use up all the memory. It
+also reads text that is not valid UTF-8, and gives another string for it on each platform. Both are refused here.
 **Primitive:** `BoundedCbor` (`us.tractat.kuilt.core`).
 
 <!-- verbatim from kuilt-core/src/commonSamples/kotlin/us/tractat/kuilt/core/BoundedCborSamples.kt#sampleBoundedCbor -->

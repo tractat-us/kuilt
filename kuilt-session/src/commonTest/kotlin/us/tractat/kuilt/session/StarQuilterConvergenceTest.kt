@@ -10,11 +10,10 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.builtins.serializer
 import us.tractat.kuilt.crdt.GSet
-import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.quilter.MonotonicMillis
-import us.tractat.kuilt.quilter.QuiltMessage
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.QuilterConfig
+import us.tractat.kuilt.quilter.freshReplicaId
 import us.tractat.kuilt.test.assertAll
 import kotlin.random.Random
 import kotlin.test.Test
@@ -45,10 +44,10 @@ class StarQuilterConvergenceTest {
     private val quilterConfig = QuilterConfig(expectVirtualTime = true)
 
     private fun setReplicator(room: Room, scope: CoroutineScope, clock: MonotonicMillis, random: Random): Quilter<GSet<String>> = Quilter(
-        replica = ReplicaId(room.selfId.value),
+        replica = freshReplicaId(room.selfId),
         seam = room.channel("star-set"),
         initial = GSet.empty(),
-        messageSerializer = QuiltMessage.serializer(GSet.serializer(String.serializer())),
+        stateSerializer = GSet.serializer(String.serializer()),
         scope = scope,
         config = quilterConfig,
         clock = clock,

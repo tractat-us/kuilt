@@ -1,0 +1,3 @@
+# As expected.txt, for the rule in larger scopes. run-tlc.sh --matrix expected-long.txt, with LIMIT=7200 HEAP=8g WORKERS=6 JOBS=1.
+fresh redials Agree,NeverBeaten,Small holds
+fresh wide Agree,NeverBeaten,Small holds

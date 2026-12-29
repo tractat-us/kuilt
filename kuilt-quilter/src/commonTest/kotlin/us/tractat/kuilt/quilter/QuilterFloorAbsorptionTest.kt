@@ -54,14 +54,14 @@ class QuilterFloorAbsorptionTest {
     private val a = ReplicaId("a")
     private val b = ReplicaId("b")
 
-    private val messageSerializer = QuiltMessage.serializer(Rga.wireSerializer(serializer<String>()))
+    private val stateSerializer = Rga.wireSerializer(serializer<String>())
 
     private fun replicatorFor(replica: ReplicaId, seam: Seam, scope: CoroutineScope): Quilter<Rga<String>> {
         val replicator = Quilter(
             replica = replica,
             seam = seam,
             initial = Rga.empty(),
-            messageSerializer = messageSerializer,
+            stateSerializer = stateSerializer,
             scope = scope,
             config = QuilterConfig(expectVirtualTime = true),
             clock = virtualClock(scope),
@@ -70,7 +70,6 @@ class QuilterFloorAbsorptionTest {
         RgaGcCoordinator(
             state = replicator.state,
             cutFrontier = replicator.cutFrontier,
-            delivered = replicator.deliveredLocal,
             applyCompaction = { patch -> replicator.apply(patch) },
             scope = scope,
         )
@@ -162,8 +161,7 @@ class QuilterFloorAbsorptionTest {
 
         // The outcome. A appends a fresh tail AFTER B joined and then tombstones it, so collecting
         // it needs the stable cut to rise to a seq A minted while B was in the room — which it can
-        // only do if B's row reports the floored seqs as delivered. The tail, because condition 4
-        // refuses to collect an element that still has a surviving successor.
+        // only do if B's row reports the floored seqs as delivered.
         val fresh = repA.append(a, "v4")
         testScheduler.advanceUntilIdle()
         val (_, removeOp) = requireNotNull(repA.state.value.removeAt(2)) { "expected v4 to be removable" }

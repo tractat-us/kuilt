@@ -14,8 +14,10 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.test.assertAll
 import java.lang.ref.Reference.reachabilityFence
 import kotlin.random.Random
@@ -23,6 +25,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Linux-CI-safe wiring tests for the JVM Network.framework bridge — no dylib.
@@ -196,6 +199,48 @@ class BridgeNwApiTest {
         // Two close()s (and, on a real host, a later Cleaner run) must dispose the native handle at
         // most once — a second nw_runtime_destroy on the same pointer is a use-after-free.
         assertEquals(1, fake.destroyCount)
+    }
+
+    @Test
+    fun aDialWaitsUntilItsConnectionHasOpenedOrFailed() = runTest {
+        val dials = DialsByHand()
+        val bridge = BridgeNwApi(dials, FakeNwNativeLib.JOINER, StandardTestDispatcher(testScheduler))
+        val endpoint = NwEndpoint(FakeNwNativeLib.ENDPOINT_ID, FakeNwNativeLib.SERVICE_NAME)
+        val opens = async { runCatchingCancellable { bridge.connect(endpoint) } }
+        val fails = async { runCatchingCancellable { bridge.connect(endpoint) } }
+        val givenUp = async { withTimeoutOrNull(10.seconds) { bridge.connect(endpoint) } }
+        testScheduler.runCurrent()
+        val waiting = listOf(opens, fails, givenUp).map { it.isActive }
+
+        dials.fake.fireViability(FakeNwNativeLib.JOINER, "nw-1", viable = true)
+        dials.fake.fireClosedState(FakeNwNativeLib.JOINER, "nw-2")
+        testScheduler.advanceUntilIdle()
+        dials.nothingToDial = true
+        val refused = runCatchingCancellable { bridge.connect(endpoint) }
+
+        assertAll(
+            { assertEquals(listOf(true, true, true), waiting, "each waits while nothing is known") },
+            { assertEquals(Result.success(Unit), opens.getCompleted(), "the first opened") },
+            { assertTrue(fails.getCompleted().exceptionOrNull() is NwConnectFailedException, "the second failed: ${fails.getCompleted()}") },
+            { assertEquals(null, givenUp.getCompleted(), "the third was given up") },
+            { assertEquals(listOf("nw-3"), dials.hungUp, "which hangs it up, and no other") },
+            { assertTrue(refused.exceptionOrNull() is NwConnectFailedException, "nothing was dialled: $refused") },
+        )
+        reachabilityFence(bridge)
+    }
+
+    /** Numbers each dial as the dylib does, and leaves it to the test to say what became of it. */
+    private class DialsByHand(val fake: FakeNwNativeLib = FakeNwNativeLib()) : NwNativeLib by fake {
+        var nothingToDial = false
+        val hungUp = mutableListOf<String>()
+        private var dials = 0
+
+        override fun nw_connect(handle: Pointer?, endpointId: String): Int = if (nothingToDial) -1 else ++dials
+
+        override fun nw_disconnect(handle: Pointer?, connectionId: String): Int {
+            hungUp += connectionId
+            return 0
+        }
     }
 
     @Test

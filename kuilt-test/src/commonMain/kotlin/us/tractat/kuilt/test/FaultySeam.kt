@@ -174,6 +174,9 @@ public class FaultySeam(
         dispatchOutbound(OutboundFrame(payload, Route.To(peer)))
     }
 
+    /** Cannot tell: a [FaultProfile] may have dropped the frame that these bytes were part of, so they would hide the fault. */
+    override fun arrivedFrom(peer: PeerId): Long? = null
+
     /**
      * Waits for the wrapped seam, and never says [FlushOutcome.Drained]: a [FaultProfile] may have dropped a frame,
      * or be holding one in a reorder window.

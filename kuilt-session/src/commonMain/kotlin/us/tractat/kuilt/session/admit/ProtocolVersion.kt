@@ -404,6 +404,64 @@ import us.tractat.kuilt.identity.VersionRange
  * `:kuilt-tcp`, where they used to say nothing. A v26 build cannot open that link, at either end, and is refused there
  * before its Hello is read. Over every other link a v25, a v26 and a v27 build let each other in, so [MIN_SUPPORTED] stays.
  *
+ * ## Version 28 — shared data that can be read across versions (#4572)
+ *
+ * Nothing in the handshake above changes. What changes is every message of `Quilter`, which keeps shared data equal
+ * between members: the data in it is now a byte string, and a field that a member does not know is skipped. From here on this line
+ * counts those messages too. What a later change to them may be is in `docs/architecture/session.md`.
+ *
+ * An older build reads none of the new messages, and this one reads none of the old, so two such members would share a room
+ * and never share data. So [MIN_SUPPORTED] moves up to 28, and a v27 joiner is refused with [RejectCode.ProtocolMismatch].
+ *
+ * ## Version 29 — a list keeps the place of what it threw away (#4750)
+ *
+ * Nothing in the handshake above changes. What changes is the record in which a `Fugue` or an `Rga` names the elements that it
+ * compacted: each keeps its whole place, in a packed form. The arrays of a `JsonCrdt` are such lists. The rules are
+ * `docs/architecture/list-compaction.md`.
+ *
+ * An older build cannot read a list that this one compacted, and this one refuses a `Fugue` that an older one compacted. Where one
+ * member reads the list and another does not, they stop sharing it. So [MIN_SUPPORTED] moves up to 29, and a v28 joiner is
+ * refused with [RejectCode.ProtocolMismatch].
+ *
+ * ## Version 30 — a relayed message is a byte string (#2747)
+ *
+ * Nothing in the handshake above changes. What changes are the two envelopes in which the servers of a `:kuilt-cluster` hand on what is
+ * for somebody else, a Raft message or a unicast: the message in it is a byte string, where it used to be a list of numbers.
+ *
+ * An older client joins a server's room, but neither reads what the other relays, so it would never get the log. So [MIN_SUPPORTED]
+ * moves up to 30, and a v29 joiner is refused with [RejectCode.ProtocolMismatch]. Between two servers there is no room and nothing
+ * checks this number, so the servers of a cluster upgrade together.
+ *
+ * ## Version 31 — a `ByteArray` in shared data is a byte string (#2747)
+ *
+ * Nothing in the handshake above changes. What changes is the default format of a `Quilter`: a `ByteArray` in the state is a byte
+ * string, where it used to be a list of numbers. Of kuilt's own types a `HyperLogLog` holds one, and an app's value may. The default
+ * format of `:kuilt-game`'s `TurnSequencer` changes in the same way, for a `ByteArray` in an action.
+ *
+ * An older member joins the room, and the two refuse each other's sketches for as long as both are there. An action that one of them
+ * cannot read ends its game. So [MIN_SUPPORTED] moves up
+ * to 31, and a v30 joiner is refused with [RejectCode.ProtocolMismatch].
+ *
+ * ## Version 32 — a room's heartbeats get through a gossip overlay (#4853)
+ *
+ * Nothing in the handshake above changes. What changes is a frame that goes to one member over a `GossipSeam` and starts like one of the
+ * overlay's own, as a room's ping and pong do: it now has four bytes in front, and the far overlay takes them off.
+ *
+ * An older build hands such a frame to the app, bytes and all, and never answers the ping. And this one hears none of the older one's
+ * pings. So in a quiet room this one would lose the older after 75 s. The older one counts any frame as a sign of life, so it would
+ * lose this one only a minute or so after that. So [MIN_SUPPORTED] moves up to 32, and a v31 joiner is refused with
+ * [RejectCode.ProtocolMismatch].
+ *
+ * ## Version 33 — how a mesh chooses between two links to one peer (#4572)
+ *
+ * Nothing in the handshake above changes. What changes is the second frame on a link of a mesh: each end says whether it has a link
+ * to the other that it trusts, where it used to say how often it had let a peer go. So a peer whose link died is back at its next
+ * dial. The rules are `docs/architecture/link-layer.md`.
+ *
+ * On such a link a v32 and a v33 build refuse each other at that frame, so neither lists the other. This comes before the first
+ * release that has to be readable by later ones, so [MIN_SUPPORTED] moves up as well: a v32 joiner that comes over another link is refused with
+ * [RejectCode.ProtocolMismatch], and a room's devices upgrade together.
+ *
  * Every later change to what a joiner must send to be admitted, or must read to be admitted on the
  * terms its host meant, bumps this line again.
  *
@@ -415,10 +473,10 @@ import us.tractat.kuilt.identity.VersionRange
  */
 public object ProtocolVersion {
     /** The newest version this build speaks. It goes up with each wire change. */
-    public const val CURRENT: Int = 27
+    public const val CURRENT: Int = 33
 
     /** The oldest version this build speaks. Raising it turns older builds away. */
-    public const val MIN_SUPPORTED: Int = 25
+    public const val MIN_SUPPORTED: Int = 33
 
     /**
      * The versions this build speaks, from [MIN_SUPPORTED] to [CURRENT]. A joiner states it in its Hello,

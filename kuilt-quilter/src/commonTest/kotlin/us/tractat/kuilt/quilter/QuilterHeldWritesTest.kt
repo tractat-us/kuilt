@@ -6,6 +6,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -47,7 +48,7 @@ import kotlin.time.Duration.Companion.minutes
  * that writes really were held.
  */
 class QuilterHeldWritesTest {
-    private val setMessages = QuiltMessage.serializer(GSet.serializer(String.serializer()))
+    private val setMessages = QuiltCodec(GSet.serializer(String.serializer()))
     private val self = ReplicaId("self")
 
     @Test
@@ -130,15 +131,15 @@ class QuilterHeldWritesTest {
             val sent = rig.quilter.pendingDeltasForTest.keys.max()
             rig.receive(QuiltMessage.Resend(PEER_REPLICA, self, fromSeq = 1L, toSeq = sent + 5))
             runCurrent()
-            val answer = rig.directed().filterIsInstance<QuiltMessage.FullState<GSet<String>>>().last()
+            val answer = rig.directed().filterIsInstance<QuiltMessage.FullState>().last()
             rig.write("one more")
             rig.seam.endAll()
             runCurrent()
-            val next = rig.seam.sent.map { decode(it) }.filterIsInstance<QuiltMessage.Delta<GSet<String>>>().first { it.seq > sent }
+            val next = rig.seam.sent.map { decode(it) }.filterIsInstance<QuiltMessage.Delta>().first { it.seq > sent }
             assertAll(
                 { assertEquals(sent, answer.upThrough, "the whole state covers the numbered deltas only") },
                 { assertEquals(sent + 1, next.seq, "so the held delta is the next the peer expects") },
-                { assertTrue("one more" in next.delta.elements, "and it has the write the state had not") },
+                { assertTrue("one more" in setMessages.decodeState(next.delta).elements, "and it has the write the state had not") },
             )
         }
 
@@ -181,9 +182,9 @@ class QuilterHeldWritesTest {
 
     /** `apply` hands its caller what the consumer's selector throws. A send has no caller to hand it to. */
     @Test
-    fun `a delta target selector that throws as held writes are released ends nothing`() {
+    fun `a delta target selector that throws as held writes are released ends nothing`(): TestResult {
         var broken = false
-        test(deltaTargets = { if (broken) error("selector") else it }) { rig ->
+        return test(deltaTargets = { if (broken) error("selector") else it }) { rig ->
             writeUntilHeld(rig)
             broken = true
             rig.seam.endAll()
@@ -268,12 +269,12 @@ class QuilterHeldWritesTest {
             QuiltMessage.VectorDigest(PEER_REPLICA, root = 1L, seen = VersionVector.of(mapOf(self to sent)))
         }
 
-    /** An older build's digest does not say what it has seen. A held write is as recent as any other. */
+    /** A digest that shows somebody else's write is worth a whole state. A held write is as recent as any other. */
     @Test
-    fun `a held write excuses the digest of an older build as a sent one does`() =
-        assertNothingAskedAfter(digests = 1) { QuiltMessage.RootDigest(PEER_REPLICA, root = 1L, upThrough = 0L) }
+    fun `a held write excuses a digest that shows more as a sent one does`() =
+        assertNothingAskedAfter(digests = 1) { QuiltMessage.VectorDigest(PEER_REPLICA, root = 1L, seen = SEEN_ELSEWHERE) }
 
-    private fun assertNothingAskedAfter(digests: Int, digest: (sent: Long) -> QuiltMessage<GSet<String>>) =
+    private fun assertNothingAskedAfter(digests: Int, digest: (sent: Long) -> QuiltMessage) =
         test { rig ->
             writeUntilHeld(rig)
             val sent = rig.quilter.pendingDeltasForTest.keys.max()
@@ -324,19 +325,19 @@ class QuilterHeldWritesTest {
 
     private fun fake() = FakeSeam(selfId = PeerId(self.value), initialPeers = setOf(PeerId(self.value), PEER))
 
-    private fun decode(bytes: ByteArray): QuiltMessage<GSet<String>> = Cbor.decodeFromByteArray(setMessages, bytes)
+    private fun decode(bytes: ByteArray): QuiltMessage = setMessages.decode(bytes)
 
     private fun <S : Quilted<S>> TestScope.quilterOn(
         seam: Seam,
         initial: S,
-        messages: KSerializer<QuiltMessage<S>>,
+        messages: QuiltCodec<S>,
         config: QuilterConfig = QUIET,
         deltaTargets: (Set<PeerId>) -> Set<PeerId> = { it },
     ) = Quilter(
         replica = ReplicaId(seam.selfId.value),
         seam = seam,
         initial = initial,
-        messageSerializer = messages,
+        stateSerializer = messages.stateSerializer,
         scope = backgroundScope,
         config = config,
         clock = MonotonicMillis { testScheduler.currentTime },
@@ -356,9 +357,9 @@ class QuilterHeldWritesTest {
     private inner class Rig(val quilter: Quilter<GSet<String>>, val seam: WaitingBroadcasts, val fake: FakeSeam) {
         fun write(element: String) = quilter.apply(Patch(GSet.of(element)))
 
-        suspend fun receive(message: QuiltMessage<GSet<String>>) = fake.deliver(PEER, Cbor.encodeToByteArray(setMessages, message))
+        suspend fun receive(message: QuiltMessage) = fake.deliver(PEER, setMessages.encode(message))
 
-        fun directed(): List<QuiltMessage<GSet<String>>> = fake.directed.map { decode(it.second) }
+        fun directed(): List<QuiltMessage> = fake.directed.map { decode(it.second) }
     }
 
     /** Broadcasts wait until the test ends them, or [endAll] lets every later one straight through. */
@@ -371,10 +372,10 @@ class QuilterHeldWritesTest {
 
         override val maxPayloadBytes: Int? get() = limit
 
-        fun sentElements(messages: KSerializer<QuiltMessage<GSet<String>>>): Set<String> =
-            sent.map { Cbor.decodeFromByteArray(messages, it) }
-                .filterIsInstance<QuiltMessage.Delta<GSet<String>>>()
-                .flatMap { it.delta.elements }
+        fun sentElements(messages: QuiltCodec<GSet<String>>): Set<String> =
+            sent.map { messages.decode(it) }
+                .filterIsInstance<QuiltMessage.Delta>()
+                .flatMap { messages.decodeState(it.delta).elements }
                 .toSet()
 
         fun end(index: Int) {
@@ -398,7 +399,7 @@ class QuilterHeldWritesTest {
     private companion object {
         val PEER = PeerId("peer")
         val PEER_REPLICA = ReplicaId("peer")
-        val MAP_MESSAGES = QuiltMessage.serializer(LWWMap.serializer(String.serializer(), String.serializer()))
+        val MAP_MESSAGES = QuiltCodec(LWWMap.serializer(String.serializer(), String.serializer()))
         val QUIET = QuilterConfig(antiEntropyInterval = 1.hours, fullStateRetryLimit = 0, expectVirtualTime = true)
     }
 }

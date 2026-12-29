@@ -136,6 +136,10 @@ internal class TieredSeam(
     override val maxPayloadBytes: Int?
         get() = listOfNotNull(localTier.maxPayloadBytes, peerTier.maxPayloadBytes).minOrNull()
 
+    private val tally = ArrivalTally<Seam>(peers)
+
+    override fun arrivedFrom(peer: PeerId): Long? = tally.read(peer) { listOf(localTier, peerTier).associateWith { it.arrivedFrom(peer) } }
+
     /**
      * What the tiers that are not [SeamState.Torn] say, since those are the ones in use. The roles of both, and the
      * better of what they say about being usable, since one good path is enough. For the rest, the lesser.

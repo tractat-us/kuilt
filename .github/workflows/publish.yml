@@ -51,11 +51,12 @@ jobs:
     # NOT tag pushes: tags are Maven Central releases (the maven-central job below).
     if: github.event_name != 'push' || github.ref == 'refs/heads/main'
     runs-on: macos-latest    # cinterop-bearing Apple targets require a Mac host — see header
-    # 30: with the run number out of every cache key but `:kuilt-base`'s (#3464), a snapshot
-    # stages in about 9 min (run 43733885157: 10 compiles executed). That is about 3x headroom.
-    # A cold cache (all ~350 compiles) took 25-30 min, so a timeout here after a cache wipe is
-    # expected once, and the next run is warm. The stamp-invariance check in ci.yml keeps it so.
-    timeout-minutes: 30
+    # 60: staging takes 4 to 6 min when little changed. A change to a module that many
+    # others build on takes 20 to 28 min (runs 2540 to 2559), before the upload. At 30, two of
+    # those runs were cut off (#4781). A cold cache takes 25-30 min too.
+    # The run number is in no cache key but `:kuilt-base`'s (#3464), and the stamp-invariance
+    # check in ci.yml keeps it so.
+    timeout-minutes: 60
     # Job-level override of the workflow default (contents: read). issues: write
     # lets the failure-alert step below open/refresh the "publish broken" issue.
     # Scoped to THIS job only — the maven-central job keeps its own permissions.
@@ -131,7 +132,7 @@ jobs:
       # listing, so bucket size no longer bounds whether a publish can complete.
       - name: Upload staged repo to Tigris
         # Fail the STEP at a known bound rather than silently consuming the
-        # job's 30-min budget: a job-timeout kill reports as `cancelled`, which
+        # job's budget: a job-timeout kill reports as `cancelled`, which
         # the alert below could not see. A step timeout surfaces as a failure.
         timeout-minutes: 12
         env:
@@ -275,6 +276,9 @@ jobs:
           fi
           echo "Releasing version to Maven Central: $VERSION"
           echo "PUBLISH_VERSION=$VERSION" >> "$GITHUB_ENV"
+      - name: Preflight — tested beside the floor release (#4572)
+        # A release after the floor needs `oldKuilt`. The floor itself goes out without one.
+        run: python3 .github/scripts/release-check.py "$PUBLISH_VERSION"
       - name: Preflight — required secrets present
         # Fail fast with a clear message rather than halfway through a publish.
         run: |

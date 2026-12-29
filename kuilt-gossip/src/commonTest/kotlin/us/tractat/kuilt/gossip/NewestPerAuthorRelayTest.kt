@@ -37,6 +37,8 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
+// not wire vectors: a frame of a later build, made up. GossipFrameGoldenVectorTest has the vector
+
 /**
  * [RelayPolicy.NewestPerAuthor] on one device with three neighbours, any of which may lie (#4390).
  * The device is a real [GossipSeam] over a [FakeSeam], so a test writes the very frames a liar would,

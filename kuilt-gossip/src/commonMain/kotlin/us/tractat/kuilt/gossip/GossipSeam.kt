@@ -76,15 +76,15 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.gossip.GossipSeam")
  * device-to-device along active-view edges, dedup terminates the flood (a node
  * relays each message at most once), and the TTL is only a hard cap against
  * pathological loops. Anything a flood drops is backstopped by anti-entropy
- * (Phase 1), so the overlay need only be *usually* connected. [sendTo] is
- * delegated straight to [base] (point-to-point, unwrapped), which on a full-mesh
+ * (Phase 1), so the overlay need only be *usually* connected. [sendTo] goes
+ * straight to [base] (point-to-point, never relayed), which on a full-mesh
  * transport can reach any connected peer directly.
  *
  * **Single-collection [incoming] (ADR-034).** [GossipSeam] is the *single*
  * collector of `base.incoming`. Its [start] loop fans every inbound [Swatch] to
  * an internal `rawIncoming` bus that the per-neighbour detectors subscribe to,
- * and re-publishes only **non-heartbeat** frames to [incoming] — ping/pong frames
- * are consumed by the detectors and never surface to the application. Collect
+ * and keeps its own ping and pong frames out of [incoming]. A heartbeat that the layer
+ * above sends with [sendTo], as a room does, arrives there like any other frame. Collect
  * [incoming] exactly once; wrap with `shareIn` for fan-out.
  *
  * **Reverse-edge liveness.** A sampled active view is directed (an independent per-peer
@@ -111,8 +111,8 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.gossip.GossipSeam")
  * @param topology the overlay shape — which peers this node eager-floods to (see
  *   [TopologyPolicy]). Defaults to [FullFanout], every link; pass
  *   `RandomKRegular(random)` for a large room whose members are all linked to each
- *   other. Only broadcast dissemination is shaped; [sendTo] always passes through
- *   unwrapped.
+ *   other. Only broadcast dissemination is shaped; [sendTo] always goes to that one
+ *   peer alone, with no relay header.
  * @param jitter per-peer view-recompute jitter window (see [GossipView]); a zero range
  *   makes recompute synchronous, which deterministic tests rely on.
  * @param initialTtl hop budget stamped on a locally-originated broadcast. Dedup is
@@ -264,7 +264,7 @@ public class GossipSeam(
      *
      * Held back **unconditionally**, even though only one of the two send paths pays it: [broadcast]
      * wraps the payload in a [GossipFrame] so receivers can dedup and re-flood it, while [sendTo]
-     * passes through to [base] unwrapped. [Seam.maxPayloadBytes] settles which of the two the
+     * adds the four bytes of a [MarkedFrame] at most, which is less. [Seam.maxPayloadBytes] settles which of the two the
      * published number follows — "subtract unconditionally, even when the overhead is only paid on
      * some routes", because a budget that moved with the route is a TOCTOU trap for a caller that
      * reads it and then sends.
@@ -282,7 +282,7 @@ public class GossipSeam(
         get() = base.maxPayloadBytes?.let { (it - GossipFrame.headerBytesFor(selfId)).coerceAtLeast(0) }
 
 
-    /** Application frames only — heartbeat ping/pong frames are filtered out. */
+    /** What the peers' apps sent. The overlay's own heartbeats are left out; those of a room or a node over it come through. */
     override val incoming: Flow<Swatch> = spool.incoming
 
     private sealed interface InboundEvent {
@@ -375,8 +375,8 @@ public class GossipSeam(
 
     /**
      * Routes one inbound frame: fan it to the per-neighbour detectors, answer + drop
-     * heartbeats, pass non-gossip frames straight through, and dedup/reorder + relay
-     * gossip frames. Under [RelayPolicy.NewestPerAuthor] every frame but a heartbeat goes
+     * this overlay's heartbeats, pass direct frames up as their sender was given them
+     * ([MarkedFrame]), and dedup/reorder + relay gossip frames. Under [RelayPolicy.NewestPerAuthor] every frame but a heartbeat goes
      * to [newest] instead, which only queues it. Runs only on the single inbound event loop, so [dedup] is
      * accessed without a lock.
      */
@@ -394,6 +394,10 @@ public class GossipSeam(
             return
         }
 
+        MarkedFrame.unmarked(swatch)?.let { direct ->
+            spool.deliver(direct)
+            return
+        }
         val frame = GossipFrame.tryDecode(swatch)
         if (frame == null) {
             // A raw point-to-point sendTo frame (or any non-gossip frame): deliver as-is.
@@ -546,8 +550,9 @@ public class GossipSeam(
     internal val trackedAuthors: Int get() = newest?.trackedAuthors ?: 0
 
     /**
-     * Sends [payload] straight to [peer] over the [base] seam, unwrapped and never relayed. It waits
-     * for the broadcasts already queued for [peer], so it never overtakes one.
+     * Sends [payload] straight to [peer] over the [base] seam, never relayed. It waits
+     * for the broadcasts already queued for [peer], so it never overtakes one. The bytes go as they are, except that a frame
+     * which starts like one of this overlay's own gets four bytes in front, and the far end takes them off ([MarkedFrame]).
      *
      * @throws PayloadTooLarge when [payload] is over [maxPayloadBytes].
      * @throws UnsupportedOperationException always, under [RelayPolicy.NewestPerAuthor]: a direct
@@ -563,21 +568,29 @@ public class GossipSeam(
             if (payload.size > budget) throw PayloadTooLarge(payload.size, budget, reservedBytes = GossipFrame.headerBytesFor(selfId))
         }
         outgoing.awaitSent(peer)
-        base.sendTo(peer, payload)
+        // The mark fits: the budget keeps room for a broadcast's header, which is longer.
+        base.sendTo(peer, MarkedFrame.toSend(payload))
     }
+
+    /** The base's, so only a neighbour has one. A frame that was passed on counts for the neighbour that passed it on. */
+    override fun arrivedFrom(peer: PeerId): Long? = base.arrivedFrom(peer)
 
     /**
      * Waits for the frames queued for each neighbour, and then for [base]'s own flush, whose answer this
      * gives. So over a base that can't tell, it is [FlushOutcome.Unsupported], but only after this
      * seam's queues have gone. One neighbour that has stopped reading is enough for
-     * [FlushOutcome.TimedOut]. [FlushOutcome.Failed] if a neighbour left with frames still queued.
+     * [FlushOutcome.TimedOut]. One that leaves meanwhile does not count against the answer: [peers] tells who left.
+     * [FlushOutcome.Failed] once this seam is closed, or its scope has ended.
+     *
+     * It can also wait for one frame for each neighbour that was sent after the call: the first that [base] gets while this
+     * goes from the one wait to the other. It never waits for more, so a busy sender cannot hold it up for ever.
      */
     override suspend fun flush(timeout: Duration): FlushOutcome =
         flushWithin(timeout) {
             if (outgoing.awaitAllSent()) {
                 base.flush(Duration.INFINITE)
             } else {
-                FlushOutcome.Failed(IllegalStateException("a link ended with frames still queued"))
+                FlushOutcome.Failed(SeamTorn("this seam ended with frames still queued"))
             }
         }
 

@@ -103,7 +103,8 @@ class HeldBeforeWelcomeTest {
             joining.flooded(hostKey)
             joining.hellos().size
         }
-        testScheduler.advanceTimeBy(KEY_SEAT_ADMIT_TIMEOUT)
+        // The flood is bytes that arrive, so the time starts again at the first look after it.
+        testScheduler.advanceTimeBy(KEY_SEAT_ADMIT_TIMEOUT * 2)
         testScheduler.runCurrent()
 
         val patient = joining()

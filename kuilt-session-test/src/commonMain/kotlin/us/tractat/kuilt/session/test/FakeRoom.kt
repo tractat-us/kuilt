@@ -719,6 +719,9 @@ public class FakeRoom(
             if (state.value is SeamState.Torn) throw SeamTorn("the seam under the room of $selfId is torn")
         }
 
+        /** Cannot tell: the test hands each frame over whole, so there is never a part of one that has come. */
+        override fun arrivedFrom(peer: PeerId): Long? = null
+
         /** The room's answer ([FakeRoom.flushOutcome]), as with a real room's channel. */
         override suspend fun flush(timeout: Duration): FlushOutcome = this@FakeRoom.flush(timeout)
 

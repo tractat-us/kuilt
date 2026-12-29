@@ -354,6 +354,11 @@ jobs:
           ) &
           echo "JSTACK_PID=$!" >> "$GITHUB_ENV"
 
+      # `verifyWireFormats`, in the build below, compares every wire format with those of each release from the
+      # floor on (#4572). This checkout has no tags.
+      - name: Fetch the releases to compare wire formats with
+        run: .github/scripts/fetch-releases.sh
+
       - name: Build, lint, JVM/Android tests + coverage
         # Two coordinated levers keep peak memory inside the 16 GB runner.
         #
@@ -814,6 +819,10 @@ jobs:
       # job its build, while a broken parser should still red somewhere.
       - name: Prove the compile-rate report warns on a slow compile (#4152)
         run: python3 .github/scripts/test_compile_rate.py
+
+      # Nobody sees this check fail before a release does, so its controls run here.
+      - name: Prove that no release after the floor goes out untested beside it (#4572)
+        run: python3 .github/scripts/test_release_check.py
 
       - name: Install Vale 3.22.0
         run: |

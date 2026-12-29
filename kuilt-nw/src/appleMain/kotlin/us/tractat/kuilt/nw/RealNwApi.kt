@@ -129,6 +129,13 @@ import us.tractat.kuilt.nw.cinterop.kuilt_nw_connection_receive
 private val log = KotlinLogging.logger("us.tractat.kuilt.nw.RealNwApi")
 
 /**
+ * The Bonjour TXT-record key this fabric publishes its stable [PeerId] under (Option A, #1502). A
+ * wire identifier shared only between kuilt peers — kept short (TXT keys are length-bounded). A
+ * browser reads it back to key the discovered [NwEndpoint.id].
+ */
+internal const val TXT_KEY_PEER_ID: String = "pid"
+
+/**
  * Milliseconds since this file was first touched — a **monotonic** process-local stamp for the
  * `at=` field on `nw.api.advertised-name` (#2420).
  *
@@ -1180,19 +1187,27 @@ internal class RealNwApi(
         abandoned.forEach { it.hangUp() }
     }
 
-    override suspend fun connect(endpoint: NwEndpoint) {
+    override suspend fun connect(endpoint: NwEndpoint) = awaitDialled(startConnect(endpoint))
+
+    /**
+     * The first half of [connect], which does not wait. Apart from it so that the bridge can dial on the JVM's thread and hold none.
+     *
+     * @throws NwConnectFailedException if nothing was dialled.
+     */
+    internal fun startConnect(endpoint: NwEndpoint): NwConnectionId {
         val ep = lock.withLock { endpointsById[endpoint.id] }
         if (ep == null) {
             log.debug { "nw.api.connect.unknown-endpoint id=${endpoint.id}" }
-            return
+            throw NwConnectFailedException("no endpoint '${endpoint.id}' has been sighted here")
         }
         val connection = nw_connection_create(ep, secureParams())
         if (connection == null) {
             log.debug { "nw.api.connect.create-failed endpoint id=${endpoint.id}" }
-            return
+            throw NwConnectFailedException("no connection could be made for endpoint '${endpoint.id}'")
         }
         log.debug { "nw.api.connect.dial endpoint=${endpoint.id} (outbound)" }
-        retainAndStart(connection, endpoint = endpoint)
+        return retainAndStart(connection, endpoint = endpoint)
+            ?: throw NwConnectFailedException("no session is running, so endpoint '${endpoint.id}' was not dialled")
     }
 
     override suspend fun disconnect(connectionId: NwConnectionId) {
@@ -1306,9 +1321,11 @@ internal class RealNwApi(
      * Refused once neither role is running (#4367): a redial or an accept can already be on its way when the
      * session ends. The queue and handler are set before the ref is taken, because from then on a stop on
      * another thread may cancel this connection, and its `cancelled` must be delivered even if it is never started.
+     *
+     * @return what the connection is called, or `null` if it was refused.
      */
-    private fun retainAndStart(connection: nw_connection_t, endpoint: NwEndpoint?) {
-        val id = NwConnectionId("nw-${connectionCounter.incrementAndGet()}")
+    private fun retainAndStart(connection: nw_connection_t, endpoint: NwEndpoint?): NwConnectionId? {
+        val id = NwConnectionId("$CONNECTION_ID_PREFIX${connectionCounter.incrementAndGet()}")
         nw_connection_set_queue(connection, queue)
         // Thread the second block param — the nw_error_t — into onState (previously dropped as `_`), so a
         // FAILED handshake's actual reason (TLS alert / OSStatus) is captured instead of thrown away (#1560).
@@ -1319,7 +1336,7 @@ internal class RealNwApi(
         if (!retained) {
             log.debug { "nw.api.refused id=${id.value} dialled=${endpoint?.id ?: "<inbound>"} (neither listening nor browsing)" }
             nw_connection_cancel(connection)
-            return
+            return null
         }
         // INFO, like `nw.api.browse-result` and for the same reason: this is the ONLY line that binds a
         // dial to the connection id every later line is keyed on, and only INFO+ survives a device
@@ -1334,6 +1351,7 @@ internal class RealNwApi(
                 "resolved=${endpoint?.identityResolved} self=${advertising.value}"
         }
         nw_connection_start(connection)
+        return id
     }
 
     private fun onState(id: NwConnectionId, connection: nw_connection_t, state: nw_connection_state_t?, error: nw_error_t?) {
@@ -1837,13 +1855,6 @@ internal class RealNwApi(
                 ref.dispose()
                 rc.api.onReceiveComplete(rc.id, rc.connection, bytes, len, hasError, errDomain, errCode)
             }
-
-        /**
-         * The Bonjour TXT-record key this fabric publishes its stable [PeerId] under (Option A, #1502). A
-         * wire identifier shared only between kuilt peers — kept short (TXT keys are length-bounded). A
-         * browser reads it back via [readPeerIdFromTxt] to key the discovered [NwEndpoint.id].
-         */
-        private const val TXT_KEY_PEER_ID = "pid"
 
         /** Stable discovery id for the single synthesized loopback peer (loopback mode has no Bonjour name). */
         private const val LOOPBACK_PEER_ID = "loopback-peer"

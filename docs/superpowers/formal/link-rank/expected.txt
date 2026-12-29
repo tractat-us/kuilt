@@ -1,0 +1,20 @@
+# <rule> <scope> <property> <verdict>, checked by run-tlc.sh --matrix. TLC 2.19, tla2tools v1.7.4.
+# Protocol 23 to 29: the two drop counts, added.
+sum deaths NeverBeaten VIOLATED
+# The sum, and a redial counts past it.
+past deaths NeverBeaten VIOLATED
+# A: the later of two counts, and a drop or a redial counts past both.
+later deaths NeverBeaten VIOLATED
+later deaths Agree,SameChoice holds
+# B, the rule: the later of two numbers, and one more if either end has no link it trusts.
+fresh deaths Agree,SameChoice,NeverBeaten,Small holds
+fresh small Agree,NeverBeaten,Small holds
+freshEarly small Agree,NeverBeaten holds
+# Where B needs what it has, and where it stops. README.md has each.
+freshLoom wide NeverBeaten VIOLATED
+fresh forgets NeverBeaten VIOLATED
+fresh small SameChoice VIOLATED
+# Controls: the search does reach each of these.
+newest deaths SameChoice VIOLATED
+fresh deaths NeverReplaced VIOLATED
+fresh deaths NeverStale VIOLATED

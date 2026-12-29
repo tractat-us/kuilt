@@ -88,13 +88,11 @@ class WarpLogRecordExporterSegmentTest {
          * This is the state a pre-#1860 build reached by merging a peer that had compacted.
          */
         fun compactedBlobOf(purged: LogRecord, rest: List<LogRecord>, replica: ReplicaId): CompactedFixture {
-            // `purged` goes LAST: the barrier's condition 4 refuses to GC an element that
-            // still has a surviving successor, so only the tail is ever compactable here.
             val full = rgaOf(rest + purged, replica)
             val (tombstoned, _) = requireNotNull(full.removeAt(rest.size)) { "expected a record to tombstone" }
             val delivered = VersionVector.of(tombstoned.causalDots().associate { it.replica to it.seq })
             val (compacted, _) = requireNotNull(
-                tombstoned.compact(stableCut = delivered, frontierMax = delivered, delivered = delivered),
+                tombstoned.compact(delivered),
             ) { "expected the barrier to admit a compaction" }
             return CompactedFixture(blob = cbor.encodeToByteArray(serializer, compacted), laggingPeer = full)
         }
@@ -131,6 +129,16 @@ class WarpLogRecordExporterSegmentTest {
 
         // 3 surviving Inserts + 1 retained Compact.
         assertEquals(4, opCountOfForTest(compacted), "a Compact is an op and occupies segment budget")
+    }
+
+    /** One `Compact` takes what every pass adds, so its size has to count or the segment never rolls. */
+    @Test
+    fun opCountGrowsWithThePlacesOfTheOneCompact() {
+        val counts = listOf(1, PLACES_PER_OP, 3 * PLACES_PER_OP).map { n ->
+            val places = (1..n).associate { RgaId(it.toLong(), replicaB, it.toLong()) to RgaId.HEAD }
+            opCountOfForTest(Rga.empty<LogRecord>().apply(RgaOp.Compact(places)))
+        }
+        assertEquals(listOf(1, 2, 4), counts)
     }
 
     // ---- The headline claim: the per-export write is bounded, not merely smaller ----

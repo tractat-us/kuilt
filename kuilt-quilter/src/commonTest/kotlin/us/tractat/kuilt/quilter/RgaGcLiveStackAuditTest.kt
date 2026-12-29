@@ -2,16 +2,12 @@
  * ADVERSARIAL AUDIT (#262) — RGA GC convergence + data-preservation through the
  * **live** Quilter stack under reordered / held / partitioned delivery.
  *
- * The model-level predicate ([Rga.compact]) is proven by [us.tractat.kuilt.crdt.RgaCompactV3AdversarialProbeTest]
- * et al. This suite stresses the *wiring*: real [Quilter]s exchanging real
+ * That [Rga.compact] moves nothing is `CompactionKeepsPlacesTest`'s, in `:kuilt-crdt`. This suite stresses the *wiring*: real [Quilter]s exchanging real
  * Delta/Ack/Delivered/FullState/Compact frames over a [ControllableLoom] that can
  * reorder, hold and partition.
  *
- * **Sound GC driver.** The VV-based coordinator (#270) is not on this base; the deprecated
- * seq-based [RgaGcCoordinator] is unsound by construction. So these probes drive the *sound*
- * compact path directly — exactly what #270's coordinator will do: observe each replicator's
- * published [Quilter.cutFrontier] + [Quilter.deliveredLocal] and call
- * `Rga.compact(stableCut, frontierMax, delivered)`, feeding the resulting [RgaOp.Compact] back
+ * The probes do what [RgaGcCoordinator] does, by themselves: observe each replicator's
+ * published [Quilter.cutFrontier] and call `Rga.compact(stableCut)`, feeding the resulting [RgaOp.Compact] back
  * through [Quilter.apply] so it propagates as a delta. This is coordinator-independent:
  * it tests Quilter's cut/frontier derivation + Compact propagation + FullState catch-up.
  */
@@ -42,7 +38,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-private val MSG_SER = QuiltMessage.serializer(Rga.wireSerializer(serializer<String>()))
+private val MSG_SER = QuiltCodec(Rga.wireSerializer(serializer<String>()))
 private val CFG = QuilterConfig(expectVirtualTime = true)
 
 /**
@@ -73,7 +69,7 @@ private suspend fun TestScope.gcPeer(
         replica = replica,
         seam = seam,
         initial = Rga.empty(),
-        messageSerializer = MSG_SER,
+        stateSerializer = MSG_SER.stateSerializer,
         scope = backgroundScope,
         config = CFG,
         clock = MonotonicMillis { testScheduler.currentTime },
@@ -95,15 +91,11 @@ private fun wireSoundGcDriver(rep: Quilter<Rga<String>>, scope: CoroutineScope) 
     // leaves such tombstones permanently un-GC'd. See the AUDIT finding (H1) — this is the
     // hazard #270's coordinator must avoid. We trigger on state here so the suite asserts the
     // intended (correct) behaviour.
-    combine(rep.cutFrontier, rep.state) { cf, _ -> cf to rep.deliveredLocal.value }
-        .onEach { (cf, delivered) ->
+    combine(rep.cutFrontier, rep.state) { cf, _ -> cf }
+        .onEach { cf ->
             while (true) {
                 val current = rep.state.value
-                val result = current.compact(
-                    stableCut = cf.stableCut,
-                    frontierMax = cf.frontierMax,
-                    delivered = delivered,
-                ) ?: break
+                val result = current.compact(cf.stableCut) ?: break
                 rep.apply(Patch(Rga.empty<String>().apply(result.second)))
             }
         }
@@ -127,8 +119,7 @@ class RgaGcLiveStackAuditTest {
      *
      * A inserts I@HEAD and removes it (I tombstoned). C concurrently `Insert(J, after=I)`.
      * A is partitioned from C (C's frames held) while gossip + GC run between A and B.
-     * Assert: after the partition heals, **J survives on every peer** — the live stack must
-     * refuse to GC I while a concurrent successor J exists undelivered to the compactor.
+     * Assert: after the partition heals, **J survives on every peer**, in the place that I left.
      */
     @Test
     fun h2_concurrentInsertAfterTombstone_survivesPartitionHeal() = runTest(UnconfinedTestDispatcher()) {

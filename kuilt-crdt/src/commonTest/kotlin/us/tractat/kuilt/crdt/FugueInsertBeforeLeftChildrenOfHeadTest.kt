@@ -8,19 +8,19 @@ import kotlin.test.assertEquals
 /**
  * An insert at 0 goes before elements that hang to the left of [FugueId.HEAD] (#4742).
  *
- * [Fugue.insertAt] never puts one there. Compaction does, when it moves up a left child of the element it
- * removed. A rebuild reads those first, so an insert that ignored them stood at 0 only until the next rebuild.
+ * [Fugue.insertAt] never puts one there. A left child of an element that has not arrived hangs there until it does. A rebuild reads those first, so an insert that ignored them stood at 0 only until the next rebuild.
  */
 class FugueInsertBeforeLeftChildrenOfHeadTest {
     private val a = ReplicaId("A")
 
     @Test
-    fun `replicas agree on an insert at 0 after compaction moved an element up`() {
+    fun `replicas agree on an insert at 0 before a child of a compacted or a missing element`() {
         val (one, insertA) = Fugue.empty<String>().insertAt(a, 0, "a")
         val (_, late) = one.insertAt(ReplicaId("B"), 0, "x")
         val delivered = VersionVector.of(mapOf(a to 1L))
-        val (compacted, compact) = checkNotNull(checkNotNull(one.removeAt(0)).first.compact(delivered, delivered, delivered))
+        val (compacted, compact) = checkNotNull(checkNotNull(one.removeAt(0)).first.compact(delivered))
         val before = compacted.apply(late)
+        val unparented = Fugue.empty<String>().apply(late)
         assertEquals(listOf("x"), before.toList())
 
         val oracle = before.insertOpViaRebuildOracle(a, 0, "n")
@@ -31,6 +31,12 @@ class FugueInsertBeforeLeftChildrenOfHeadTest {
             { assertEquals(listOf("n", "x"), mine.toList()) },
             { assertEquals(listOf("n", "x"), theirs.toList()) },
             { assertEquals(oracle, insertN) },
+            {
+                val (first, insert) = unparented.insertAt(a, 0, "n")
+                assertEquals(unparented.insertOpViaRebuildOracle(a, 0, "n"), insert)
+                assertEquals(listOf("n", "x"), first.toList())
+                assertEquals(listOf("n", "x", "a"), first.apply(insertA).toList(), "once the parent is here")
+            },
         )
     }
 

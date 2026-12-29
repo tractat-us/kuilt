@@ -102,35 +102,26 @@ public sealed interface RgaOp<out V> {
     }
 
     /**
-     * Records that the [positions] entries have been garbage-collected from the op-log.
+     * Records that the elements in [positions] have been garbage-collected from the op-log.
      *
-     * The map carries each compacted id's predecessor at GC time (`id → Insert.after`).
-     * [computeSequence] uses this to reattach surviving successors to the nearest surviving
-     * ancestor (positional reroot, #293) rather than to [RgaId.HEAD].
-     *
-     * The ids that are purged are [positions].keys. Merging two [Compact] ops via [Rga.piece]
-     * unions their [positions] maps — sound because a given id's `after` is fixed when its
-     * [Insert] was created, so two replicas always agree on the value.
+     * An element keeps its place and loses its value. Its place is its predecessor, as its [Insert] had it (`id →
+     * Insert.after`), and the list is still built from it. So no visible element moves, whether it named the
+     * compacted one before the compaction or arrives after it (#4750).
      *
      * Applying a [Compact] removes every [Insert] and [Remove] op whose id is in [positions].keys.
-     * Receiving the same [Compact] twice is idempotent.
+     * Receiving the same [Compact] twice is idempotent. An [Rga] keeps one [Compact], with all the places of those it
+     * was given: joining is sound because an element's predecessor is fixed when its [Insert] is made.
      *
-     * Every predecessor is lower than the id it is recorded for, as in the [Insert] it came from. So
-     * following them always ends: two that named each other would hang [Rga.toList] (#4722).
+     * Every predecessor is lower than the id it is recorded for, as in the [Insert] it came from. Two that named
+     * each other would hang from nothing, and so would all that follows them (#4722).
      *
      * @throws IllegalArgumentException if a predecessor is not lower than its id, or an id's [RgaId.seq]
      *   is below 1.
      */
     @Serializable
     public data class Compact(
-        /**
-         * Serialized in canonical key order (#1978): the map is built from a merge-ordered
-         * tombstone set, so two replicas at the same logical state hold `equal` [Compact] ops
-         * whose plain-map encodings differ. [RgaOpSerializer] — the wire path, via
-         * [Rga.wireSerializer] — applies the same [CanonicalMapSerializer]; the annotation covers
-         * the compiler-generated serializer a consumer reaches through `Compact.serializer()`.
-         */
-        @Serializable(with = CanonicalMapSerializer::class)
+        /** Written packed, and sorted, so that equal records have equal bytes (#1978). */
+        @Serializable(with = RgaPlacesSerializer::class)
         public val positions: Map<RgaId, RgaId>,
     ) : RgaOp<Nothing> {
         init {
@@ -155,8 +146,8 @@ internal data class RgaCache<V>(
     val maxSeqByReplica: Map<ReplicaId, Long>,
     val removed: Set<RgaId>,
     val contested: Set<RgaId>,
-    val compactedIds: Set<RgaId>,
-    val compactPositions: Map<RgaId, RgaId>,
+    /** The log's one [RgaOp.Compact], or `null` when nothing has been compacted. */
+    val compaction: RgaOp.Compact?,
     /**
      * The **full** materialized [Rga.sequence] — tombstones included — when this state's
      * producer could prove it without recomputing, else `null` (#2193).
@@ -191,8 +182,7 @@ internal data class RgaCache<V>(
             maxSeqByReplica = emptyMap(),
             removed = emptySet(),
             contested = emptySet(),
-            compactedIds = emptySet(),
-            compactPositions = emptyMap(),
+            compaction = null,
             // Not `emptyList()`: seeding it would thread from birth, and then every append on
             // the fill path would pay an O(N) list copy on a path that reads the sequence not
             // at all. Warmth arrives at the first eviction or the first read — see rule 2 above.
@@ -251,10 +241,9 @@ public class Rga<V> private constructor(
      * union) and (floor under elementwise max) is a join-semilattice, so the [Quilted]
      * laws hold by construction. Part of [equals] — it is state, not a cache.
      *
-     * **Accepted constraint: a floor's positional reroot degrades to [RgaId.HEAD].** An
-     * [RgaOp.Compact] records each dropped element's predecessor, so a survivor whose
-     * predecessor was GC'd re-attaches to that predecessor's own surviving ancestor
-     * (`computeSequence`'s #293 reroot). A floor records nothing — recording it would be the
+     * **Accepted constraint: what a floor drops loses its place.** An
+     * [RgaOp.Compact] records each dropped element's predecessor, so a survivor
+     * stays where it is (#4750). A floor records nothing — recording it would be the
      * per-element map, and therefore the Θ(elements ever) cost, this field exists to remove.
      * So a survivor whose predecessor was floored away re-roots to [RgaId.HEAD] instead, and
      * HEAD's child list is sorted by id **descending**: a high-lamport survivor can land ahead
@@ -295,9 +284,16 @@ public class Rga<V> private constructor(
      * purpose (#2223) — the two op-log CRDTs are meant to be interchangeable behind [OpLogCrdt],
      * so a consumer that swaps one for the other must not hit a wall here.
      */
-    public val compactedIds: Set<RgaId> by lazy {
-        cache?.compactedIds ?: computeCompactedIds()
-    }
+    public val compactedIds: Set<RgaId> get() = compactPositions.keys
+
+    /**
+     * The one [RgaOp.Compact] of this log, or `null` when nothing has been compacted. [ops] holds it too, and none with
+     * no places in it.
+     */
+    private val compaction: RgaOp.Compact? by lazy { if (cache != null) cache.compaction else compactionOf(ops) }
+
+    /** Where each compacted element stands: its predecessor. */
+    private val compactPositions: Map<RgaId, RgaId> get() = compaction?.positions.orEmpty()
 
     /**
      * The set of all [RgaId]s in [sequence] that are not visible: those that have been removed and not yet
@@ -344,20 +340,8 @@ public class Rga<V> private constructor(
     }
 
     /**
-     * Union of all [RgaOp.Compact] ops' [RgaOp.Compact.positions] maps in this log.
-     * Maps each compacted id to its [RgaOp.Insert.after] at GC time.
-     * Used by [computeSequence] to resolve orphaned elements to their nearest surviving ancestor.
-     * Honest records do not collide: a given id's [RgaOp.Insert.after] is fixed at insert time,
-     * so two [RgaOp.Compact] ops can carry the same key only with the same value. Of two that
-     * disagree the higher one counts ([mergePositions], #4743).
-     */
-    private val compactPositions: Map<RgaId, RgaId> by lazy {
-        cache?.compactPositions ?: computeCompactPositions()
-    }
-
-    /**
-     * The materialized sequence of all [RgaId]s in RGA order, including tombstones.
-     * Computed lazily and cached.
+     * The materialized sequence of all [RgaId]s in RGA order, including tombstones. An element that has been
+     * compacted has a place in that order still, but it is not in this list. Computed lazily and cached.
      *
      * Exposed for `WindowPolicy` (in :kuilt-quilter) implementations that need to
      * inspect the full ordered sequence (e.g. `WindowPolicy.byCount`).
@@ -422,10 +406,9 @@ public class Rga<V> private constructor(
      * `[base] + [minted]` when appending after [after] provably yields exactly that, else `null`.
      *
      * The guard is `after == base.last()` on the **full** sequence (or [RgaId.HEAD] when it is
-     * empty). Then [after] is a leaf — anything below it would follow it in the depth-first
-     * order — so each minted id joins an empty sibling list and the descending-id tiebreak never
-     * engages. Nothing pre-existing can move either: a freshly minted id is referenced by no
-     * `Insert.after` and by no [compactPositions] entry, so no orphan's reroot changes.
+     * empty). A freshly minted id is higher than every other, so it stands right after [after]. What stood there
+     * before are compacted elements, which are not in [base]. Nothing else can move either: no
+     * [RgaOp.Insert] and no [compactPositions] entry names a freshly minted id yet.
      *
      * The parentheses around the elvis are for the reader, not the compiler: Kotlin's `?:`
      * binds **tighter** than `!=` (the reverse of the C-family intuition), so dropping them
@@ -503,22 +486,19 @@ public class Rga<V> private constructor(
     public val size: Int get() = sequence.count { it !in tombstones }
 
     /**
-     * How many operations this log holds — Inserts, Removes and retained `Compact`s alike.
+     * How many operations this log holds: Inserts, Removes and the retained `Compact`.
      *
-     * A consumer that partitions the op-log across storage segments budgets in ops, and **in that
-     * budget** a `Compact` occupies one slot exactly as an `Insert` does. It is invisible to both
-     * [sequence] and [tombstones], so a `sequence.size + tombstones.size` estimate silently
-     * undercounts a segment that carries one.
+     * The `Compact` is invisible to both [sequence] and [tombstones], so a
+     * `sequence.size + tombstones.size` estimate undercounts a log that carries one.
      *
-     * The equality is one of *count*, not of cost: a `Compact` carries a `(RgaId -> RgaId)` pair
-     * per position it suppresses and no value at all, so on the wire or on disk it can be much
-     * smaller — or, having absorbed a whole window, much larger — than an `Insert` carrying one
-     * element. A consumer budgeting **bytes** must measure them; this count will mislead it.
+     * A log has **at most one**, however often it was compacted, and that one grows with every element it takes.
+     * So a consumer that partitions the op-log across storage segments cannot budget by this count alone. It has to count
+     * [compactedIds] too, at a few bytes each.
      */
     public val opCount: Int get() = ops.size
 
     /**
-     * How many [RgaOp.Compact] ops this log retains.
+     * How many [RgaOp.Compact] ops this log retains: one, or none if nothing was compacted.
      *
      * Public for the same storage-partitioning reason as [compactedIds], but answering the
      * converse question. A `Compact` is the only carrier of this class's "once compacted, always
@@ -527,12 +507,8 @@ public class Rga<V> private constructor(
      * drops the storage holding one silently revokes that guarantee, and a peer that never
      * received the compaction can re-admit the purged element on the next [piece]. A segment
      * holding a `Compact` therefore may never be dropped, however superseded its other ops are.
-     *
-     * Deliberately not `compactedIds.isNotEmpty()`: that projection is blind to a `Compact`
-     * carrying an empty positions map, and "may I delete this?" must not be decided by a
-     * predicate with a false-negative case.
      */
-    public val compactOpCount: Int get() = ops.count { it is RgaOp.Compact }
+    public val compactOpCount: Int get() = if (compaction == null) 0 else 1
 
     /**
      * Insert [value] immediately after the element with [after] id, minting a
@@ -575,8 +551,7 @@ public class Rga<V> private constructor(
             maxSeqByReplica = maxSeqByReplica + (replica to seq),
             removed = removed,
             contested = contested,
-            compactedIds = compactedIds,
-            compactPositions = compactPositions,
+            compaction = compaction,
             sequence = appendedSequence(base, after) { listOf(id) },
         )
         return Rga(newOps, newLamport, compactedBelow, newCache) to op
@@ -637,8 +612,7 @@ public class Rga<V> private constructor(
             maxSeqByReplica = maxSeqByReplica,
             removed = removed + id,
             contested = contested,
-            compactedIds = compactedIds,
-            compactPositions = compactPositions,
+            compaction = compaction,
             // The same list, not a copy: a Remove leaves `insertsById` untouched and
             // `computeSequence` reads nothing else, so the order is literally unchanged.
             // `visibleSequence()` above already forced the lazy, so this is where warmth
@@ -706,8 +680,7 @@ public class Rga<V> private constructor(
             maxSeqByReplica = maxSeqByReplica + (replica to seq),
             removed = removed,
             contested = contested,
-            compactedIds = compactedIds,
-            compactPositions = compactPositions,
+            compaction = compaction,
             sequence = appendedSequence(materializedSequence, after) { minted.map { it.id } },
         )
         return Rga(ops + minted, newLamport, compactedBelow, newCache) to minted
@@ -779,8 +752,7 @@ public class Rga<V> private constructor(
             maxSeqByReplica = if (raisesSeq) maxSeqByReplica + (replica to seq) else maxSeqByReplica,
             removed = removed,
             contested = contested,
-            compactedIds = compactedIds,
-            compactPositions = compactPositions,
+            compaction = compaction,
             // The same ops under the same floor, so the same order: a held one stays exact.
             sequence = materializedSequence,
         )
@@ -822,8 +794,7 @@ public class Rga<V> private constructor(
             maxSeqByReplica = maxSeqByReplica,
             removed = this.removed + removed,
             contested = contested,
-            compactedIds = compactedIds,
-            compactPositions = compactPositions,
+            compaction = compaction,
             // Same list, not a copy — `Remove`s leave `insertsById`, and therefore the order,
             // untouched. `visibleSequence()` above already forced the lazy, so this is free,
             // and it is the step that warms the chain for the appends that follow (#2193).
@@ -833,52 +804,30 @@ public class Rga<V> private constructor(
     }
 
     /**
-     * Garbage-collect tombstoned elements that are **causally stable** under the
-     * eviction-safe causal-stability barrier (ADR-003 addendum v3, #262).
+     * Garbage-collect the removed elements whose value every live peer has had.
      *
-     * A tombstoned element with dot `(r, sᵢ)` is purged iff **all** hold:
-     * 1. **Tombstoned, with its insert held** — a [RgaOp.Remove] may arrive before its insert, or
-     *    name one that never comes, and there is nothing to purge for it.
-     * 2. **Causally stable** — `sᵢ ≤ stableCut[r]`: every live peer has delivered it.
-     * 3. **Frontier-complete** — `∀x: delivered[x] ≥ frontierMax[x]`: this replica
-     *    has delivered every op below every known frontier, so condition 4 below is
-     *    *complete* (any concurrent `Insert(_, after=id)` that exists anywhere has
-     *    been delivered locally and is therefore visible to condition 4).
-     * 4. **No surviving local successor** — no surviving [RgaOp.Insert] has
-     *    `after == id`, preserving the structural-predecessor invariant.
+     * An element with dot `(r, seq)` goes if both hold:
+     * 1. **It is removed, and its insert is held.** A [RgaOp.Remove] may arrive before its insert, or
+     *    name one that never comes, and there is nothing to collect for it.
+     * 2. **It is causally stable:** `seq ≤ stableCut[r]`, so every live peer has delivered it.
      *
-     * Conditions 2 and 3 are the author-independent barrier the prior scalar
-     * watermark silently assumed: a concurrent `Insert(J, after=I)` minted by a
-     * *different* author cannot coexist with a [frontierMax] this replica has fully
-     * delivered. See the ADR for the by-construction safety argument against the
-     * #272 (author-independence) and #275 (eviction) probes.
+     * Only the value goes. The element keeps its place, so whatever hangs from it stays where it is,
+     * and so does an insert next to it that is still on its way, from a peer that is here or from one
+     * that left long ago (#4750). So nothing has to be known about writes that have not arrived.
      *
-     * @param stableCut `S` — elementwise **min** over all live peers' delivered VVs.
-     * @param frontierMax `F` — elementwise **max** of the live frontier and the
-     *   retained (evicted-peer) frontier; the set of dots known to *exist*.
-     * @param delivered this replica's own contiguous delivered VV.
+     * Returns the compacted [Rga] and a [RgaOp.Compact] delta to broadcast to peers, or `null` if no
+     * element qualifies. Peers that receive the [RgaOp.Compact] apply it via [apply] or absorb it
+     * through [piece]. Both strip the referenced ops from the log.
      *
-     * Returns the compacted [Rga] and a [RgaOp.Compact] delta to broadcast to
-     * peers, or `null` if no element qualifies (or condition 3 is not yet met).
-     *
-     * Peers that receive the [RgaOp.Compact] delta apply it via [apply] or absorb
-     * it through [piece] — both paths strip the referenced ops from the log.
+     * @param stableCut elementwise **min** over all live peers' delivered vectors, as
+     *   `Quilter.cutFrontier` publishes it. A cut above what a peer has delivered can cost that peer
+     *   a value that it never sees, but no order.
      */
-    public fun compact(
-        stableCut: VersionVector,
-        frontierMax: VersionVector,
-        delivered: VersionVector,
-    ): Pair<Rga<V>, RgaOp.Compact>? {
-        if (!delivered.dominates(frontierMax)) return null // condition 3 — frontier-complete
-        val predecessors = insertsById.values.mapTo(mutableSetOf()) { it.after }
-        val gcIds = removed
-            .filter { id -> id in insertsById && stableCut.contains(id.dot) && id !in predecessors } // (1) + (2) + (4)
-            .toSet()
+    public fun compact(stableCut: VersionVector): Pair<Rga<V>, RgaOp.Compact>? {
+        val gcIds = removed.filterTo(mutableSetOf()) { id -> id in insertsById && stableCut.contains(id.dot) } // (1) + (2)
         if (gcIds.isEmpty()) return null
-        val positions = gcIds.associateWith { id -> insertsById.getValue(id).after }
-        val compactOp = RgaOp.Compact(positions)
-        val newOps = purgeAndRecord(ops, gcIds, compactOp)
-        return withCompactCaches(newOps, gcIds, compactOp) to compactOp
+        val compactOp = RgaOp.Compact(positionsFor(gcIds))
+        return applyCompact(compactOp) to compactOp
     }
 
     /**
@@ -905,10 +854,10 @@ public class Rga<V> private constructor(
      * Drop [dropped] from this log — the **un-gated history-windowing** path (#254), not the
      * causal-stability barrier of [compact].
      *
-     * Windowing deliberately forgets position, so unlike [compact] it may drop a live element
-     * and needs no stability gate: reroot-to-HEAD keeps the retained window reachable, and a
-     * concurrent `Insert(J, after = dropped-I)` resurfaces at the window boundary rather than
-     * being orphaned.
+     * Unlike [compact] it may drop a live element
+     * and needs no stability gate: a survivor whose predecessor has no place left hangs from HEAD, so the
+     * retained window stays reachable, and a
+     * concurrent `Insert(J, after = dropped-I)` still finds a place rather than being orphaned.
      *
      * The drop is recorded in the cheapest sound form. This replica's **own** dots that form a
      * contiguous run up from `compactedBelow[self] + 1` fold into the floor — O(authors), and
@@ -925,12 +874,12 @@ public class Rga<V> private constructor(
      * single-author log is somehow safe — see [compactedBelow], where the reorder is shown to bite
      * within one author too.)
      *
-     * **The floor's positional reroot degrades to [RgaId.HEAD].** A floor writes no
+     * **What the floor drops loses its place.** A floor writes no
      * [RgaOp.Compact.positions], so a survivor whose predecessor this call floored away
-     * re-roots to HEAD rather than to that predecessor's surviving ancestor, and can overtake
+     * re-roots to HEAD, and can overtake
      * older HEAD-anchored records. That is a stated part of this contract, not a defect: see
      * [compactedBelow] for why it is accepted. Refusing to floor past a dot that still has a
-     * surviving successor — the barrier [compact] uses — would reclaim nothing at all under a
+     * surviving successor would reclaim nothing at all under a
      * drop-oldest window, which is the whole reason this entry point exists.
      *
      * **The floor is reported through [causalFloor], not [causalDots].** A raised floor purges its
@@ -939,8 +888,8 @@ public class Rga<V> private constructor(
      * dot is delivered if it is in [causalDots] **or** at-or-below [causalFloor]); reading only
      * the dots would stop the walk at the first swallowed seq, and since the floor is
      * downward-closed that seq is `1`, collapsing the author's frontier to `0` — a regression
-     * that, once gossiped, would leave [compact]'s condition 3 (`delivered.dominates(frontierMax)`)
-     * permanently unsatisfiable for that author. `Quilter` reads both (#2127); a consumer that
+     * that, once gossiped, would keep the stable cut at `0` for that author on every peer, so [compact]
+     * would never again collect anything of its. `Quilter` reads both (#2127); a consumer that
      * folds its own frontier must do the same.
      *
      * @return `(newState, delta)` — the delta is a minimal [Rga], wrapped as a [Patch] so it
@@ -1069,8 +1018,7 @@ public class Rga<V> private constructor(
         maxSeqByReplica = maxSeqByReplica.mergeMax(merged.entries),
         removed = removed.filterTo(mutableSetOf()) { !merged.contains(it.dot) },
         contested = contested.filterTo(mutableSetOf()) { !merged.contains(it.dot) },
-        compactedIds = compactedIds,
-        compactPositions = compactPositions,
+        compaction = compaction,
         // A floor both removes elements and re-roots their survivors to HEAD (see
         // [compactedBelow]), so nothing about the prior order survives. Recompute.
         sequence = null,
@@ -1092,8 +1040,9 @@ public class Rga<V> private constructor(
      * absorbed exactly once. Duplicate delivery is safe — set-union is idempotent.
      *
      * Applying a [RgaOp.Compact] strips the referenced [RgaOp.Insert] and
-     * [RgaOp.Remove] ops from the log. The [RgaOp.Compact] op itself is retained
-     * so that a later [piece] with a peer that hasn't compacted yet re-applies GC.
+     * [RgaOp.Remove] ops from the log. Its places are kept, joined into the log's one [RgaOp.Compact],
+     * so that a later [piece] with a peer that hasn't compacted yet re-applies GC. The clock counts the
+     * compacted ids, so a new element is later than each of them.
      *
      * An [RgaOp.Insert] or [RgaOp.Remove] whose id is already compacted is **not**
      * re-added — a late raw apply of a purged op must not resurrect it. This makes
@@ -1116,8 +1065,7 @@ public class Rga<V> private constructor(
             maxSeqByReplica = updateMaxSeq(maxSeqByReplica, op.id),
             removed = removed,
             contested = inserts.contested,
-            compactedIds = compactedIds,
-            compactPositions = compactPositions,
+            compaction = compaction,
             // Never threaded, even under [appendedSequence]'s guard. A remote op lands
             // anywhere, and — unlike a freshly minted local id — it can be the missing
             // predecessor an already-held orphan reroots through, moving elements the guard
@@ -1135,8 +1083,7 @@ public class Rga<V> private constructor(
             maxSeqByReplica = maxSeqByReplica,
             removed = removed + op.id,
             contested = contested,
-            compactedIds = compactedIds,
-            compactPositions = compactPositions,
+            compaction = compaction,
             // Correctness is [removeAt]'s — a `Remove` cannot reorder anything — but this path
             // never reads [sequence] today, so it propagates an already-present list and never
             // forces one: threading unconditionally would put a full `computeSequence()` on
@@ -1146,20 +1093,10 @@ public class Rga<V> private constructor(
         return Rga(newOps, lamport, compactedBelow, newCache)
     }
 
-    private fun applyCompact(op: RgaOp.Compact): Rga<V> {
-        val newOps = purgeAndRecord(ops, op.positions.keys, op)
-        return withCompactCaches(newOps, op.positions.keys, op)
-    }
-
-    /**
-     * Build a new [Rga] whose caches reflect a compact operation that purges [gcIds].
-     * Shared by [compact] (self-initiated) and [applyCompact] (remote-received).
-     */
-    private fun withCompactCaches(
-        newOps: Set<RgaOp<V>>,
-        gcIds: Set<RgaId>,
-        compactOp: RgaOp.Compact,
-    ): Rga<V> {
+    private fun applyCompact(compactOp: RgaOp.Compact): Rga<V> {
+        val joined = compaction.join(compactOp)
+        if (joined === compaction || joined == null) return this
+        val gcIds = compactOp.positions.keys
         val newCache = RgaCache(
             insertsById = insertsById - gcIds,
             // Folded through the engine, not passed through (#2173). A `Compact` records the
@@ -1175,14 +1112,17 @@ public class Rga<V> private constructor(
             maxSeqByReplica = engine<V>().foldMaxSeq(maxSeqByReplica, compactOp),
             removed = removed - gcIds,
             contested = contested - gcIds,
-            compactedIds = compactedIds + gcIds,
-            compactPositions = compactPositions.mergePositions(compactOp.positions),
-            // Compaction drops elements and reroots their survivors through
-            // [compactPositions], so the prior order does not survive it. Shared by the
-            // self-initiated [compact] and the remote [applyCompact] alike.
+            compaction = joined,
+            // A record can be the first this copy hears of an element, and then others can hang from it that
+            // had no place until now. So the prior order need not survive.
             sequence = null,
         )
-        return Rga(newOps, lamport, compactedBelow, newCache)
+        return Rga(
+            ops = engine<V>().compacted(ops, gcIds, joined),
+            lamport = maxOf(lamport, compactOp.positions.keys.maxOf { it.lamport }),
+            compactedBelow = compactedBelow,
+            cache = newCache,
+        )
     }
 
     /**
@@ -1278,8 +1218,8 @@ public class Rga<V> private constructor(
         val mergedFloor = compactedBelow.ceilWith(other.compactedBelow)
         val rawUnion = ops + other.ops
         val mergedLamport = maxOf(lamport, other.lamport)
-        val mergedCompactedIds = compactedIds + other.compactedIds
-        val mergedCompactPositions = compactPositions.mergePositions(other.compactPositions)
+        val mergedCompaction = compaction.join(other.compaction)
+        val mergedCompactedIds = mergedCompaction?.positions?.keys.orEmpty()
         // Fast path only when NOTHING is suppressed — an empty id-set with a non-empty
         // floor still has to filter, and vice versa.
         val suppresses = mergedCompactedIds.isNotEmpty() || mergedFloor.entries.isNotEmpty()
@@ -1305,14 +1245,13 @@ public class Rga<V> private constructor(
         // that is checked.
         val mergedMaxSeq = maxSeqByReplica.mergeMax(other.maxSeqByReplica)
         val mergedOps = if (!suppresses) rawUnion
-            else purgeBelow(purge(rawUnion, mergedCompactedIds), mergedFloor)
+            else purgeBelow(if (mergedCompaction == null) rawUnion else engine<V>().compacted(rawUnion, mergedCompactedIds, mergedCompaction), mergedFloor)
         val newCache = RgaCache(
             insertsById = mergedInsertsById,
             maxSeqByReplica = mergedMaxSeq,
             removed = mergedRemoved,
             contested = mergedContested,
-            compactedIds = mergedCompactedIds,
-            compactPositions = mergedCompactPositions,
+            compaction = mergedCompaction,
             // A union reorders arbitrarily — the other side's inserts interleave by id.
             sequence = null,
         )
@@ -1377,20 +1316,11 @@ public class Rga<V> private constructor(
     private fun computeMaxSeqByReplica(): Map<ReplicaId, Long> =
         engine<V>().maxSeqByReplica(ops).mergeMax(compactedBelow.entries)
 
-    /** Compute compactedIds from the op-log (fallback when no cache is provided). */
-    private fun computeCompactedIds(): Set<RgaId> =
-        ops.filterIsInstance<RgaOp.Compact>()
-            .flatMapTo(mutableSetOf()) { it.positions.keys }
-
     /** Compute removed from the op-log (fallback when no cache is provided). */
     private fun computeRemoved(): Set<RgaId> =
         ops.filterIsInstance<RgaOp.Remove<V>>()
             .mapTo(mutableSetOf()) { it.id }
             .apply { removeAll(compactedIds) }
-
-    /** Compute compactPositions from the op-log (fallback when no cache is provided). */
-    private fun computeCompactPositions(): Map<RgaId, RgaId> =
-        highestPositions(ops.filterIsInstance<RgaOp.Compact>().map { it.positions })
 
     /**
      * Materializes the sequence from the op-log using the classic RGA ordering:
@@ -1404,48 +1334,46 @@ public class Rga<V> private constructor(
      * This produces the canonical RGA sequence: deterministic across all replicas
      * that have seen the same op-log, regardless of insertion order.
      *
-     * **Positional reroot (#293) — [RgaOp.Compact] only.** An [RgaOp.Insert] whose `after` was
-     * removed *by a `Compact`* does not simply jump to [RgaId.HEAD]. Instead,
-     * [nearestPresentAncestor] chain-walks [compactPositions] — the union of all
-     * [RgaOp.Compact] `positions` maps — until it reaches either a present (non-compacted) id
-     * or [RgaId.HEAD]. This preserves the relative order of surviving elements: a successor of
-     * a GC'd element stays below the GC'd element's own surviving predecessor rather than
-     * floating to the top.
+     * **A compacted element is in the tree, and not in the result (#4750).** It hangs from its predecessor, and
+     * its successors from it, as if nothing had been thrown away. So compaction cannot change the order. Only those are
+     * looked up that an element of this log leads to: a compacted element with nothing after it places nothing.
      *
-     * The chain-walk ends: every entry in `positions` names a lower id than its own, because
-     * [RgaOp.Compact] refuses any other ([requireOlder]). It therefore reaches HEAD or a live
-     * element within at most O(compacted depth) steps.
+     * An element whose predecessor is nowhere here hangs from [RgaId.HEAD].
      *
-     * **A [compactedBelow] floor does not get this.** A floor records no positions — that map
-     * is the Θ(elements ever) cost the floor exists to eliminate — so [compactPositions] has no
-     * entry for a floored predecessor and the walk falls through to [RgaId.HEAD]. A survivor
-     * whose predecessor was floored away therefore **re-roots to HEAD**, not to the floored
-     * element's surviving ancestor. See [compactedBelow] for why that is accepted rather than
-     * fixed.
+     * **A [compactedBelow] floor keeps no places** — that map is the Θ(elements ever) cost the floor exists to
+     * eliminate. So a survivor whose predecessor was floored away **re-roots to HEAD**. See [compactedBelow] for why
+     * that is accepted rather than fixed.
      */
     private fun computeSequence(): List<RgaId> {
-        // Group each insert op by its effective predecessor: HEAD if `after` is HEAD or present,
-        // else chain-walk compactPositions to the nearest surviving ancestor (positional
-        // reroot, #293) — preserves relative order when GC removes an intermediate element.
-        val present = insertsById.keys
-        val positions = compactPositions
-        val childrenOf = insertsById.values
-            .groupBy(
-                keySelector = { ins ->
-                    val a = ins.after
-                    if (a == RgaId.HEAD || a in present) a else nearestPresentAncestor(a, RgaId.HEAD, present, positions)
-                },
-                valueTransform = { it.id },
-            )
-            .mapValues { (_, ids) -> ids.sortedDescending() }
-        val result = mutableListOf<RgaId>()
-        appendChildren(RgaId.HEAD, childrenOf, result)
+        val result = ArrayList<RgaId>(insertsById.size)
+        appendChildren(RgaId.HEAD, childrenByPredecessor(), result)
         return result
+    }
+
+    /** Every element of this log, and every compacted one that leads to one of them, by predecessor and highest id first. */
+    private fun childrenByPredecessor(): Map<RgaId, List<RgaId>> {
+        val places = compactPositions
+        val childrenOf = HashMap<RgaId, MutableList<RgaId>>()
+        val placed = HashSet<RgaId>()
+        for (insert in insertsById.values) {
+            var id = insert.id
+            var after = insert.after
+            while (true) {
+                val isCompacted = after in places
+                val predecessor = if (isCompacted || after in insertsById) after else RgaId.HEAD
+                childrenOf.getOrPut(predecessor) { mutableListOf() } += id
+                if (!isCompacted || !placed.add(after)) break
+                id = after
+                after = places.getValue(id)
+            }
+        }
+        childrenOf.values.forEach { it.sortDescending() }
+        return childrenOf
     }
 
     /**
      * Depth-first pre-order traversal of the RGA tree, appending children in
-     * descending-id order at each node (the concurrent-insert tiebreak).
+     * descending-id order at each node (the concurrent-insert tiebreak), but for the compacted ones.
      *
      * Iterative (explicit LIFO stack) rather than recursive so a degenerate
      * single-spine tree — a long append-only chain — cannot overflow the native
@@ -1463,7 +1391,7 @@ public class Rga<V> private constructor(
         for (i in roots.indices.reversed()) stack.addLast(roots[i])
         while (stack.isNotEmpty()) {
             val node = stack.removeLast()
-            result.add(node)
+            if (node in insertsById) result.add(node)
             val children = childrenOf[node].orEmpty()
             for (i in children.indices.reversed()) stack.addLast(children[i])
         }
@@ -1479,26 +1407,15 @@ public class Rga<V> private constructor(
     // never call this against a real, potentially-deep op-log.
 
     /**
-     * Test-only oracle for [computeSequence]: recomputes the same childrenOf
-     * grouping, then walks it with the pre-#1206 recursive
+     * Test-only oracle for [computeSequence]: takes the same [childrenByPredecessor],
+     * then walks it with the pre-#1206 recursive
      * [appendChildrenRecursiveOracle] instead of the production iterative
      * [appendChildren]. `internal` purely so a dual-track ordering test can
      * differentially verify the fix.
      */
     internal fun computeSequenceViaRecursiveOracle(): List<V> {
-        val present = insertsById.keys
-        val positions = compactPositions
-        val childrenOf = insertsById.values
-            .groupBy(
-                keySelector = { ins ->
-                    val a = ins.after
-                    if (a == RgaId.HEAD || a in present) a else nearestPresentAncestor(a, RgaId.HEAD, present, positions)
-                },
-                valueTransform = { it.id },
-            )
-            .mapValues { (_, ids) -> ids.sortedDescending() }
         val result = mutableListOf<RgaId>()
-        appendChildrenRecursiveOracle(RgaId.HEAD, childrenOf, result)
+        appendChildrenRecursiveOracle(RgaId.HEAD, childrenByPredecessor(), result)
         return result.map { insertsById.getValue(it).value }
     }
 
@@ -1508,7 +1425,7 @@ public class Rga<V> private constructor(
         result: MutableList<RgaId>,
     ) {
         for (child in childrenOf[parent].orEmpty()) {
-            result.add(child)
+            if (child in insertsById) result.add(child)
             appendChildrenRecursiveOracle(child, childrenOf, result)
         }
     }
@@ -1532,7 +1449,8 @@ public class Rga<V> private constructor(
          *
          * The ops are purged against [compactedBelow] on construction, so a decoded
          * blob whose op-set contradicts its own floor cannot present a resurrected
-         * element — the floor wins, exactly as it does on every other path.
+         * element — the floor wins, exactly as it does on every other path. In the same way the log's
+         * [RgaOp.Compact]s are joined into one, and win over the ops they name.
          *
          * **The floor is canonicalised through [VersionVector.of].** Its primary constructor
          * keeps a non-positive entry and kotlinx-serialization decodes through the constructor,
@@ -1546,17 +1464,20 @@ public class Rga<V> private constructor(
             compactedBelow: VersionVector = VersionVector.EMPTY,
         ): Rga<V> {
             val floor = VersionVector.of(compactedBelow.entries)
-            return Rga(purgeBelow(ops, floor), lamport, floor)
+            val compaction = compactionOf(ops)
+            val compacted = if (compaction == null) ops.filterTo(mutableSetOf()) { it !is RgaOp.Compact }
+                else engine<V>().compacted(ops, compaction.positions.keys, compaction)
+            return Rga(purgeBelow(compacted, floor), lamport, floor)
         }
 
         /**
          * A minimal state carrying only a compaction record, for propagation through [piece].
-         * The lamport is `0` deliberately: [piece] takes the elementwise max, so a delta can
-         * never drag a peer's clock backwards.
+         * Its lamport is the one it would decode to, so that a peer counts the same whether the delta was sent or merged
+         * in memory. [piece] takes the higher clock, so a delta can never drag a peer's backwards.
          */
         private fun <V> deltaOf(floor: VersionVector, compactOp: RgaOp.Compact?): Rga<V> {
             val ops: Set<RgaOp<V>> = if (compactOp == null) emptySet() else setOf(compactOp)
-            return Rga(ops, 0L, floor, null)
+            return Rga(ops, RgaSerializer.deriveLamport(ops, floor), floor, null)
         }
 
         /**
@@ -1586,8 +1507,7 @@ public class Rga<V> private constructor(
          *
          * Usage:
          * ```kotlin
-         * val msgSer = QuiltMessage.serializer(Rga.wireSerializer(serializer<String>()))
-         * val replicator = Quilter(..., messageSerializer = msgSer)
+         * val replicator = Quilter(..., stateSerializer = Rga.wireSerializer(serializer<String>()))
          * ```
          *
          * @param vSerializer the [kotlinx.serialization.KSerializer] for element type [V].
@@ -1630,22 +1550,20 @@ public class Rga<V> private constructor(
             dotOf = { it.dot },
         )
 
-        /**
-         * Strip Insert and Remove ops for all [gcIds] from [ops], merging the
-         * [compactOp] in. The Compact op itself is retained.
-         */
-        internal fun <V> purgeAndRecord(
-            ops: Set<RgaOp<V>>,
-            gcIds: Set<RgaId>,
-            compactOp: RgaOp.Compact,
-        ): Set<RgaOp<V>> = engine<V>().purgeAndRecord(ops, gcIds, compactOp)
+        /** All the [RgaOp.Compact]s in [ops] as one, or `null` when they hold no places. */
+        private fun compactionOf(ops: Set<RgaOp<*>>): RgaOp.Compact? {
+            val records = ops.filterIsInstance<RgaOp.Compact>().filter { it.positions.isNotEmpty() }
+            if (records.size < 2) return records.singleOrNull()
+            return RgaOp.Compact(joinPlaces(records.map { it.positions }, naturalOrder()))
+        }
 
-        /**
-         * Remove all [RgaOp.Insert] and [RgaOp.Remove] ops whose id is in [gcIds].
-         * [RgaOp.Compact] ops are left intact.
-         */
-        internal fun <V> purge(ops: Set<RgaOp<V>>, gcIds: Set<RgaId>): Set<RgaOp<V>> =
-            engine<V>().purge(ops, gcIds)
+        /** The places of both, or `null` when there are none. The same instance when the other adds nothing. */
+        private fun RgaOp.Compact?.join(other: RgaOp.Compact?): RgaOp.Compact? {
+            if (other == null || other.positions.isEmpty()) return this
+            if (this == null) return other
+            val joined = positions.joinPlaces(other.positions, naturalOrder())
+            return if (joined === positions) this else if (joined === other.positions) other else RgaOp.Compact(joined)
+        }
 
         /** Update [map] with a single new [id], returning a new map only if the seq is higher. */
         private fun updateMaxSeq(map: Map<ReplicaId, Long>, id: RgaId): Map<ReplicaId, Long> {

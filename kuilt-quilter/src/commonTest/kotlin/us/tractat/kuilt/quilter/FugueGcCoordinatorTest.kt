@@ -1,12 +1,7 @@
 /**
- * Unit tests for [FugueGcCoordinator] against the eviction-safe causal-stability barrier
- * (ADR-003 addendum v3, #262).
- *
- * Mirrors [RgaGcCoordinatorTest] exactly, substituting [Fugue] for [Rga].
- *
- * The coordinator consumes a [CutFrontier] (`stableCut` + `frontierMax`) and this replica's
- * contiguous `delivered` VV, exactly as [Quilter] publishes them. These tests drive
- * those two flows directly as [MutableStateFlow]s — no real replicator, no seq bridge.
+ * Unit tests for [FugueGcCoordinator]. They drive the [CutFrontier] that [Quilter] publishes as a
+ * [MutableStateFlow], with no real replicator.
+ * Mirrors [RgaGcCoordinatorTest].
  *
  * All tests use [UnconfinedTestDispatcher] so coroutine launches are eager.
  */
@@ -51,12 +46,10 @@ class FugueGcCoordinatorTest {
     fun doesNotFireAtEmptyCut() = runTest(UnconfinedTestDispatcher()) {
         val sink = FuguePatchSink(Fugue.empty<String>())
         val cut = MutableStateFlow(CutFrontier.EMPTY)
-        val delivered = MutableStateFlow(VersionVector.EMPTY)
 
         FugueGcCoordinator(
             state = sink.stateFlow,
             cutFrontier = cut,
-            delivered = delivered,
             applyCompaction = sink::apply,
             scope = backgroundScope,
         )
@@ -71,45 +64,38 @@ class FugueGcCoordinatorTest {
         val sink = FuguePatchSink(state0)
         val seqA = op.id.seq
         val cut = MutableStateFlow(CutFrontier.EMPTY)
-        val delivered = MutableStateFlow(VersionVector.EMPTY)
 
         FugueGcCoordinator(
             state = sink.stateFlow,
             cutFrontier = cut,
-            delivered = delivered,
             applyCompaction = sink::apply,
             scope = backgroundScope,
         )
 
-        delivered.value = vv(alice to seqA)
         cut.value = CutFrontier(stableCut = vv(alice to seqA), frontierMax = vv(alice to seqA))
         testScheduler.advanceUntilIdle()
 
         assertEquals(0, sink.patches.size, "no tombstones → no compaction patch")
     }
 
-    // ---- basic compaction: fires when frontier-complete AND stableCut covers the tombstone ----
+    // ---- basic compaction: fires when stableCut covers the tombstone ----
 
     @Test
-    fun firesCompactionWhenFrontierCompleteAndStableCovers() = runTest(UnconfinedTestDispatcher()) {
+    fun firesCompactionWhenStableCovers() = runTest(UnconfinedTestDispatcher()) {
         val (s0, opA) = Fugue.empty<String>().insertAt(alice, 0, "a")
         val (s1, _) = s0.removeAt(0)!!  // tombstone "a"
         val seqA = opA.id.seq
 
         val sink = FuguePatchSink(s1)
         val cut = MutableStateFlow(CutFrontier.EMPTY)
-        val delivered = MutableStateFlow(VersionVector.EMPTY)
 
         FugueGcCoordinator(
             state = sink.stateFlow,
             cutFrontier = cut,
-            delivered = delivered,
             applyCompaction = sink::apply,
             scope = backgroundScope,
         )
 
-        // delivered dominates frontierMax (frontier-complete) AND stableCut covers (alice, seqA).
-        delivered.value = vv(alice to seqA)
         cut.value = CutFrontier(stableCut = vv(alice to seqA), frontierMax = vv(alice to seqA))
         testScheduler.advanceUntilIdle()
 
@@ -128,7 +114,6 @@ class FugueGcCoordinatorTest {
         FugueGcCoordinator(
             state = sink.stateFlow,
             cutFrontier = MutableStateFlow(CutFrontier(stableCut = stable, frontierMax = stable)),
-            delivered = MutableStateFlow(stable),
             applyCompaction = sink::apply,
             scope = backgroundScope,
         )
@@ -142,44 +127,40 @@ class FugueGcCoordinatorTest {
         assertEquals(1, sink.patches.size, "clean-up still runs after it")
     }
 
-    // ---- the key diagnostic: refuses when frontier-incomplete ----
+    // ---- a write that has not arrived ----
 
     @Test
-    fun refusesWhenFrontierIncomplete() = runTest(UnconfinedTestDispatcher()) {
-        // A tombstoned "I" is stable, but Carol's frontier witnesses a dot (carol, 1) alice has NOT
-        // delivered — frontierMax includes it, delivered does not dominate → GC refused (#275).
+    fun collectsWhileAWriteIsOnItsWay() = runTest(UnconfinedTestDispatcher()) {
+        // Carol has told of a write that is not here. "I" keeps its place, so that write stands right when it comes (#4829).
         val (s0, opI) = Fugue.empty<String>().insertAt(alice, 0, "I")
         val (s1, _) = s0.removeAt(0)!!
         val seqI = opI.id.seq
 
         val sink = FuguePatchSink(s1)
         val cut = MutableStateFlow(CutFrontier.EMPTY)
-        val delivered = MutableStateFlow(VersionVector.EMPTY)
 
         FugueGcCoordinator(
             state = sink.stateFlow,
             cutFrontier = cut,
-            delivered = delivered,
             applyCompaction = sink::apply,
             scope = backgroundScope,
         )
 
-        delivered.value = vv(alice to seqI, carol to 0L) // alice has not delivered carol's dot
         cut.value = CutFrontier(
             stableCut = vv(alice to seqI),
             frontierMax = vv(alice to seqI, carol to 1L), // known-but-undelivered (carol, 1)
         )
         testScheduler.advanceUntilIdle()
 
-        assertEquals(0, sink.patches.size, "frontier-incomplete → GC refused (known-but-undelivered dot)")
+        assertEquals(1, sink.patches.size, "nothing waits for carol's write")
     }
 
-    // ---- loop-until-stable: chain GC ----
+    // ---- chain GC ----
 
     @Test
-    fun loopsUntilStableForChainedTombstones() = runTest(UnconfinedTestDispatcher()) {
+    fun collectsAChainOfTombstonesInOnePass() = runTest(UnconfinedTestDispatcher()) {
         // Insert "a", "b" after "a" (b is tree-child of a), remove both.
-        // First pass GCs "b" (no surviving tree child of b), then second pass GCs "a".
+        // "a" goes although "b" hangs from it, so both go together.
         val (s0, opA) = Fugue.empty<String>().insertAt(alice, 0, "a")
         val (s1, opB) = s0.insertAt(alice, 1, "b")
         val (s2, _) = s1.removeAt(1)!!  // remove "b"
@@ -188,23 +169,20 @@ class FugueGcCoordinatorTest {
 
         val sink = FuguePatchSink(s3)
         val cut = MutableStateFlow(CutFrontier.EMPTY)
-        val delivered = MutableStateFlow(VersionVector.EMPTY)
 
         FugueGcCoordinator(
             state = sink.stateFlow,
             cutFrontier = cut,
-            delivered = delivered,
             applyCompaction = sink::apply,
             scope = backgroundScope,
         )
 
-        delivered.value = vv(alice to seqB)
         cut.value = CutFrontier(stableCut = vv(alice to seqB), frontierMax = vv(alice to seqB))
         testScheduler.advanceUntilIdle()
 
         val finalState = sink.stateFlow.value
         assertEquals(emptyList<String>(), finalState.toList())
-        assertTrue(sink.patches.size >= 1, "expected at least 1 compaction pass")
+        assertEquals(1, sink.patches.size, "one pass takes the whole chain")
     }
 
     // ---- compaction patch bridges correctly ----
@@ -217,17 +195,14 @@ class FugueGcCoordinatorTest {
 
         val sink = FuguePatchSink(s1)
         val cut = MutableStateFlow(CutFrontier.EMPTY)
-        val delivered = MutableStateFlow(VersionVector.EMPTY)
 
         FugueGcCoordinator(
             state = sink.stateFlow,
             cutFrontier = cut,
-            delivered = delivered,
             applyCompaction = sink::apply,
             scope = backgroundScope,
         )
 
-        delivered.value = vv(alice to seqA)
         cut.value = CutFrontier(stableCut = vv(alice to seqA), frontierMax = vv(alice to seqA))
         testScheduler.advanceUntilIdle()
 

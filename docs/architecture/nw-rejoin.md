@@ -117,6 +117,10 @@ the tests of a peer that starts again in `NwDeadLinkChoiceTest` are the evidence
   favours the refused link, that costs one round.
 - **Not covered: a dead link that both ends hold.** If a link dies while both ends have it as their live one, and
   neither writes on it, neither drops the other and nobody dials. That was so before too. Only a write finds it.
+- **If an end dials all the same, the ranks are equal,** and the dead link may win the nonce, time and again. `NwLoom` does so in one case, and once: a phone
+  that was only dialled does not know the other's endpoint yet, and dials it although it lists the peer. **On the shared mesh an end that dials a peer it
+  still lists says that it doubts the old link** (`Mesh.addLink`, `redialOf`), so that the new link wins. `:kuilt-nw` has it once it is on that mesh.
+  [`nw-send.md`](nw-send.md#4572-step-5-kuilt-nw-moves-onto-the-shared-mesh) has the rule and what it costs.
 
 **It also ended one of two wrong orders.** When only the sender had dropped the peer, the receiver used to keep the
 dead link and drain the new one, so newer frames came first. Now it moves, and holds the new link's frames for the
@@ -222,8 +226,8 @@ draw when the pair formed, so its nonce tends to be small. One in the lowest ten
 
 ### The rest of the hello, for #4546 and #4481
 
-> **Changed 2026-12-27 (#4572):** [`link-layer.md`](link-layer.md) moves the count and the nonce into a second frame, for every
-> mesh, and folds the echo into it. Every other mesh is built that way, and `:kuilt-nw` is still to move. It says why option B's reason for rejection, under *Settled*, no longer holds.
+> **Changed 2026-12-27 (#4572):** [`link-layer.md`](link-layer.md) moves the choice into a second frame, for every
+> mesh. There an end says how it stands with the one peer that it has reached, so the count and the echo go. Every other mesh is built that way, and `:kuilt-nw` is still to move. It says why option B's reason for rejection, under *Settled*, no longer holds.
 
 Two more proposals change `NwHello`. With both it would read, in this order:
 

@@ -28,7 +28,7 @@ abstract fun interface us.tractat.kuilt.quilter/WindowPolicy { // us.tractat.kui
 }
 
 final class <#A: kotlin/Any?> us.tractat.kuilt.quilter/FugueGcCoordinator : us.tractat.kuilt.core/ScopedCloseable { // us.tractat.kuilt.quilter/FugueGcCoordinator|null[0]
-    constructor <init>(kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.crdt/Fugue<#A>>, kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.quilter/CutFrontier>, kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.crdt/VersionVector>, kotlin/Function1<us.tractat.kuilt.crdt/Patch<us.tractat.kuilt.crdt/Fugue<#A>>, kotlin/Unit>, kotlinx.coroutines/CoroutineScope) // us.tractat.kuilt.quilter/FugueGcCoordinator.<init>|<init>(kotlinx.coroutines.flow.StateFlow<us.tractat.kuilt.crdt.Fugue<1:0>>;kotlinx.coroutines.flow.StateFlow<us.tractat.kuilt.quilter.CutFrontier>;kotlinx.coroutines.flow.StateFlow<us.tractat.kuilt.crdt.VersionVector>;kotlin.Function1<us.tractat.kuilt.crdt.Patch<us.tractat.kuilt.crdt.Fugue<1:0>>,kotlin.Unit>;kotlinx.coroutines.CoroutineScope){}[0]
+    constructor <init>(kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.crdt/Fugue<#A>>, kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.quilter/CutFrontier>, kotlin/Function1<us.tractat.kuilt.crdt/Patch<us.tractat.kuilt.crdt/Fugue<#A>>, kotlin/Unit>, kotlinx.coroutines/CoroutineScope) // us.tractat.kuilt.quilter/FugueGcCoordinator.<init>|<init>(kotlinx.coroutines.flow.StateFlow<us.tractat.kuilt.crdt.Fugue<1:0>>;kotlinx.coroutines.flow.StateFlow<us.tractat.kuilt.quilter.CutFrontier>;kotlin.Function1<us.tractat.kuilt.crdt.Patch<us.tractat.kuilt.crdt.Fugue<1:0>>,kotlin.Unit>;kotlinx.coroutines.CoroutineScope){}[0]
 }
 
 final class <#A: kotlin/Any?> us.tractat.kuilt.quilter/MovableTreeGcCoordinator : us.tractat.kuilt.core/ScopedCloseable { // us.tractat.kuilt.quilter/MovableTreeGcCoordinator|null[0]
@@ -36,11 +36,11 @@ final class <#A: kotlin/Any?> us.tractat.kuilt.quilter/MovableTreeGcCoordinator 
 }
 
 final class <#A: kotlin/Any?> us.tractat.kuilt.quilter/RgaGcCoordinator : us.tractat.kuilt.core/ScopedCloseable { // us.tractat.kuilt.quilter/RgaGcCoordinator|null[0]
-    constructor <init>(kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.crdt/Rga<#A>>, kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.quilter/CutFrontier>, kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.crdt/VersionVector>, kotlin/Function1<us.tractat.kuilt.crdt/Patch<us.tractat.kuilt.crdt/Rga<#A>>, kotlin/Unit>, us.tractat.kuilt.quilter/WindowPolicy = ..., kotlinx.coroutines/CoroutineScope) // us.tractat.kuilt.quilter/RgaGcCoordinator.<init>|<init>(kotlinx.coroutines.flow.StateFlow<us.tractat.kuilt.crdt.Rga<1:0>>;kotlinx.coroutines.flow.StateFlow<us.tractat.kuilt.quilter.CutFrontier>;kotlinx.coroutines.flow.StateFlow<us.tractat.kuilt.crdt.VersionVector>;kotlin.Function1<us.tractat.kuilt.crdt.Patch<us.tractat.kuilt.crdt.Rga<1:0>>,kotlin.Unit>;us.tractat.kuilt.quilter.WindowPolicy;kotlinx.coroutines.CoroutineScope){}[0]
+    constructor <init>(kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.crdt/Rga<#A>>, kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.quilter/CutFrontier>, kotlin/Function1<us.tractat.kuilt.crdt/Patch<us.tractat.kuilt.crdt/Rga<#A>>, kotlin/Unit>, us.tractat.kuilt.quilter/WindowPolicy = ..., kotlinx.coroutines/CoroutineScope) // us.tractat.kuilt.quilter/RgaGcCoordinator.<init>|<init>(kotlinx.coroutines.flow.StateFlow<us.tractat.kuilt.crdt.Rga<1:0>>;kotlinx.coroutines.flow.StateFlow<us.tractat.kuilt.quilter.CutFrontier>;kotlin.Function1<us.tractat.kuilt.crdt.Patch<us.tractat.kuilt.crdt.Rga<1:0>>,kotlin.Unit>;us.tractat.kuilt.quilter.WindowPolicy;kotlinx.coroutines.CoroutineScope){}[0]
 }
 
 final class <#A: us.tractat.kuilt.crdt/Quilted<#A>> us.tractat.kuilt.quilter/Quilter : us.tractat.kuilt.core/ScopedCloseable { // us.tractat.kuilt.quilter/Quilter|null[0]
-    constructor <init>(us.tractat.kuilt.crdt/ReplicaId, us.tractat.kuilt.core/Seam, #A, kotlinx.serialization/KSerializer<us.tractat.kuilt.quilter/QuiltMessage<#A>>, kotlinx.coroutines/CoroutineScope, us.tractat.kuilt.quilter/QuilterConfig = ..., us.tractat.kuilt.quilter/MonotonicMillis = ..., kotlinx.serialization/BinaryFormat = ..., kotlin/Function1<kotlin.collections/Set<us.tractat.kuilt.core/PeerId>, kotlin.collections/Set<us.tractat.kuilt.core/PeerId>> = ..., kotlin.random/Random = ...) // us.tractat.kuilt.quilter/Quilter.<init>|<init>(us.tractat.kuilt.crdt.ReplicaId;us.tractat.kuilt.core.Seam;1:0;kotlinx.serialization.KSerializer<us.tractat.kuilt.quilter.QuiltMessage<1:0>>;kotlinx.coroutines.CoroutineScope;us.tractat.kuilt.quilter.QuilterConfig;us.tractat.kuilt.quilter.MonotonicMillis;kotlinx.serialization.BinaryFormat;kotlin.Function1<kotlin.collections.Set<us.tractat.kuilt.core.PeerId>,kotlin.collections.Set<us.tractat.kuilt.core.PeerId>>;kotlin.random.Random){}[0]
+    constructor <init>(us.tractat.kuilt.crdt/ReplicaId, us.tractat.kuilt.core/Seam, #A, kotlinx.serialization/KSerializer<#A>, kotlinx.coroutines/CoroutineScope, us.tractat.kuilt.quilter/QuilterConfig = ..., us.tractat.kuilt.quilter/MonotonicMillis = ..., kotlinx.serialization/BinaryFormat = ..., kotlin/Function1<kotlin.collections/Set<us.tractat.kuilt.core/PeerId>, kotlin.collections/Set<us.tractat.kuilt.core/PeerId>> = ..., kotlin.random/Random = ...) // us.tractat.kuilt.quilter/Quilter.<init>|<init>(us.tractat.kuilt.crdt.ReplicaId;us.tractat.kuilt.core.Seam;1:0;kotlinx.serialization.KSerializer<1:0>;kotlinx.coroutines.CoroutineScope;us.tractat.kuilt.quilter.QuilterConfig;us.tractat.kuilt.quilter.MonotonicMillis;kotlinx.serialization.BinaryFormat;kotlin.Function1<kotlin.collections.Set<us.tractat.kuilt.core.PeerId>,kotlin.collections.Set<us.tractat.kuilt.core.PeerId>>;kotlin.random.Random){}[0]
 
     final val current // us.tractat.kuilt.quilter/Quilter.current|{}current[0]
         final fun <get-current>(): #A // us.tractat.kuilt.quilter/Quilter.current.<get-current>|<get-current>(){}[0]
@@ -48,6 +48,8 @@ final class <#A: us.tractat.kuilt.crdt/Quilted<#A>> us.tractat.kuilt.quilter/Qui
         final fun <get-cutFrontier>(): kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.quilter/CutFrontier> // us.tractat.kuilt.quilter/Quilter.cutFrontier.<get-cutFrontier>|<get-cutFrontier>(){}[0]
     final val deliveredLocal // us.tractat.kuilt.quilter/Quilter.deliveredLocal|{}deliveredLocal[0]
         final fun <get-deliveredLocal>(): kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.crdt/VersionVector> // us.tractat.kuilt.quilter/Quilter.deliveredLocal.<get-deliveredLocal>|<get-deliveredLocal>(){}[0]
+    final val peersAhead // us.tractat.kuilt.quilter/Quilter.peersAhead|{}peersAhead[0]
+        final fun <get-peersAhead>(): kotlinx.coroutines.flow/StateFlow<kotlin.collections/Set<us.tractat.kuilt.core/PeerId>> // us.tractat.kuilt.quilter/Quilter.peersAhead.<get-peersAhead>|<get-peersAhead>(){}[0]
     final val replica // us.tractat.kuilt.quilter/Quilter.replica|{}replica[0]
         final fun <get-replica>(): us.tractat.kuilt.crdt/ReplicaId // us.tractat.kuilt.quilter/Quilter.replica.<get-replica>|<get-replica>(){}[0]
     final val state // us.tractat.kuilt.quilter/Quilter.state|{}state[0]
@@ -177,297 +179,13 @@ final class us.tractat.kuilt.quilter/QuilterConfig { // us.tractat.kuilt.quilter
     final fun toString(): kotlin/String // us.tractat.kuilt.quilter/QuilterConfig.toString|toString(){}[0]
 }
 
-sealed class <#A: kotlin/Any?> us.tractat.kuilt.quilter/QuiltMessage { // us.tractat.kuilt.quilter/QuiltMessage|null[0]
-    final class <#A1: kotlin/Any?> Ack : us.tractat.kuilt.quilter/QuiltMessage<#A1> { // us.tractat.kuilt.quilter/QuiltMessage.Ack|null[0]
-        constructor <init>(us.tractat.kuilt.crdt/ReplicaId, us.tractat.kuilt.crdt/ReplicaId, kotlin/Long) // us.tractat.kuilt.quilter/QuiltMessage.Ack.<init>|<init>(us.tractat.kuilt.crdt.ReplicaId;us.tractat.kuilt.crdt.ReplicaId;kotlin.Long){}[0]
+final class us.tractat.kuilt.quilter/WriteTooLarge : kotlin/IllegalArgumentException { // us.tractat.kuilt.quilter/WriteTooLarge|null[0]
+    constructor <init>(kotlin/Int, kotlin/Int) // us.tractat.kuilt.quilter/WriteTooLarge.<init>|<init>(kotlin.Int;kotlin.Int){}[0]
 
-        final val acker // us.tractat.kuilt.quilter/QuiltMessage.Ack.acker|{}acker[0]
-            final fun <get-acker>(): us.tractat.kuilt.crdt/ReplicaId // us.tractat.kuilt.quilter/QuiltMessage.Ack.acker.<get-acker>|<get-acker>(){}[0]
-        final val sender // us.tractat.kuilt.quilter/QuiltMessage.Ack.sender|{}sender[0]
-            final fun <get-sender>(): us.tractat.kuilt.crdt/ReplicaId // us.tractat.kuilt.quilter/QuiltMessage.Ack.sender.<get-sender>|<get-sender>(){}[0]
-        final val seq // us.tractat.kuilt.quilter/QuiltMessage.Ack.seq|{}seq[0]
-            final fun <get-seq>(): kotlin/Long // us.tractat.kuilt.quilter/QuiltMessage.Ack.seq.<get-seq>|<get-seq>(){}[0]
-
-        final class <#A2: kotlin/Any?> $serializer : kotlinx.serialization.internal/GeneratedSerializer<us.tractat.kuilt.quilter/QuiltMessage.Ack<#A2>> { // us.tractat.kuilt.quilter/QuiltMessage.Ack.$serializer|null[0]
-            constructor <init>(kotlinx.serialization/KSerializer<#A2>) // us.tractat.kuilt.quilter/QuiltMessage.Ack.$serializer.<init>|<init>(kotlinx.serialization.KSerializer<1:0>){}[0]
-
-            final val descriptor // us.tractat.kuilt.quilter/QuiltMessage.Ack.$serializer.descriptor|{}descriptor[0]
-                final fun <get-descriptor>(): kotlinx.serialization.descriptors/SerialDescriptor // us.tractat.kuilt.quilter/QuiltMessage.Ack.$serializer.descriptor.<get-descriptor>|<get-descriptor>(){}[0]
-            final val typeSerial0 // us.tractat.kuilt.quilter/QuiltMessage.Ack.$serializer.typeSerial0|{}typeSerial0[0]
-
-            final fun childSerializers(): kotlin/Array<kotlinx.serialization/KSerializer<*>> // us.tractat.kuilt.quilter/QuiltMessage.Ack.$serializer.childSerializers|childSerializers(){}[0]
-            final fun deserialize(kotlinx.serialization.encoding/Decoder): us.tractat.kuilt.quilter/QuiltMessage.Ack<#A2> // us.tractat.kuilt.quilter/QuiltMessage.Ack.$serializer.deserialize|deserialize(kotlinx.serialization.encoding.Decoder){}[0]
-            final fun serialize(kotlinx.serialization.encoding/Encoder, us.tractat.kuilt.quilter/QuiltMessage.Ack<#A2>) // us.tractat.kuilt.quilter/QuiltMessage.Ack.$serializer.serialize|serialize(kotlinx.serialization.encoding.Encoder;us.tractat.kuilt.quilter.QuiltMessage.Ack<1:0>){}[0]
-            final fun typeParametersSerializers(): kotlin/Array<kotlinx.serialization/KSerializer<*>> // us.tractat.kuilt.quilter/QuiltMessage.Ack.$serializer.typeParametersSerializers|typeParametersSerializers(){}[0]
-        }
-
-        final object Companion : kotlinx.serialization.internal/SerializerFactory { // us.tractat.kuilt.quilter/QuiltMessage.Ack.Companion|null[0]
-            final val $cachedDescriptor // us.tractat.kuilt.quilter/QuiltMessage.Ack.Companion.$cachedDescriptor|{}$cachedDescriptor[0]
-                final fun <get-$cachedDescriptor>(): kotlinx.serialization.descriptors/SerialDescriptor // us.tractat.kuilt.quilter/QuiltMessage.Ack.Companion.$cachedDescriptor.<get-$cachedDescriptor>|<get-$cachedDescriptor>(){}[0]
-
-            final fun <#A3: kotlin/Any?> serializer(kotlinx.serialization/KSerializer<#A3>): kotlinx.serialization/KSerializer<us.tractat.kuilt.quilter/QuiltMessage.Ack<#A3>> // us.tractat.kuilt.quilter/QuiltMessage.Ack.Companion.serializer|serializer(kotlinx.serialization.KSerializer<0:0>){0§<kotlin.Any?>}[0]
-            final fun serializer(kotlin/Array<out kotlinx.serialization/KSerializer<*>>...): kotlinx.serialization/KSerializer<*> // us.tractat.kuilt.quilter/QuiltMessage.Ack.Companion.serializer|serializer(kotlin.Array<out|kotlinx.serialization.KSerializer<*>>...){}[0]
-        }
-    }
-
-    final class <#A1: kotlin/Any?> Delivered : us.tractat.kuilt.quilter/QuiltMessage<#A1> { // us.tractat.kuilt.quilter/QuiltMessage.Delivered|null[0]
-        constructor <init>(us.tractat.kuilt.crdt/ReplicaId, us.tractat.kuilt.crdt/VersionVector) // us.tractat.kuilt.quilter/QuiltMessage.Delivered.<init>|<init>(us.tractat.kuilt.crdt.ReplicaId;us.tractat.kuilt.crdt.VersionVector){}[0]
-
-        final val sender // us.tractat.kuilt.quilter/QuiltMessage.Delivered.sender|{}sender[0]
-            final fun <get-sender>(): us.tractat.kuilt.crdt/ReplicaId // us.tractat.kuilt.quilter/QuiltMessage.Delivered.sender.<get-sender>|<get-sender>(){}[0]
-        final val vector // us.tractat.kuilt.quilter/QuiltMessage.Delivered.vector|{}vector[0]
-            final fun <get-vector>(): us.tractat.kuilt.crdt/VersionVector // us.tractat.kuilt.quilter/QuiltMessage.Delivered.vector.<get-vector>|<get-vector>(){}[0]
-
-        final class <#A2: kotlin/Any?> $serializer : kotlinx.serialization.internal/GeneratedSerializer<us.tractat.kuilt.quilter/QuiltMessage.Delivered<#A2>> { // us.tractat.kuilt.quilter/QuiltMessage.Delivered.$serializer|null[0]
-            constructor <init>(kotlinx.serialization/KSerializer<#A2>) // us.tractat.kuilt.quilter/QuiltMessage.Delivered.$serializer.<init>|<init>(kotlinx.serialization.KSerializer<1:0>){}[0]
-
-            final val descriptor // us.tractat.kuilt.quilter/QuiltMessage.Delivered.$serializer.descriptor|{}descriptor[0]
-                final fun <get-descriptor>(): kotlinx.serialization.descriptors/SerialDescriptor // us.tractat.kuilt.quilter/QuiltMessage.Delivered.$serializer.descriptor.<get-descriptor>|<get-descriptor>(){}[0]
-            final val typeSerial0 // us.tractat.kuilt.quilter/QuiltMessage.Delivered.$serializer.typeSerial0|{}typeSerial0[0]
-
-            final fun childSerializers(): kotlin/Array<kotlinx.serialization/KSerializer<*>> // us.tractat.kuilt.quilter/QuiltMessage.Delivered.$serializer.childSerializers|childSerializers(){}[0]
-            final fun deserialize(kotlinx.serialization.encoding/Decoder): us.tractat.kuilt.quilter/QuiltMessage.Delivered<#A2> // us.tractat.kuilt.quilter/QuiltMessage.Delivered.$serializer.deserialize|deserialize(kotlinx.serialization.encoding.Decoder){}[0]
-            final fun serialize(kotlinx.serialization.encoding/Encoder, us.tractat.kuilt.quilter/QuiltMessage.Delivered<#A2>) // us.tractat.kuilt.quilter/QuiltMessage.Delivered.$serializer.serialize|serialize(kotlinx.serialization.encoding.Encoder;us.tractat.kuilt.quilter.QuiltMessage.Delivered<1:0>){}[0]
-            final fun typeParametersSerializers(): kotlin/Array<kotlinx.serialization/KSerializer<*>> // us.tractat.kuilt.quilter/QuiltMessage.Delivered.$serializer.typeParametersSerializers|typeParametersSerializers(){}[0]
-        }
-
-        final object Companion : kotlinx.serialization.internal/SerializerFactory { // us.tractat.kuilt.quilter/QuiltMessage.Delivered.Companion|null[0]
-            final val $cachedDescriptor // us.tractat.kuilt.quilter/QuiltMessage.Delivered.Companion.$cachedDescriptor|{}$cachedDescriptor[0]
-                final fun <get-$cachedDescriptor>(): kotlinx.serialization.descriptors/SerialDescriptor // us.tractat.kuilt.quilter/QuiltMessage.Delivered.Companion.$cachedDescriptor.<get-$cachedDescriptor>|<get-$cachedDescriptor>(){}[0]
-
-            final fun <#A3: kotlin/Any?> serializer(kotlinx.serialization/KSerializer<#A3>): kotlinx.serialization/KSerializer<us.tractat.kuilt.quilter/QuiltMessage.Delivered<#A3>> // us.tractat.kuilt.quilter/QuiltMessage.Delivered.Companion.serializer|serializer(kotlinx.serialization.KSerializer<0:0>){0§<kotlin.Any?>}[0]
-            final fun serializer(kotlin/Array<out kotlinx.serialization/KSerializer<*>>...): kotlinx.serialization/KSerializer<*> // us.tractat.kuilt.quilter/QuiltMessage.Delivered.Companion.serializer|serializer(kotlin.Array<out|kotlinx.serialization.KSerializer<*>>...){}[0]
-        }
-    }
-
-    final class <#A1: kotlin/Any?> Delta : us.tractat.kuilt.quilter/QuiltMessage<#A1> { // us.tractat.kuilt.quilter/QuiltMessage.Delta|null[0]
-        constructor <init>(us.tractat.kuilt.crdt/ReplicaId, kotlin/Long, #A1) // us.tractat.kuilt.quilter/QuiltMessage.Delta.<init>|<init>(us.tractat.kuilt.crdt.ReplicaId;kotlin.Long;1:0){}[0]
-
-        final val delta // us.tractat.kuilt.quilter/QuiltMessage.Delta.delta|{}delta[0]
-            final fun <get-delta>(): #A1 // us.tractat.kuilt.quilter/QuiltMessage.Delta.delta.<get-delta>|<get-delta>(){}[0]
-        final val sender // us.tractat.kuilt.quilter/QuiltMessage.Delta.sender|{}sender[0]
-            final fun <get-sender>(): us.tractat.kuilt.crdt/ReplicaId // us.tractat.kuilt.quilter/QuiltMessage.Delta.sender.<get-sender>|<get-sender>(){}[0]
-        final val seq // us.tractat.kuilt.quilter/QuiltMessage.Delta.seq|{}seq[0]
-            final fun <get-seq>(): kotlin/Long // us.tractat.kuilt.quilter/QuiltMessage.Delta.seq.<get-seq>|<get-seq>(){}[0]
-
-        final class <#A2: kotlin/Any?> $serializer : kotlinx.serialization.internal/GeneratedSerializer<us.tractat.kuilt.quilter/QuiltMessage.Delta<#A2>> { // us.tractat.kuilt.quilter/QuiltMessage.Delta.$serializer|null[0]
-            constructor <init>(kotlinx.serialization/KSerializer<#A2>) // us.tractat.kuilt.quilter/QuiltMessage.Delta.$serializer.<init>|<init>(kotlinx.serialization.KSerializer<1:0>){}[0]
-
-            final val descriptor // us.tractat.kuilt.quilter/QuiltMessage.Delta.$serializer.descriptor|{}descriptor[0]
-                final fun <get-descriptor>(): kotlinx.serialization.descriptors/SerialDescriptor // us.tractat.kuilt.quilter/QuiltMessage.Delta.$serializer.descriptor.<get-descriptor>|<get-descriptor>(){}[0]
-            final val typeSerial0 // us.tractat.kuilt.quilter/QuiltMessage.Delta.$serializer.typeSerial0|{}typeSerial0[0]
-
-            final fun childSerializers(): kotlin/Array<kotlinx.serialization/KSerializer<*>> // us.tractat.kuilt.quilter/QuiltMessage.Delta.$serializer.childSerializers|childSerializers(){}[0]
-            final fun deserialize(kotlinx.serialization.encoding/Decoder): us.tractat.kuilt.quilter/QuiltMessage.Delta<#A2> // us.tractat.kuilt.quilter/QuiltMessage.Delta.$serializer.deserialize|deserialize(kotlinx.serialization.encoding.Decoder){}[0]
-            final fun serialize(kotlinx.serialization.encoding/Encoder, us.tractat.kuilt.quilter/QuiltMessage.Delta<#A2>) // us.tractat.kuilt.quilter/QuiltMessage.Delta.$serializer.serialize|serialize(kotlinx.serialization.encoding.Encoder;us.tractat.kuilt.quilter.QuiltMessage.Delta<1:0>){}[0]
-            final fun typeParametersSerializers(): kotlin/Array<kotlinx.serialization/KSerializer<*>> // us.tractat.kuilt.quilter/QuiltMessage.Delta.$serializer.typeParametersSerializers|typeParametersSerializers(){}[0]
-        }
-
-        final object Companion : kotlinx.serialization.internal/SerializerFactory { // us.tractat.kuilt.quilter/QuiltMessage.Delta.Companion|null[0]
-            final val $cachedDescriptor // us.tractat.kuilt.quilter/QuiltMessage.Delta.Companion.$cachedDescriptor|{}$cachedDescriptor[0]
-                final fun <get-$cachedDescriptor>(): kotlinx.serialization.descriptors/SerialDescriptor // us.tractat.kuilt.quilter/QuiltMessage.Delta.Companion.$cachedDescriptor.<get-$cachedDescriptor>|<get-$cachedDescriptor>(){}[0]
-
-            final fun <#A3: kotlin/Any?> serializer(kotlinx.serialization/KSerializer<#A3>): kotlinx.serialization/KSerializer<us.tractat.kuilt.quilter/QuiltMessage.Delta<#A3>> // us.tractat.kuilt.quilter/QuiltMessage.Delta.Companion.serializer|serializer(kotlinx.serialization.KSerializer<0:0>){0§<kotlin.Any?>}[0]
-            final fun serializer(kotlin/Array<out kotlinx.serialization/KSerializer<*>>...): kotlinx.serialization/KSerializer<*> // us.tractat.kuilt.quilter/QuiltMessage.Delta.Companion.serializer|serializer(kotlin.Array<out|kotlinx.serialization.KSerializer<*>>...){}[0]
-        }
-    }
-
-    final class <#A1: kotlin/Any?> FullState : us.tractat.kuilt.quilter/QuiltMessage<#A1> { // us.tractat.kuilt.quilter/QuiltMessage.FullState|null[0]
-        constructor <init>(us.tractat.kuilt.crdt/ReplicaId, #A1, kotlin/Long = ...) // us.tractat.kuilt.quilter/QuiltMessage.FullState.<init>|<init>(us.tractat.kuilt.crdt.ReplicaId;1:0;kotlin.Long){}[0]
-
-        final val sender // us.tractat.kuilt.quilter/QuiltMessage.FullState.sender|{}sender[0]
-            final fun <get-sender>(): us.tractat.kuilt.crdt/ReplicaId // us.tractat.kuilt.quilter/QuiltMessage.FullState.sender.<get-sender>|<get-sender>(){}[0]
-        final val state // us.tractat.kuilt.quilter/QuiltMessage.FullState.state|{}state[0]
-            final fun <get-state>(): #A1 // us.tractat.kuilt.quilter/QuiltMessage.FullState.state.<get-state>|<get-state>(){}[0]
-        final val upThrough // us.tractat.kuilt.quilter/QuiltMessage.FullState.upThrough|{}upThrough[0]
-            final fun <get-upThrough>(): kotlin/Long // us.tractat.kuilt.quilter/QuiltMessage.FullState.upThrough.<get-upThrough>|<get-upThrough>(){}[0]
-
-        final class <#A2: kotlin/Any?> $serializer : kotlinx.serialization.internal/GeneratedSerializer<us.tractat.kuilt.quilter/QuiltMessage.FullState<#A2>> { // us.tractat.kuilt.quilter/QuiltMessage.FullState.$serializer|null[0]
-            constructor <init>(kotlinx.serialization/KSerializer<#A2>) // us.tractat.kuilt.quilter/QuiltMessage.FullState.$serializer.<init>|<init>(kotlinx.serialization.KSerializer<1:0>){}[0]
-
-            final val descriptor // us.tractat.kuilt.quilter/QuiltMessage.FullState.$serializer.descriptor|{}descriptor[0]
-                final fun <get-descriptor>(): kotlinx.serialization.descriptors/SerialDescriptor // us.tractat.kuilt.quilter/QuiltMessage.FullState.$serializer.descriptor.<get-descriptor>|<get-descriptor>(){}[0]
-            final val typeSerial0 // us.tractat.kuilt.quilter/QuiltMessage.FullState.$serializer.typeSerial0|{}typeSerial0[0]
-
-            final fun childSerializers(): kotlin/Array<kotlinx.serialization/KSerializer<*>> // us.tractat.kuilt.quilter/QuiltMessage.FullState.$serializer.childSerializers|childSerializers(){}[0]
-            final fun deserialize(kotlinx.serialization.encoding/Decoder): us.tractat.kuilt.quilter/QuiltMessage.FullState<#A2> // us.tractat.kuilt.quilter/QuiltMessage.FullState.$serializer.deserialize|deserialize(kotlinx.serialization.encoding.Decoder){}[0]
-            final fun serialize(kotlinx.serialization.encoding/Encoder, us.tractat.kuilt.quilter/QuiltMessage.FullState<#A2>) // us.tractat.kuilt.quilter/QuiltMessage.FullState.$serializer.serialize|serialize(kotlinx.serialization.encoding.Encoder;us.tractat.kuilt.quilter.QuiltMessage.FullState<1:0>){}[0]
-            final fun typeParametersSerializers(): kotlin/Array<kotlinx.serialization/KSerializer<*>> // us.tractat.kuilt.quilter/QuiltMessage.FullState.$serializer.typeParametersSerializers|typeParametersSerializers(){}[0]
-        }
-
-        final object Companion : kotlinx.serialization.internal/SerializerFactory { // us.tractat.kuilt.quilter/QuiltMessage.FullState.Companion|null[0]
-            final val $cachedDescriptor // us.tractat.kuilt.quilter/QuiltMessage.FullState.Companion.$cachedDescriptor|{}$cachedDescriptor[0]
-                final fun <get-$cachedDescriptor>(): kotlinx.serialization.descriptors/SerialDescriptor // us.tractat.kuilt.quilter/QuiltMessage.FullState.Companion.$cachedDescriptor.<get-$cachedDescriptor>|<get-$cachedDescriptor>(){}[0]
-
-            final fun <#A3: kotlin/Any?> serializer(kotlinx.serialization/KSerializer<#A3>): kotlinx.serialization/KSerializer<us.tractat.kuilt.quilter/QuiltMessage.FullState<#A3>> // us.tractat.kuilt.quilter/QuiltMessage.FullState.Companion.serializer|serializer(kotlinx.serialization.KSerializer<0:0>){0§<kotlin.Any?>}[0]
-            final fun serializer(kotlin/Array<out kotlinx.serialization/KSerializer<*>>...): kotlinx.serialization/KSerializer<*> // us.tractat.kuilt.quilter/QuiltMessage.FullState.Companion.serializer|serializer(kotlin.Array<out|kotlinx.serialization.KSerializer<*>>...){}[0]
-        }
-    }
-
-    final class <#A1: kotlin/Any?> FullStateRequest : us.tractat.kuilt.quilter/QuiltMessage<#A1> { // us.tractat.kuilt.quilter/QuiltMessage.FullStateRequest|null[0]
-        constructor <init>(us.tractat.kuilt.crdt/ReplicaId, us.tractat.kuilt.crdt/ReplicaId) // us.tractat.kuilt.quilter/QuiltMessage.FullStateRequest.<init>|<init>(us.tractat.kuilt.crdt.ReplicaId;us.tractat.kuilt.crdt.ReplicaId){}[0]
-
-        final val requester // us.tractat.kuilt.quilter/QuiltMessage.FullStateRequest.requester|{}requester[0]
-            final fun <get-requester>(): us.tractat.kuilt.crdt/ReplicaId // us.tractat.kuilt.quilter/QuiltMessage.FullStateRequest.requester.<get-requester>|<get-requester>(){}[0]
-        final val sender // us.tractat.kuilt.quilter/QuiltMessage.FullStateRequest.sender|{}sender[0]
-            final fun <get-sender>(): us.tractat.kuilt.crdt/ReplicaId // us.tractat.kuilt.quilter/QuiltMessage.FullStateRequest.sender.<get-sender>|<get-sender>(){}[0]
-
-        final class <#A2: kotlin/Any?> $serializer : kotlinx.serialization.internal/GeneratedSerializer<us.tractat.kuilt.quilter/QuiltMessage.FullStateRequest<#A2>> { // us.tractat.kuilt.quilter/QuiltMessage.FullStateRequest.$serializer|null[0]
-            constructor <init>(kotlinx.serialization/KSerializer<#A2>) // us.tractat.kuilt.quilter/QuiltMessage.FullStateRequest.$serializer.<init>|<init>(kotlinx.serialization.KSerializer<1:0>){}[0]
-
-            final val descriptor // us.tractat.kuilt.quilter/QuiltMessage.FullStateRequest.$serializer.descriptor|{}descriptor[0]
-                final fun <get-descriptor>(): kotlinx.serialization.descriptors/SerialDescriptor // us.tractat.kuilt.quilter/QuiltMessage.FullStateRequest.$serializer.descriptor.<get-descriptor>|<get-descriptor>(){}[0]
-            final val typeSerial0 // us.tractat.kuilt.quilter/QuiltMessage.FullStateRequest.$serializer.typeSerial0|{}typeSerial0[0]
-
-            final fun childSerializers(): kotlin/Array<kotlinx.serialization/KSerializer<*>> // us.tractat.kuilt.quilter/QuiltMessage.FullStateRequest.$serializer.childSerializers|childSerializers(){}[0]
-            final fun deserialize(kotlinx.serialization.encoding/Decoder): us.tractat.kuilt.quilter/QuiltMessage.FullStateRequest<#A2> // us.tractat.kuilt.quilter/QuiltMessage.FullStateRequest.$serializer.deserialize|deserialize(kotlinx.serialization.encoding.Decoder){}[0]
-            final fun serialize(kotlinx.serialization.encoding/Encoder, us.tractat.kuilt.quilter/QuiltMessage.FullStateRequest<#A2>) // us.tractat.kuilt.quilter/QuiltMessage.FullStateRequest.$serializer.serialize|serialize(kotlinx.serialization.encoding.Encoder;us.tractat.kuilt.quilter.QuiltMessage.FullStateRequest<1:0>){}[0]
-            final fun typeParametersSerializers(): kotlin/Array<kotlinx.serialization/KSerializer<*>> // us.tractat.kuilt.quilter/QuiltMessage.FullStateRequest.$serializer.typeParametersSerializers|typeParametersSerializers(){}[0]
-        }
-
-        final object Companion : kotlinx.serialization.internal/SerializerFactory { // us.tractat.kuilt.quilter/QuiltMessage.FullStateRequest.Companion|null[0]
-            final val $cachedDescriptor // us.tractat.kuilt.quilter/QuiltMessage.FullStateRequest.Companion.$cachedDescriptor|{}$cachedDescriptor[0]
-                final fun <get-$cachedDescriptor>(): kotlinx.serialization.descriptors/SerialDescriptor // us.tractat.kuilt.quilter/QuiltMessage.FullStateRequest.Companion.$cachedDescriptor.<get-$cachedDescriptor>|<get-$cachedDescriptor>(){}[0]
-
-            final fun <#A3: kotlin/Any?> serializer(kotlinx.serialization/KSerializer<#A3>): kotlinx.serialization/KSerializer<us.tractat.kuilt.quilter/QuiltMessage.FullStateRequest<#A3>> // us.tractat.kuilt.quilter/QuiltMessage.FullStateRequest.Companion.serializer|serializer(kotlinx.serialization.KSerializer<0:0>){0§<kotlin.Any?>}[0]
-            final fun serializer(kotlin/Array<out kotlinx.serialization/KSerializer<*>>...): kotlinx.serialization/KSerializer<*> // us.tractat.kuilt.quilter/QuiltMessage.FullStateRequest.Companion.serializer|serializer(kotlin.Array<out|kotlinx.serialization.KSerializer<*>>...){}[0]
-        }
-    }
-
-    final class <#A1: kotlin/Any?> Resend : us.tractat.kuilt.quilter/QuiltMessage<#A1> { // us.tractat.kuilt.quilter/QuiltMessage.Resend|null[0]
-        constructor <init>(us.tractat.kuilt.crdt/ReplicaId, us.tractat.kuilt.crdt/ReplicaId, kotlin/Long, kotlin/Long) // us.tractat.kuilt.quilter/QuiltMessage.Resend.<init>|<init>(us.tractat.kuilt.crdt.ReplicaId;us.tractat.kuilt.crdt.ReplicaId;kotlin.Long;kotlin.Long){}[0]
-
-        final val fromSeq // us.tractat.kuilt.quilter/QuiltMessage.Resend.fromSeq|{}fromSeq[0]
-            final fun <get-fromSeq>(): kotlin/Long // us.tractat.kuilt.quilter/QuiltMessage.Resend.fromSeq.<get-fromSeq>|<get-fromSeq>(){}[0]
-        final val requester // us.tractat.kuilt.quilter/QuiltMessage.Resend.requester|{}requester[0]
-            final fun <get-requester>(): us.tractat.kuilt.crdt/ReplicaId // us.tractat.kuilt.quilter/QuiltMessage.Resend.requester.<get-requester>|<get-requester>(){}[0]
-        final val sender // us.tractat.kuilt.quilter/QuiltMessage.Resend.sender|{}sender[0]
-            final fun <get-sender>(): us.tractat.kuilt.crdt/ReplicaId // us.tractat.kuilt.quilter/QuiltMessage.Resend.sender.<get-sender>|<get-sender>(){}[0]
-        final val toSeq // us.tractat.kuilt.quilter/QuiltMessage.Resend.toSeq|{}toSeq[0]
-            final fun <get-toSeq>(): kotlin/Long // us.tractat.kuilt.quilter/QuiltMessage.Resend.toSeq.<get-toSeq>|<get-toSeq>(){}[0]
-
-        final class <#A2: kotlin/Any?> $serializer : kotlinx.serialization.internal/GeneratedSerializer<us.tractat.kuilt.quilter/QuiltMessage.Resend<#A2>> { // us.tractat.kuilt.quilter/QuiltMessage.Resend.$serializer|null[0]
-            constructor <init>(kotlinx.serialization/KSerializer<#A2>) // us.tractat.kuilt.quilter/QuiltMessage.Resend.$serializer.<init>|<init>(kotlinx.serialization.KSerializer<1:0>){}[0]
-
-            final val descriptor // us.tractat.kuilt.quilter/QuiltMessage.Resend.$serializer.descriptor|{}descriptor[0]
-                final fun <get-descriptor>(): kotlinx.serialization.descriptors/SerialDescriptor // us.tractat.kuilt.quilter/QuiltMessage.Resend.$serializer.descriptor.<get-descriptor>|<get-descriptor>(){}[0]
-            final val typeSerial0 // us.tractat.kuilt.quilter/QuiltMessage.Resend.$serializer.typeSerial0|{}typeSerial0[0]
-
-            final fun childSerializers(): kotlin/Array<kotlinx.serialization/KSerializer<*>> // us.tractat.kuilt.quilter/QuiltMessage.Resend.$serializer.childSerializers|childSerializers(){}[0]
-            final fun deserialize(kotlinx.serialization.encoding/Decoder): us.tractat.kuilt.quilter/QuiltMessage.Resend<#A2> // us.tractat.kuilt.quilter/QuiltMessage.Resend.$serializer.deserialize|deserialize(kotlinx.serialization.encoding.Decoder){}[0]
-            final fun serialize(kotlinx.serialization.encoding/Encoder, us.tractat.kuilt.quilter/QuiltMessage.Resend<#A2>) // us.tractat.kuilt.quilter/QuiltMessage.Resend.$serializer.serialize|serialize(kotlinx.serialization.encoding.Encoder;us.tractat.kuilt.quilter.QuiltMessage.Resend<1:0>){}[0]
-            final fun typeParametersSerializers(): kotlin/Array<kotlinx.serialization/KSerializer<*>> // us.tractat.kuilt.quilter/QuiltMessage.Resend.$serializer.typeParametersSerializers|typeParametersSerializers(){}[0]
-        }
-
-        final object Companion : kotlinx.serialization.internal/SerializerFactory { // us.tractat.kuilt.quilter/QuiltMessage.Resend.Companion|null[0]
-            final val $cachedDescriptor // us.tractat.kuilt.quilter/QuiltMessage.Resend.Companion.$cachedDescriptor|{}$cachedDescriptor[0]
-                final fun <get-$cachedDescriptor>(): kotlinx.serialization.descriptors/SerialDescriptor // us.tractat.kuilt.quilter/QuiltMessage.Resend.Companion.$cachedDescriptor.<get-$cachedDescriptor>|<get-$cachedDescriptor>(){}[0]
-
-            final fun <#A3: kotlin/Any?> serializer(kotlinx.serialization/KSerializer<#A3>): kotlinx.serialization/KSerializer<us.tractat.kuilt.quilter/QuiltMessage.Resend<#A3>> // us.tractat.kuilt.quilter/QuiltMessage.Resend.Companion.serializer|serializer(kotlinx.serialization.KSerializer<0:0>){0§<kotlin.Any?>}[0]
-            final fun serializer(kotlin/Array<out kotlinx.serialization/KSerializer<*>>...): kotlinx.serialization/KSerializer<*> // us.tractat.kuilt.quilter/QuiltMessage.Resend.Companion.serializer|serializer(kotlin.Array<out|kotlinx.serialization.KSerializer<*>>...){}[0]
-        }
-    }
-
-    final class <#A1: kotlin/Any?> RootDigest : us.tractat.kuilt.quilter/QuiltMessage<#A1> { // us.tractat.kuilt.quilter/QuiltMessage.RootDigest|null[0]
-        constructor <init>(us.tractat.kuilt.crdt/ReplicaId, kotlin/Long, kotlin/Long) // us.tractat.kuilt.quilter/QuiltMessage.RootDigest.<init>|<init>(us.tractat.kuilt.crdt.ReplicaId;kotlin.Long;kotlin.Long){}[0]
-
-        final val root // us.tractat.kuilt.quilter/QuiltMessage.RootDigest.root|{}root[0]
-            final fun <get-root>(): kotlin/Long // us.tractat.kuilt.quilter/QuiltMessage.RootDigest.root.<get-root>|<get-root>(){}[0]
-        final val sender // us.tractat.kuilt.quilter/QuiltMessage.RootDigest.sender|{}sender[0]
-            final fun <get-sender>(): us.tractat.kuilt.crdt/ReplicaId // us.tractat.kuilt.quilter/QuiltMessage.RootDigest.sender.<get-sender>|<get-sender>(){}[0]
-        final val upThrough // us.tractat.kuilt.quilter/QuiltMessage.RootDigest.upThrough|{}upThrough[0]
-            final fun <get-upThrough>(): kotlin/Long // us.tractat.kuilt.quilter/QuiltMessage.RootDigest.upThrough.<get-upThrough>|<get-upThrough>(){}[0]
-
-        final class <#A2: kotlin/Any?> $serializer : kotlinx.serialization.internal/GeneratedSerializer<us.tractat.kuilt.quilter/QuiltMessage.RootDigest<#A2>> { // us.tractat.kuilt.quilter/QuiltMessage.RootDigest.$serializer|null[0]
-            constructor <init>(kotlinx.serialization/KSerializer<#A2>) // us.tractat.kuilt.quilter/QuiltMessage.RootDigest.$serializer.<init>|<init>(kotlinx.serialization.KSerializer<1:0>){}[0]
-
-            final val descriptor // us.tractat.kuilt.quilter/QuiltMessage.RootDigest.$serializer.descriptor|{}descriptor[0]
-                final fun <get-descriptor>(): kotlinx.serialization.descriptors/SerialDescriptor // us.tractat.kuilt.quilter/QuiltMessage.RootDigest.$serializer.descriptor.<get-descriptor>|<get-descriptor>(){}[0]
-            final val typeSerial0 // us.tractat.kuilt.quilter/QuiltMessage.RootDigest.$serializer.typeSerial0|{}typeSerial0[0]
-
-            final fun childSerializers(): kotlin/Array<kotlinx.serialization/KSerializer<*>> // us.tractat.kuilt.quilter/QuiltMessage.RootDigest.$serializer.childSerializers|childSerializers(){}[0]
-            final fun deserialize(kotlinx.serialization.encoding/Decoder): us.tractat.kuilt.quilter/QuiltMessage.RootDigest<#A2> // us.tractat.kuilt.quilter/QuiltMessage.RootDigest.$serializer.deserialize|deserialize(kotlinx.serialization.encoding.Decoder){}[0]
-            final fun serialize(kotlinx.serialization.encoding/Encoder, us.tractat.kuilt.quilter/QuiltMessage.RootDigest<#A2>) // us.tractat.kuilt.quilter/QuiltMessage.RootDigest.$serializer.serialize|serialize(kotlinx.serialization.encoding.Encoder;us.tractat.kuilt.quilter.QuiltMessage.RootDigest<1:0>){}[0]
-            final fun typeParametersSerializers(): kotlin/Array<kotlinx.serialization/KSerializer<*>> // us.tractat.kuilt.quilter/QuiltMessage.RootDigest.$serializer.typeParametersSerializers|typeParametersSerializers(){}[0]
-        }
-
-        final object Companion : kotlinx.serialization.internal/SerializerFactory { // us.tractat.kuilt.quilter/QuiltMessage.RootDigest.Companion|null[0]
-            final val $cachedDescriptor // us.tractat.kuilt.quilter/QuiltMessage.RootDigest.Companion.$cachedDescriptor|{}$cachedDescriptor[0]
-                final fun <get-$cachedDescriptor>(): kotlinx.serialization.descriptors/SerialDescriptor // us.tractat.kuilt.quilter/QuiltMessage.RootDigest.Companion.$cachedDescriptor.<get-$cachedDescriptor>|<get-$cachedDescriptor>(){}[0]
-
-            final fun <#A3: kotlin/Any?> serializer(kotlinx.serialization/KSerializer<#A3>): kotlinx.serialization/KSerializer<us.tractat.kuilt.quilter/QuiltMessage.RootDigest<#A3>> // us.tractat.kuilt.quilter/QuiltMessage.RootDigest.Companion.serializer|serializer(kotlinx.serialization.KSerializer<0:0>){0§<kotlin.Any?>}[0]
-            final fun serializer(kotlin/Array<out kotlinx.serialization/KSerializer<*>>...): kotlinx.serialization/KSerializer<*> // us.tractat.kuilt.quilter/QuiltMessage.RootDigest.Companion.serializer|serializer(kotlin.Array<out|kotlinx.serialization.KSerializer<*>>...){}[0]
-        }
-    }
-
-    final class <#A1: kotlin/Any?> StateReply : us.tractat.kuilt.quilter/QuiltMessage<#A1> { // us.tractat.kuilt.quilter/QuiltMessage.StateReply|null[0]
-        constructor <init>(us.tractat.kuilt.crdt/ReplicaId, #A1, kotlin/Long) // us.tractat.kuilt.quilter/QuiltMessage.StateReply.<init>|<init>(us.tractat.kuilt.crdt.ReplicaId;1:0;kotlin.Long){}[0]
-
-        final val sender // us.tractat.kuilt.quilter/QuiltMessage.StateReply.sender|{}sender[0]
-            final fun <get-sender>(): us.tractat.kuilt.crdt/ReplicaId // us.tractat.kuilt.quilter/QuiltMessage.StateReply.sender.<get-sender>|<get-sender>(){}[0]
-        final val state // us.tractat.kuilt.quilter/QuiltMessage.StateReply.state|{}state[0]
-            final fun <get-state>(): #A1 // us.tractat.kuilt.quilter/QuiltMessage.StateReply.state.<get-state>|<get-state>(){}[0]
-        final val upThrough // us.tractat.kuilt.quilter/QuiltMessage.StateReply.upThrough|{}upThrough[0]
-            final fun <get-upThrough>(): kotlin/Long // us.tractat.kuilt.quilter/QuiltMessage.StateReply.upThrough.<get-upThrough>|<get-upThrough>(){}[0]
-
-        final class <#A2: kotlin/Any?> $serializer : kotlinx.serialization.internal/GeneratedSerializer<us.tractat.kuilt.quilter/QuiltMessage.StateReply<#A2>> { // us.tractat.kuilt.quilter/QuiltMessage.StateReply.$serializer|null[0]
-            constructor <init>(kotlinx.serialization/KSerializer<#A2>) // us.tractat.kuilt.quilter/QuiltMessage.StateReply.$serializer.<init>|<init>(kotlinx.serialization.KSerializer<1:0>){}[0]
-
-            final val descriptor // us.tractat.kuilt.quilter/QuiltMessage.StateReply.$serializer.descriptor|{}descriptor[0]
-                final fun <get-descriptor>(): kotlinx.serialization.descriptors/SerialDescriptor // us.tractat.kuilt.quilter/QuiltMessage.StateReply.$serializer.descriptor.<get-descriptor>|<get-descriptor>(){}[0]
-            final val typeSerial0 // us.tractat.kuilt.quilter/QuiltMessage.StateReply.$serializer.typeSerial0|{}typeSerial0[0]
-
-            final fun childSerializers(): kotlin/Array<kotlinx.serialization/KSerializer<*>> // us.tractat.kuilt.quilter/QuiltMessage.StateReply.$serializer.childSerializers|childSerializers(){}[0]
-            final fun deserialize(kotlinx.serialization.encoding/Decoder): us.tractat.kuilt.quilter/QuiltMessage.StateReply<#A2> // us.tractat.kuilt.quilter/QuiltMessage.StateReply.$serializer.deserialize|deserialize(kotlinx.serialization.encoding.Decoder){}[0]
-            final fun serialize(kotlinx.serialization.encoding/Encoder, us.tractat.kuilt.quilter/QuiltMessage.StateReply<#A2>) // us.tractat.kuilt.quilter/QuiltMessage.StateReply.$serializer.serialize|serialize(kotlinx.serialization.encoding.Encoder;us.tractat.kuilt.quilter.QuiltMessage.StateReply<1:0>){}[0]
-            final fun typeParametersSerializers(): kotlin/Array<kotlinx.serialization/KSerializer<*>> // us.tractat.kuilt.quilter/QuiltMessage.StateReply.$serializer.typeParametersSerializers|typeParametersSerializers(){}[0]
-        }
-
-        final object Companion : kotlinx.serialization.internal/SerializerFactory { // us.tractat.kuilt.quilter/QuiltMessage.StateReply.Companion|null[0]
-            final val $cachedDescriptor // us.tractat.kuilt.quilter/QuiltMessage.StateReply.Companion.$cachedDescriptor|{}$cachedDescriptor[0]
-                final fun <get-$cachedDescriptor>(): kotlinx.serialization.descriptors/SerialDescriptor // us.tractat.kuilt.quilter/QuiltMessage.StateReply.Companion.$cachedDescriptor.<get-$cachedDescriptor>|<get-$cachedDescriptor>(){}[0]
-
-            final fun <#A3: kotlin/Any?> serializer(kotlinx.serialization/KSerializer<#A3>): kotlinx.serialization/KSerializer<us.tractat.kuilt.quilter/QuiltMessage.StateReply<#A3>> // us.tractat.kuilt.quilter/QuiltMessage.StateReply.Companion.serializer|serializer(kotlinx.serialization.KSerializer<0:0>){0§<kotlin.Any?>}[0]
-            final fun serializer(kotlin/Array<out kotlinx.serialization/KSerializer<*>>...): kotlinx.serialization/KSerializer<*> // us.tractat.kuilt.quilter/QuiltMessage.StateReply.Companion.serializer|serializer(kotlin.Array<out|kotlinx.serialization.KSerializer<*>>...){}[0]
-        }
-    }
-
-    final class <#A1: kotlin/Any?> VectorDigest : us.tractat.kuilt.quilter/QuiltMessage<#A1> { // us.tractat.kuilt.quilter/QuiltMessage.VectorDigest|null[0]
-        constructor <init>(us.tractat.kuilt.crdt/ReplicaId, kotlin/Long, us.tractat.kuilt.crdt/VersionVector) // us.tractat.kuilt.quilter/QuiltMessage.VectorDigest.<init>|<init>(us.tractat.kuilt.crdt.ReplicaId;kotlin.Long;us.tractat.kuilt.crdt.VersionVector){}[0]
-
-        final val root // us.tractat.kuilt.quilter/QuiltMessage.VectorDigest.root|{}root[0]
-            final fun <get-root>(): kotlin/Long // us.tractat.kuilt.quilter/QuiltMessage.VectorDigest.root.<get-root>|<get-root>(){}[0]
-        final val seen // us.tractat.kuilt.quilter/QuiltMessage.VectorDigest.seen|{}seen[0]
-            final fun <get-seen>(): us.tractat.kuilt.crdt/VersionVector // us.tractat.kuilt.quilter/QuiltMessage.VectorDigest.seen.<get-seen>|<get-seen>(){}[0]
-        final val sender // us.tractat.kuilt.quilter/QuiltMessage.VectorDigest.sender|{}sender[0]
-            final fun <get-sender>(): us.tractat.kuilt.crdt/ReplicaId // us.tractat.kuilt.quilter/QuiltMessage.VectorDigest.sender.<get-sender>|<get-sender>(){}[0]
-
-        final class <#A2: kotlin/Any?> $serializer : kotlinx.serialization.internal/GeneratedSerializer<us.tractat.kuilt.quilter/QuiltMessage.VectorDigest<#A2>> { // us.tractat.kuilt.quilter/QuiltMessage.VectorDigest.$serializer|null[0]
-            constructor <init>(kotlinx.serialization/KSerializer<#A2>) // us.tractat.kuilt.quilter/QuiltMessage.VectorDigest.$serializer.<init>|<init>(kotlinx.serialization.KSerializer<1:0>){}[0]
-
-            final val descriptor // us.tractat.kuilt.quilter/QuiltMessage.VectorDigest.$serializer.descriptor|{}descriptor[0]
-                final fun <get-descriptor>(): kotlinx.serialization.descriptors/SerialDescriptor // us.tractat.kuilt.quilter/QuiltMessage.VectorDigest.$serializer.descriptor.<get-descriptor>|<get-descriptor>(){}[0]
-            final val typeSerial0 // us.tractat.kuilt.quilter/QuiltMessage.VectorDigest.$serializer.typeSerial0|{}typeSerial0[0]
-
-            final fun childSerializers(): kotlin/Array<kotlinx.serialization/KSerializer<*>> // us.tractat.kuilt.quilter/QuiltMessage.VectorDigest.$serializer.childSerializers|childSerializers(){}[0]
-            final fun deserialize(kotlinx.serialization.encoding/Decoder): us.tractat.kuilt.quilter/QuiltMessage.VectorDigest<#A2> // us.tractat.kuilt.quilter/QuiltMessage.VectorDigest.$serializer.deserialize|deserialize(kotlinx.serialization.encoding.Decoder){}[0]
-            final fun serialize(kotlinx.serialization.encoding/Encoder, us.tractat.kuilt.quilter/QuiltMessage.VectorDigest<#A2>) // us.tractat.kuilt.quilter/QuiltMessage.VectorDigest.$serializer.serialize|serialize(kotlinx.serialization.encoding.Encoder;us.tractat.kuilt.quilter.QuiltMessage.VectorDigest<1:0>){}[0]
-            final fun typeParametersSerializers(): kotlin/Array<kotlinx.serialization/KSerializer<*>> // us.tractat.kuilt.quilter/QuiltMessage.VectorDigest.$serializer.typeParametersSerializers|typeParametersSerializers(){}[0]
-        }
-
-        final object Companion : kotlinx.serialization.internal/SerializerFactory { // us.tractat.kuilt.quilter/QuiltMessage.VectorDigest.Companion|null[0]
-            final val $cachedDescriptor // us.tractat.kuilt.quilter/QuiltMessage.VectorDigest.Companion.$cachedDescriptor|{}$cachedDescriptor[0]
-                final fun <get-$cachedDescriptor>(): kotlinx.serialization.descriptors/SerialDescriptor // us.tractat.kuilt.quilter/QuiltMessage.VectorDigest.Companion.$cachedDescriptor.<get-$cachedDescriptor>|<get-$cachedDescriptor>(){}[0]
-
-            final fun <#A3: kotlin/Any?> serializer(kotlinx.serialization/KSerializer<#A3>): kotlinx.serialization/KSerializer<us.tractat.kuilt.quilter/QuiltMessage.VectorDigest<#A3>> // us.tractat.kuilt.quilter/QuiltMessage.VectorDigest.Companion.serializer|serializer(kotlinx.serialization.KSerializer<0:0>){0§<kotlin.Any?>}[0]
-            final fun serializer(kotlin/Array<out kotlinx.serialization/KSerializer<*>>...): kotlinx.serialization/KSerializer<*> // us.tractat.kuilt.quilter/QuiltMessage.VectorDigest.Companion.serializer|serializer(kotlin.Array<out|kotlinx.serialization.KSerializer<*>>...){}[0]
-        }
-    }
-
-    final object Companion : kotlinx.serialization.internal/SerializerFactory { // us.tractat.kuilt.quilter/QuiltMessage.Companion|null[0]
-        final fun <#A2: kotlin/Any?> serializer(kotlinx.serialization/KSerializer<#A2>): kotlinx.serialization/KSerializer<us.tractat.kuilt.quilter/QuiltMessage<#A2>> // us.tractat.kuilt.quilter/QuiltMessage.Companion.serializer|serializer(kotlinx.serialization.KSerializer<0:0>){0§<kotlin.Any?>}[0]
-        final fun serializer(kotlin/Array<out kotlinx.serialization/KSerializer<*>>...): kotlinx.serialization/KSerializer<*> // us.tractat.kuilt.quilter/QuiltMessage.Companion.serializer|serializer(kotlin.Array<out|kotlinx.serialization.KSerializer<*>>...){}[0]
-    }
+    final val frameBytes // us.tractat.kuilt.quilter/WriteTooLarge.frameBytes|{}frameBytes[0]
+        final fun <get-frameBytes>(): kotlin/Int // us.tractat.kuilt.quilter/WriteTooLarge.frameBytes.<get-frameBytes>|<get-frameBytes>(){}[0]
+    final val limitBytes // us.tractat.kuilt.quilter/WriteTooLarge.limitBytes|{}limitBytes[0]
+        final fun <get-limitBytes>(): kotlin/Int // us.tractat.kuilt.quilter/WriteTooLarge.limitBytes.<get-limitBytes>|<get-limitBytes>(){}[0]
 }
 
 sealed class us.tractat.kuilt.quilter/BoundedCounterCoordMessage { // us.tractat.kuilt.quilter/BoundedCounterCoordMessage|null[0]
@@ -499,6 +217,216 @@ sealed class us.tractat.kuilt.quilter/BoundedCounterCoordMessage { // us.tractat
     }
 }
 
+sealed class us.tractat.kuilt.quilter/QuiltMessage { // us.tractat.kuilt.quilter/QuiltMessage|null[0]
+    final class Ack : us.tractat.kuilt.quilter/QuiltMessage { // us.tractat.kuilt.quilter/QuiltMessage.Ack|null[0]
+        constructor <init>(us.tractat.kuilt.crdt/ReplicaId, us.tractat.kuilt.crdt/ReplicaId, kotlin/Long) // us.tractat.kuilt.quilter/QuiltMessage.Ack.<init>|<init>(us.tractat.kuilt.crdt.ReplicaId;us.tractat.kuilt.crdt.ReplicaId;kotlin.Long){}[0]
+
+        final val acker // us.tractat.kuilt.quilter/QuiltMessage.Ack.acker|{}acker[0]
+            final fun <get-acker>(): us.tractat.kuilt.crdt/ReplicaId // us.tractat.kuilt.quilter/QuiltMessage.Ack.acker.<get-acker>|<get-acker>(){}[0]
+        final val sender // us.tractat.kuilt.quilter/QuiltMessage.Ack.sender|{}sender[0]
+            final fun <get-sender>(): us.tractat.kuilt.crdt/ReplicaId // us.tractat.kuilt.quilter/QuiltMessage.Ack.sender.<get-sender>|<get-sender>(){}[0]
+        final val seq // us.tractat.kuilt.quilter/QuiltMessage.Ack.seq|{}seq[0]
+            final fun <get-seq>(): kotlin/Long // us.tractat.kuilt.quilter/QuiltMessage.Ack.seq.<get-seq>|<get-seq>(){}[0]
+
+        final object $serializer : kotlinx.serialization.internal/GeneratedSerializer<us.tractat.kuilt.quilter/QuiltMessage.Ack> { // us.tractat.kuilt.quilter/QuiltMessage.Ack.$serializer|null[0]
+            final val descriptor // us.tractat.kuilt.quilter/QuiltMessage.Ack.$serializer.descriptor|{}descriptor[0]
+                final fun <get-descriptor>(): kotlinx.serialization.descriptors/SerialDescriptor // us.tractat.kuilt.quilter/QuiltMessage.Ack.$serializer.descriptor.<get-descriptor>|<get-descriptor>(){}[0]
+
+            final fun childSerializers(): kotlin/Array<kotlinx.serialization/KSerializer<*>> // us.tractat.kuilt.quilter/QuiltMessage.Ack.$serializer.childSerializers|childSerializers(){}[0]
+            final fun deserialize(kotlinx.serialization.encoding/Decoder): us.tractat.kuilt.quilter/QuiltMessage.Ack // us.tractat.kuilt.quilter/QuiltMessage.Ack.$serializer.deserialize|deserialize(kotlinx.serialization.encoding.Decoder){}[0]
+            final fun serialize(kotlinx.serialization.encoding/Encoder, us.tractat.kuilt.quilter/QuiltMessage.Ack) // us.tractat.kuilt.quilter/QuiltMessage.Ack.$serializer.serialize|serialize(kotlinx.serialization.encoding.Encoder;us.tractat.kuilt.quilter.QuiltMessage.Ack){}[0]
+        }
+
+        final object Companion { // us.tractat.kuilt.quilter/QuiltMessage.Ack.Companion|null[0]
+            final fun serializer(): kotlinx.serialization/KSerializer<us.tractat.kuilt.quilter/QuiltMessage.Ack> // us.tractat.kuilt.quilter/QuiltMessage.Ack.Companion.serializer|serializer(){}[0]
+        }
+    }
+
+    final class Delivered : us.tractat.kuilt.quilter/QuiltMessage { // us.tractat.kuilt.quilter/QuiltMessage.Delivered|null[0]
+        constructor <init>(us.tractat.kuilt.crdt/ReplicaId, us.tractat.kuilt.crdt/VersionVector) // us.tractat.kuilt.quilter/QuiltMessage.Delivered.<init>|<init>(us.tractat.kuilt.crdt.ReplicaId;us.tractat.kuilt.crdt.VersionVector){}[0]
+
+        final val sender // us.tractat.kuilt.quilter/QuiltMessage.Delivered.sender|{}sender[0]
+            final fun <get-sender>(): us.tractat.kuilt.crdt/ReplicaId // us.tractat.kuilt.quilter/QuiltMessage.Delivered.sender.<get-sender>|<get-sender>(){}[0]
+        final val vector // us.tractat.kuilt.quilter/QuiltMessage.Delivered.vector|{}vector[0]
+            final fun <get-vector>(): us.tractat.kuilt.crdt/VersionVector // us.tractat.kuilt.quilter/QuiltMessage.Delivered.vector.<get-vector>|<get-vector>(){}[0]
+
+        final object $serializer : kotlinx.serialization.internal/GeneratedSerializer<us.tractat.kuilt.quilter/QuiltMessage.Delivered> { // us.tractat.kuilt.quilter/QuiltMessage.Delivered.$serializer|null[0]
+            final val descriptor // us.tractat.kuilt.quilter/QuiltMessage.Delivered.$serializer.descriptor|{}descriptor[0]
+                final fun <get-descriptor>(): kotlinx.serialization.descriptors/SerialDescriptor // us.tractat.kuilt.quilter/QuiltMessage.Delivered.$serializer.descriptor.<get-descriptor>|<get-descriptor>(){}[0]
+
+            final fun childSerializers(): kotlin/Array<kotlinx.serialization/KSerializer<*>> // us.tractat.kuilt.quilter/QuiltMessage.Delivered.$serializer.childSerializers|childSerializers(){}[0]
+            final fun deserialize(kotlinx.serialization.encoding/Decoder): us.tractat.kuilt.quilter/QuiltMessage.Delivered // us.tractat.kuilt.quilter/QuiltMessage.Delivered.$serializer.deserialize|deserialize(kotlinx.serialization.encoding.Decoder){}[0]
+            final fun serialize(kotlinx.serialization.encoding/Encoder, us.tractat.kuilt.quilter/QuiltMessage.Delivered) // us.tractat.kuilt.quilter/QuiltMessage.Delivered.$serializer.serialize|serialize(kotlinx.serialization.encoding.Encoder;us.tractat.kuilt.quilter.QuiltMessage.Delivered){}[0]
+        }
+
+        final object Companion { // us.tractat.kuilt.quilter/QuiltMessage.Delivered.Companion|null[0]
+            final fun serializer(): kotlinx.serialization/KSerializer<us.tractat.kuilt.quilter/QuiltMessage.Delivered> // us.tractat.kuilt.quilter/QuiltMessage.Delivered.Companion.serializer|serializer(){}[0]
+        }
+    }
+
+    final class Delta : us.tractat.kuilt.quilter/QuiltMessage { // us.tractat.kuilt.quilter/QuiltMessage.Delta|null[0]
+        constructor <init>(us.tractat.kuilt.crdt/ReplicaId, kotlin/Long, kotlin/ByteArray, kotlin/Int = ...) // us.tractat.kuilt.quilter/QuiltMessage.Delta.<init>|<init>(us.tractat.kuilt.crdt.ReplicaId;kotlin.Long;kotlin.ByteArray;kotlin.Int){}[0]
+
+        final val delta // us.tractat.kuilt.quilter/QuiltMessage.Delta.delta|{}delta[0]
+            final fun <get-delta>(): kotlin/ByteArray // us.tractat.kuilt.quilter/QuiltMessage.Delta.delta.<get-delta>|<get-delta>(){}[0]
+        final val needs // us.tractat.kuilt.quilter/QuiltMessage.Delta.needs|{}needs[0]
+            final fun <get-needs>(): kotlin/Int // us.tractat.kuilt.quilter/QuiltMessage.Delta.needs.<get-needs>|<get-needs>(){}[0]
+        final val sender // us.tractat.kuilt.quilter/QuiltMessage.Delta.sender|{}sender[0]
+            final fun <get-sender>(): us.tractat.kuilt.crdt/ReplicaId // us.tractat.kuilt.quilter/QuiltMessage.Delta.sender.<get-sender>|<get-sender>(){}[0]
+        final val seq // us.tractat.kuilt.quilter/QuiltMessage.Delta.seq|{}seq[0]
+            final fun <get-seq>(): kotlin/Long // us.tractat.kuilt.quilter/QuiltMessage.Delta.seq.<get-seq>|<get-seq>(){}[0]
+
+        final object $serializer : kotlinx.serialization.internal/GeneratedSerializer<us.tractat.kuilt.quilter/QuiltMessage.Delta> { // us.tractat.kuilt.quilter/QuiltMessage.Delta.$serializer|null[0]
+            final val descriptor // us.tractat.kuilt.quilter/QuiltMessage.Delta.$serializer.descriptor|{}descriptor[0]
+                final fun <get-descriptor>(): kotlinx.serialization.descriptors/SerialDescriptor // us.tractat.kuilt.quilter/QuiltMessage.Delta.$serializer.descriptor.<get-descriptor>|<get-descriptor>(){}[0]
+
+            final fun childSerializers(): kotlin/Array<kotlinx.serialization/KSerializer<*>> // us.tractat.kuilt.quilter/QuiltMessage.Delta.$serializer.childSerializers|childSerializers(){}[0]
+            final fun deserialize(kotlinx.serialization.encoding/Decoder): us.tractat.kuilt.quilter/QuiltMessage.Delta // us.tractat.kuilt.quilter/QuiltMessage.Delta.$serializer.deserialize|deserialize(kotlinx.serialization.encoding.Decoder){}[0]
+            final fun serialize(kotlinx.serialization.encoding/Encoder, us.tractat.kuilt.quilter/QuiltMessage.Delta) // us.tractat.kuilt.quilter/QuiltMessage.Delta.$serializer.serialize|serialize(kotlinx.serialization.encoding.Encoder;us.tractat.kuilt.quilter.QuiltMessage.Delta){}[0]
+        }
+
+        final object Companion { // us.tractat.kuilt.quilter/QuiltMessage.Delta.Companion|null[0]
+            final fun serializer(): kotlinx.serialization/KSerializer<us.tractat.kuilt.quilter/QuiltMessage.Delta> // us.tractat.kuilt.quilter/QuiltMessage.Delta.Companion.serializer|serializer(){}[0]
+        }
+    }
+
+    final class FullState : us.tractat.kuilt.quilter/QuiltMessage { // us.tractat.kuilt.quilter/QuiltMessage.FullState|null[0]
+        constructor <init>(us.tractat.kuilt.crdt/ReplicaId, kotlin/ByteArray, kotlin/Long = ..., kotlin/Int = ..., kotlin/Long = ...) // us.tractat.kuilt.quilter/QuiltMessage.FullState.<init>|<init>(us.tractat.kuilt.crdt.ReplicaId;kotlin.ByteArray;kotlin.Long;kotlin.Int;kotlin.Long){}[0]
+
+        final val collectedThrough // us.tractat.kuilt.quilter/QuiltMessage.FullState.collectedThrough|{}collectedThrough[0]
+            final fun <get-collectedThrough>(): kotlin/Long // us.tractat.kuilt.quilter/QuiltMessage.FullState.collectedThrough.<get-collectedThrough>|<get-collectedThrough>(){}[0]
+        final val needs // us.tractat.kuilt.quilter/QuiltMessage.FullState.needs|{}needs[0]
+            final fun <get-needs>(): kotlin/Int // us.tractat.kuilt.quilter/QuiltMessage.FullState.needs.<get-needs>|<get-needs>(){}[0]
+        final val sender // us.tractat.kuilt.quilter/QuiltMessage.FullState.sender|{}sender[0]
+            final fun <get-sender>(): us.tractat.kuilt.crdt/ReplicaId // us.tractat.kuilt.quilter/QuiltMessage.FullState.sender.<get-sender>|<get-sender>(){}[0]
+        final val state // us.tractat.kuilt.quilter/QuiltMessage.FullState.state|{}state[0]
+            final fun <get-state>(): kotlin/ByteArray // us.tractat.kuilt.quilter/QuiltMessage.FullState.state.<get-state>|<get-state>(){}[0]
+        final val upThrough // us.tractat.kuilt.quilter/QuiltMessage.FullState.upThrough|{}upThrough[0]
+            final fun <get-upThrough>(): kotlin/Long // us.tractat.kuilt.quilter/QuiltMessage.FullState.upThrough.<get-upThrough>|<get-upThrough>(){}[0]
+
+        final object $serializer : kotlinx.serialization.internal/GeneratedSerializer<us.tractat.kuilt.quilter/QuiltMessage.FullState> { // us.tractat.kuilt.quilter/QuiltMessage.FullState.$serializer|null[0]
+            final val descriptor // us.tractat.kuilt.quilter/QuiltMessage.FullState.$serializer.descriptor|{}descriptor[0]
+                final fun <get-descriptor>(): kotlinx.serialization.descriptors/SerialDescriptor // us.tractat.kuilt.quilter/QuiltMessage.FullState.$serializer.descriptor.<get-descriptor>|<get-descriptor>(){}[0]
+
+            final fun childSerializers(): kotlin/Array<kotlinx.serialization/KSerializer<*>> // us.tractat.kuilt.quilter/QuiltMessage.FullState.$serializer.childSerializers|childSerializers(){}[0]
+            final fun deserialize(kotlinx.serialization.encoding/Decoder): us.tractat.kuilt.quilter/QuiltMessage.FullState // us.tractat.kuilt.quilter/QuiltMessage.FullState.$serializer.deserialize|deserialize(kotlinx.serialization.encoding.Decoder){}[0]
+            final fun serialize(kotlinx.serialization.encoding/Encoder, us.tractat.kuilt.quilter/QuiltMessage.FullState) // us.tractat.kuilt.quilter/QuiltMessage.FullState.$serializer.serialize|serialize(kotlinx.serialization.encoding.Encoder;us.tractat.kuilt.quilter.QuiltMessage.FullState){}[0]
+        }
+
+        final object Companion { // us.tractat.kuilt.quilter/QuiltMessage.FullState.Companion|null[0]
+            final fun serializer(): kotlinx.serialization/KSerializer<us.tractat.kuilt.quilter/QuiltMessage.FullState> // us.tractat.kuilt.quilter/QuiltMessage.FullState.Companion.serializer|serializer(){}[0]
+        }
+    }
+
+    final class FullStateRequest : us.tractat.kuilt.quilter/QuiltMessage { // us.tractat.kuilt.quilter/QuiltMessage.FullStateRequest|null[0]
+        constructor <init>(us.tractat.kuilt.crdt/ReplicaId, us.tractat.kuilt.crdt/ReplicaId) // us.tractat.kuilt.quilter/QuiltMessage.FullStateRequest.<init>|<init>(us.tractat.kuilt.crdt.ReplicaId;us.tractat.kuilt.crdt.ReplicaId){}[0]
+
+        final val requester // us.tractat.kuilt.quilter/QuiltMessage.FullStateRequest.requester|{}requester[0]
+            final fun <get-requester>(): us.tractat.kuilt.crdt/ReplicaId // us.tractat.kuilt.quilter/QuiltMessage.FullStateRequest.requester.<get-requester>|<get-requester>(){}[0]
+        final val sender // us.tractat.kuilt.quilter/QuiltMessage.FullStateRequest.sender|{}sender[0]
+            final fun <get-sender>(): us.tractat.kuilt.crdt/ReplicaId // us.tractat.kuilt.quilter/QuiltMessage.FullStateRequest.sender.<get-sender>|<get-sender>(){}[0]
+
+        final object $serializer : kotlinx.serialization.internal/GeneratedSerializer<us.tractat.kuilt.quilter/QuiltMessage.FullStateRequest> { // us.tractat.kuilt.quilter/QuiltMessage.FullStateRequest.$serializer|null[0]
+            final val descriptor // us.tractat.kuilt.quilter/QuiltMessage.FullStateRequest.$serializer.descriptor|{}descriptor[0]
+                final fun <get-descriptor>(): kotlinx.serialization.descriptors/SerialDescriptor // us.tractat.kuilt.quilter/QuiltMessage.FullStateRequest.$serializer.descriptor.<get-descriptor>|<get-descriptor>(){}[0]
+
+            final fun childSerializers(): kotlin/Array<kotlinx.serialization/KSerializer<*>> // us.tractat.kuilt.quilter/QuiltMessage.FullStateRequest.$serializer.childSerializers|childSerializers(){}[0]
+            final fun deserialize(kotlinx.serialization.encoding/Decoder): us.tractat.kuilt.quilter/QuiltMessage.FullStateRequest // us.tractat.kuilt.quilter/QuiltMessage.FullStateRequest.$serializer.deserialize|deserialize(kotlinx.serialization.encoding.Decoder){}[0]
+            final fun serialize(kotlinx.serialization.encoding/Encoder, us.tractat.kuilt.quilter/QuiltMessage.FullStateRequest) // us.tractat.kuilt.quilter/QuiltMessage.FullStateRequest.$serializer.serialize|serialize(kotlinx.serialization.encoding.Encoder;us.tractat.kuilt.quilter.QuiltMessage.FullStateRequest){}[0]
+        }
+
+        final object Companion { // us.tractat.kuilt.quilter/QuiltMessage.FullStateRequest.Companion|null[0]
+            final fun serializer(): kotlinx.serialization/KSerializer<us.tractat.kuilt.quilter/QuiltMessage.FullStateRequest> // us.tractat.kuilt.quilter/QuiltMessage.FullStateRequest.Companion.serializer|serializer(){}[0]
+        }
+    }
+
+    final class Resend : us.tractat.kuilt.quilter/QuiltMessage { // us.tractat.kuilt.quilter/QuiltMessage.Resend|null[0]
+        constructor <init>(us.tractat.kuilt.crdt/ReplicaId, us.tractat.kuilt.crdt/ReplicaId, kotlin/Long, kotlin/Long, kotlin/Boolean = ...) // us.tractat.kuilt.quilter/QuiltMessage.Resend.<init>|<init>(us.tractat.kuilt.crdt.ReplicaId;us.tractat.kuilt.crdt.ReplicaId;kotlin.Long;kotlin.Long;kotlin.Boolean){}[0]
+
+        final val deltasOnly // us.tractat.kuilt.quilter/QuiltMessage.Resend.deltasOnly|{}deltasOnly[0]
+            final fun <get-deltasOnly>(): kotlin/Boolean // us.tractat.kuilt.quilter/QuiltMessage.Resend.deltasOnly.<get-deltasOnly>|<get-deltasOnly>(){}[0]
+        final val fromSeq // us.tractat.kuilt.quilter/QuiltMessage.Resend.fromSeq|{}fromSeq[0]
+            final fun <get-fromSeq>(): kotlin/Long // us.tractat.kuilt.quilter/QuiltMessage.Resend.fromSeq.<get-fromSeq>|<get-fromSeq>(){}[0]
+        final val requester // us.tractat.kuilt.quilter/QuiltMessage.Resend.requester|{}requester[0]
+            final fun <get-requester>(): us.tractat.kuilt.crdt/ReplicaId // us.tractat.kuilt.quilter/QuiltMessage.Resend.requester.<get-requester>|<get-requester>(){}[0]
+        final val sender // us.tractat.kuilt.quilter/QuiltMessage.Resend.sender|{}sender[0]
+            final fun <get-sender>(): us.tractat.kuilt.crdt/ReplicaId // us.tractat.kuilt.quilter/QuiltMessage.Resend.sender.<get-sender>|<get-sender>(){}[0]
+        final val toSeq // us.tractat.kuilt.quilter/QuiltMessage.Resend.toSeq|{}toSeq[0]
+            final fun <get-toSeq>(): kotlin/Long // us.tractat.kuilt.quilter/QuiltMessage.Resend.toSeq.<get-toSeq>|<get-toSeq>(){}[0]
+
+        final object $serializer : kotlinx.serialization.internal/GeneratedSerializer<us.tractat.kuilt.quilter/QuiltMessage.Resend> { // us.tractat.kuilt.quilter/QuiltMessage.Resend.$serializer|null[0]
+            final val descriptor // us.tractat.kuilt.quilter/QuiltMessage.Resend.$serializer.descriptor|{}descriptor[0]
+                final fun <get-descriptor>(): kotlinx.serialization.descriptors/SerialDescriptor // us.tractat.kuilt.quilter/QuiltMessage.Resend.$serializer.descriptor.<get-descriptor>|<get-descriptor>(){}[0]
+
+            final fun childSerializers(): kotlin/Array<kotlinx.serialization/KSerializer<*>> // us.tractat.kuilt.quilter/QuiltMessage.Resend.$serializer.childSerializers|childSerializers(){}[0]
+            final fun deserialize(kotlinx.serialization.encoding/Decoder): us.tractat.kuilt.quilter/QuiltMessage.Resend // us.tractat.kuilt.quilter/QuiltMessage.Resend.$serializer.deserialize|deserialize(kotlinx.serialization.encoding.Decoder){}[0]
+            final fun serialize(kotlinx.serialization.encoding/Encoder, us.tractat.kuilt.quilter/QuiltMessage.Resend) // us.tractat.kuilt.quilter/QuiltMessage.Resend.$serializer.serialize|serialize(kotlinx.serialization.encoding.Encoder;us.tractat.kuilt.quilter.QuiltMessage.Resend){}[0]
+        }
+
+        final object Companion { // us.tractat.kuilt.quilter/QuiltMessage.Resend.Companion|null[0]
+            final fun serializer(): kotlinx.serialization/KSerializer<us.tractat.kuilt.quilter/QuiltMessage.Resend> // us.tractat.kuilt.quilter/QuiltMessage.Resend.Companion.serializer|serializer(){}[0]
+        }
+    }
+
+    final class StateReply : us.tractat.kuilt.quilter/QuiltMessage { // us.tractat.kuilt.quilter/QuiltMessage.StateReply|null[0]
+        constructor <init>(us.tractat.kuilt.crdt/ReplicaId, kotlin/ByteArray, kotlin/Long, kotlin/Int = ..., kotlin/Long = ...) // us.tractat.kuilt.quilter/QuiltMessage.StateReply.<init>|<init>(us.tractat.kuilt.crdt.ReplicaId;kotlin.ByteArray;kotlin.Long;kotlin.Int;kotlin.Long){}[0]
+
+        final val collectedThrough // us.tractat.kuilt.quilter/QuiltMessage.StateReply.collectedThrough|{}collectedThrough[0]
+            final fun <get-collectedThrough>(): kotlin/Long // us.tractat.kuilt.quilter/QuiltMessage.StateReply.collectedThrough.<get-collectedThrough>|<get-collectedThrough>(){}[0]
+        final val needs // us.tractat.kuilt.quilter/QuiltMessage.StateReply.needs|{}needs[0]
+            final fun <get-needs>(): kotlin/Int // us.tractat.kuilt.quilter/QuiltMessage.StateReply.needs.<get-needs>|<get-needs>(){}[0]
+        final val sender // us.tractat.kuilt.quilter/QuiltMessage.StateReply.sender|{}sender[0]
+            final fun <get-sender>(): us.tractat.kuilt.crdt/ReplicaId // us.tractat.kuilt.quilter/QuiltMessage.StateReply.sender.<get-sender>|<get-sender>(){}[0]
+        final val state // us.tractat.kuilt.quilter/QuiltMessage.StateReply.state|{}state[0]
+            final fun <get-state>(): kotlin/ByteArray // us.tractat.kuilt.quilter/QuiltMessage.StateReply.state.<get-state>|<get-state>(){}[0]
+        final val upThrough // us.tractat.kuilt.quilter/QuiltMessage.StateReply.upThrough|{}upThrough[0]
+            final fun <get-upThrough>(): kotlin/Long // us.tractat.kuilt.quilter/QuiltMessage.StateReply.upThrough.<get-upThrough>|<get-upThrough>(){}[0]
+
+        final object $serializer : kotlinx.serialization.internal/GeneratedSerializer<us.tractat.kuilt.quilter/QuiltMessage.StateReply> { // us.tractat.kuilt.quilter/QuiltMessage.StateReply.$serializer|null[0]
+            final val descriptor // us.tractat.kuilt.quilter/QuiltMessage.StateReply.$serializer.descriptor|{}descriptor[0]
+                final fun <get-descriptor>(): kotlinx.serialization.descriptors/SerialDescriptor // us.tractat.kuilt.quilter/QuiltMessage.StateReply.$serializer.descriptor.<get-descriptor>|<get-descriptor>(){}[0]
+
+            final fun childSerializers(): kotlin/Array<kotlinx.serialization/KSerializer<*>> // us.tractat.kuilt.quilter/QuiltMessage.StateReply.$serializer.childSerializers|childSerializers(){}[0]
+            final fun deserialize(kotlinx.serialization.encoding/Decoder): us.tractat.kuilt.quilter/QuiltMessage.StateReply // us.tractat.kuilt.quilter/QuiltMessage.StateReply.$serializer.deserialize|deserialize(kotlinx.serialization.encoding.Decoder){}[0]
+            final fun serialize(kotlinx.serialization.encoding/Encoder, us.tractat.kuilt.quilter/QuiltMessage.StateReply) // us.tractat.kuilt.quilter/QuiltMessage.StateReply.$serializer.serialize|serialize(kotlinx.serialization.encoding.Encoder;us.tractat.kuilt.quilter.QuiltMessage.StateReply){}[0]
+        }
+
+        final object Companion { // us.tractat.kuilt.quilter/QuiltMessage.StateReply.Companion|null[0]
+            final fun serializer(): kotlinx.serialization/KSerializer<us.tractat.kuilt.quilter/QuiltMessage.StateReply> // us.tractat.kuilt.quilter/QuiltMessage.StateReply.Companion.serializer|serializer(){}[0]
+        }
+    }
+
+    final class VectorDigest : us.tractat.kuilt.quilter/QuiltMessage { // us.tractat.kuilt.quilter/QuiltMessage.VectorDigest|null[0]
+        constructor <init>(us.tractat.kuilt.crdt/ReplicaId, kotlin/Long, us.tractat.kuilt.crdt/VersionVector) // us.tractat.kuilt.quilter/QuiltMessage.VectorDigest.<init>|<init>(us.tractat.kuilt.crdt.ReplicaId;kotlin.Long;us.tractat.kuilt.crdt.VersionVector){}[0]
+
+        final val root // us.tractat.kuilt.quilter/QuiltMessage.VectorDigest.root|{}root[0]
+            final fun <get-root>(): kotlin/Long // us.tractat.kuilt.quilter/QuiltMessage.VectorDigest.root.<get-root>|<get-root>(){}[0]
+        final val seen // us.tractat.kuilt.quilter/QuiltMessage.VectorDigest.seen|{}seen[0]
+            final fun <get-seen>(): us.tractat.kuilt.crdt/VersionVector // us.tractat.kuilt.quilter/QuiltMessage.VectorDigest.seen.<get-seen>|<get-seen>(){}[0]
+        final val sender // us.tractat.kuilt.quilter/QuiltMessage.VectorDigest.sender|{}sender[0]
+            final fun <get-sender>(): us.tractat.kuilt.crdt/ReplicaId // us.tractat.kuilt.quilter/QuiltMessage.VectorDigest.sender.<get-sender>|<get-sender>(){}[0]
+
+        final object $serializer : kotlinx.serialization.internal/GeneratedSerializer<us.tractat.kuilt.quilter/QuiltMessage.VectorDigest> { // us.tractat.kuilt.quilter/QuiltMessage.VectorDigest.$serializer|null[0]
+            final val descriptor // us.tractat.kuilt.quilter/QuiltMessage.VectorDigest.$serializer.descriptor|{}descriptor[0]
+                final fun <get-descriptor>(): kotlinx.serialization.descriptors/SerialDescriptor // us.tractat.kuilt.quilter/QuiltMessage.VectorDigest.$serializer.descriptor.<get-descriptor>|<get-descriptor>(){}[0]
+
+            final fun childSerializers(): kotlin/Array<kotlinx.serialization/KSerializer<*>> // us.tractat.kuilt.quilter/QuiltMessage.VectorDigest.$serializer.childSerializers|childSerializers(){}[0]
+            final fun deserialize(kotlinx.serialization.encoding/Decoder): us.tractat.kuilt.quilter/QuiltMessage.VectorDigest // us.tractat.kuilt.quilter/QuiltMessage.VectorDigest.$serializer.deserialize|deserialize(kotlinx.serialization.encoding.Decoder){}[0]
+            final fun serialize(kotlinx.serialization.encoding/Encoder, us.tractat.kuilt.quilter/QuiltMessage.VectorDigest) // us.tractat.kuilt.quilter/QuiltMessage.VectorDigest.$serializer.serialize|serialize(kotlinx.serialization.encoding.Encoder;us.tractat.kuilt.quilter.QuiltMessage.VectorDigest){}[0]
+        }
+
+        final object Companion { // us.tractat.kuilt.quilter/QuiltMessage.VectorDigest.Companion|null[0]
+            final fun serializer(): kotlinx.serialization/KSerializer<us.tractat.kuilt.quilter/QuiltMessage.VectorDigest> // us.tractat.kuilt.quilter/QuiltMessage.VectorDigest.Companion.serializer|serializer(){}[0]
+        }
+    }
+
+    final object Companion : kotlinx.serialization.internal/SerializerFactory { // us.tractat.kuilt.quilter/QuiltMessage.Companion|null[0]
+        final fun serializer(): kotlinx.serialization/KSerializer<us.tractat.kuilt.quilter/QuiltMessage> // us.tractat.kuilt.quilter/QuiltMessage.Companion.serializer|serializer(){}[0]
+        final fun serializer(kotlin/Array<out kotlinx.serialization/KSerializer<*>>...): kotlinx.serialization/KSerializer<*> // us.tractat.kuilt.quilter/QuiltMessage.Companion.serializer|serializer(kotlin.Array<out|kotlinx.serialization.KSerializer<*>>...){}[0]
+    }
+}
+
 final fun <#A: us.tractat.kuilt.crdt/Quilted<#A>> us.tractat.kuilt.quilter/Quilter(us.tractat.kuilt.core/Seam, #A, kotlinx.serialization/KSerializer<#A>, kotlinx.coroutines/CoroutineScope, us.tractat.kuilt.crdt/ReplicaId = ..., us.tractat.kuilt.quilter/QuilterConfig = ..., us.tractat.kuilt.quilter/MonotonicMillis = ..., kotlinx.serialization/BinaryFormat = ..., kotlin/Function1<kotlin.collections/Set<us.tractat.kuilt.core/PeerId>, kotlin.collections/Set<us.tractat.kuilt.core/PeerId>> = ..., kotlin.random/Random = ...): us.tractat.kuilt.quilter/Quilter<#A> // us.tractat.kuilt.quilter/Quilter|Quilter(us.tractat.kuilt.core.Seam;0:0;kotlinx.serialization.KSerializer<0:0>;kotlinx.coroutines.CoroutineScope;us.tractat.kuilt.crdt.ReplicaId;us.tractat.kuilt.quilter.QuilterConfig;us.tractat.kuilt.quilter.MonotonicMillis;kotlinx.serialization.BinaryFormat;kotlin.Function1<kotlin.collections.Set<us.tractat.kuilt.core.PeerId>,kotlin.collections.Set<us.tractat.kuilt.core.PeerId>>;kotlin.random.Random){0§<us.tractat.kuilt.crdt.Quilted<0:0>>}[0]
 final fun us.tractat.kuilt.quilter/checkReplicationTimeUnderTestDispatcher(kotlinx.coroutines/CoroutineScope, kotlin/String, kotlin/String, us.tractat.kuilt.quilter/MonotonicMillis) // us.tractat.kuilt.quilter/checkReplicationTimeUnderTestDispatcher|checkReplicationTimeUnderTestDispatcher(kotlinx.coroutines.CoroutineScope;kotlin.String;kotlin.String;us.tractat.kuilt.quilter.MonotonicMillis){}[0]
 final fun us.tractat.kuilt.quilter/checkReplicationTimeUnderTestDispatcher(kotlinx.coroutines/CoroutineScope, kotlin/String, kotlin/String, us.tractat.kuilt.quilter/MonotonicMillis, kotlin/String, kotlin.random/Random) // us.tractat.kuilt.quilter/checkReplicationTimeUnderTestDispatcher|checkReplicationTimeUnderTestDispatcher(kotlinx.coroutines.CoroutineScope;kotlin.String;kotlin.String;us.tractat.kuilt.quilter.MonotonicMillis;kotlin.String;kotlin.random.Random){}[0]
+final fun us.tractat.kuilt.quilter/freshReplicaId(us.tractat.kuilt.core/PeerId): us.tractat.kuilt.crdt/ReplicaId // us.tractat.kuilt.quilter/freshReplicaId|freshReplicaId(us.tractat.kuilt.core.PeerId){}[0]

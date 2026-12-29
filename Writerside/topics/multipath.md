@@ -147,10 +147,10 @@ as you would any other:
 
 ```kotlin
 val replicator = Quilter(
-    replica = ReplicaId(seam.selfId.value),
+    replica = freshReplicaId(seam.selfId),
     seam = seam,                 // the composite Seam
     initial = GCounter.ZERO,
-    messageSerializer = QuiltMessage.serializer(GCounter.serializer()),
+    stateSerializer = GCounter.serializer(),
     scope = coroutineScope,
 )
 ```

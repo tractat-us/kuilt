@@ -8,6 +8,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
@@ -188,8 +189,7 @@ internal class VoterLivenessMonitor(
     /**
      * **Test-visibility.** Hand [request] to the eviction loop. A test passes a [EvictionRequest.Lost]
      * naming a detector a rejoin has since replaced, to stand in for a loss about the voter's earlier
-     * seat that reaches the eviction loop late (#3672), or a [EvictionRequest.Vacated] the watcher
-     * would send. No production caller uses it.
+     * seat that reaches the eviction loop late (#3672). No production caller uses it.
      */
     internal fun requestEvictionForTest(request: EvictionRequest) {
         evictions.trySend(request)
@@ -204,6 +204,14 @@ internal class VoterLivenessMonitor(
      * events collector — cancelling the job tears the whole detector down (#1001-class leak guard).
      */
     private fun watch(voterId: NodeId) {
+        registered(voterId).start()
+    }
+
+    /**
+     * [watch] without the start, for a caller that holds [lock]. A detector asks the seam what has arrived as it starts, and the seam
+     * takes a lock of its own for that, which may be held by whoever publishes its peers to a caller of this monitor.
+     */
+    private fun registered(voterId: NodeId): Job {
         val job = monitorScope.launchDetectorFor(
             voterId,
             heartbeatSeam,
@@ -214,7 +222,7 @@ internal class VoterLivenessMonitor(
             start = CoroutineStart.LAZY,
         )
         lock.withLock { detectorJobs.put(voterId, job) }?.cancel()
-        job.start()
+        return job
     }
 
     /**
@@ -223,40 +231,45 @@ internal class VoterLivenessMonitor(
      * cannot both find the same voter unwatched, and a caller told of an old voter set does not act on
      * it.
      */
-    private fun matchDetectorsToVoters() = lock.withLock {
-        val voters = membership.voters.value
-        detectorJobs.keys.filter { it !in voters }.forEach { detectorJobs.remove(it)?.cancel() }
-        voters
-            .filter { it != self && it != evicting && it !in detectorJobs }
-            .forEach { watch(it) }
+    private fun matchDetectorsToVoters() {
+        val unwatched = lock.withLock {
+            val voters = membership.voters.value
+            detectorJobs.keys.filter { it !in voters }.forEach { detectorJobs.remove(it)?.cancel() }
+            voters
+                .filter { it != self && it != evicting && it !in detectorJobs }
+                .map { registered(it) }
+        }
+        unwatched.forEach { it.start() }
     }
 
     /** Whether the detector that reported [loss] is still the one registered for its voter. */
     private fun isCurrent(loss: EvictionRequest.Lost): Boolean =
         lock.withLock { detectorJobs[loss.voter] === loss.detector }
 
+    /** Whether the detector registered for [voter] has been cancelled, as the watcher does for a vacate. */
+    private fun isStopped(voter: NodeId): Boolean = lock.withLock { detectorJobs[voter]?.isCancelled == true }
+
     private fun launchLivenessFan() {
         monitorScope.launch { heartbeatSeam.incoming.collect { rawLiveness.emit(it) } }
     }
 
     /**
-     * Watches for graceful-leave vacate signals on [presence] and triggers immediate eviction.
+     * Asks for the eviction of each voter who leaves, as his leave arrives, so that his seat does not wait
+     * for the reconnect window. It stops his detector, which stays registered until the eviction loop acts.
      *
-     * Polls [GamePresence.vacaters] on every Quilter state change (announced flow). When a new
-     * vacater is seen that is a current voter, stops its detector and asks for its eviction, to
-     * bypass the reconnect window. The detector stays registered until the eviction loop acts.
+     * It acts on each leave once. A voter who took one back and leaves again is asked for again, and so is
+     * one who left before he was seated.
      */
     private suspend fun watchVacaters() {
-        val seenVacaters = mutableSetOf<NodeId>()
-        presence.announced.collect {
-            val newVacaters = presence.vacaters()
-                .map { NodeId(it.value) }
-                .filter { it in membership.voters.value && it !in seenVacaters && it != self }
-            newVacaters.forEach { vacaterId ->
-                seenVacaters += vacaterId
-                // Stop pinging a voter that is leaving voluntarily.
-                lock.withLock { detectorJobs[vacaterId] }?.cancel()
-                evictions.trySend(EvictionRequest.Vacated(vacaterId))
+        var reported = emptyMap<NodeId, Long>()
+        combine(presence.vacating, membership.voters) { vacating, voters ->
+            vacating.mapKeys { NodeId(it.key.value) }.filterKeys { it in voters && it != self }
+        }.collect { leaves ->
+            val new = leaves.filter { (voter, leave) -> reported[voter] != leave }.keys
+            reported = leaves
+            new.forEach { voter ->
+                lock.withLock { detectorJobs[voter] }?.cancel()
+                evictions.trySend(EvictionRequest.Vacated(voter))
             }
         }
     }
@@ -277,21 +290,25 @@ internal class VoterLivenessMonitor(
      * marks him as being evicted there too, so nothing watches him again until the eviction has ended.
      *
      * A vacate counts only while the board still shows that the voter wants no seat, read in the same
-     * section (#3684): he is leaving, or he has come back through [gameSpectate]. One he has taken back is dropped, and if the watcher stopped his detector when it saw
-     * the vacate, a new one watches him. That covers only a vacate this loop reads as leader: on a
-     * host that is not leading, the role check skips the vacate first, and a detector the watcher
-     * stopped stays registered and cancelled, so that voter's seat is left unwatched.
+     * section (#3684): he is leaving, or he has come back through [gameSpectate]. One he has taken back is
+     * dropped. If the watcher stopped his detector for a vacate that this loop drops, or skips because the
+     * host does not lead, a new one watches him.
      */
     private suspend fun evictLostVoters() {
         for (request in evictions) {
             val lostId = request.voter
             // Skip if already evicted (e.g. duplicate signal from detector + vacate).
             if (lostId !in membership.voters.value) continue
-            // Skip if not leader — only the leader can commit membership changes. The detector that
-            // reported the loss has finished, so watch the voter again, or nothing will report him
-            // once this host leads. [watch] cancels the one it replaces: a voter never has two.
+            // Skip if not leader — only the leader can commit membership changes. The detector has
+            // finished, by reporting the loss or because the watcher stopped it for the vacate. So watch
+            // the voter again, or nothing will report him once this host leads. [watch] cancels the one
+            // it replaces: a voter never has two.
             if (node.role.value !is RaftRole.Leader) {
-                if (request is EvictionRequest.Lost && isCurrent(request)) watch(lostId)
+                val unwatched = when (request) {
+                    is EvictionRequest.Lost -> isCurrent(request)
+                    is EvictionRequest.Vacated -> isStopped(lostId)
+                }
+                if (unwatched) watch(lostId)
                 continue
             }
 
@@ -312,7 +329,7 @@ internal class VoterLivenessMonitor(
                     // Cancelled means the watcher stopped it for this vacate. A detector that is not
                     // cancelled lost him, and its own loss is queued, or watches a later seat of his;
                     // either way it is left as it is.
-                    unwatched = detectorJobs[lostId]?.isCancelled == true
+                    unwatched = isStopped(lostId)
                 }
                 current
             }

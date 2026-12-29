@@ -7,10 +7,10 @@ import kotlinx.serialization.KSerializer
 import us.tractat.kuilt.crdt.Quilted
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.quilter.MonotonicMillis
-import us.tractat.kuilt.quilter.QuiltMessage
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.quilter.checkReplicationTimeUnderTestDispatcher
+import us.tractat.kuilt.quilter.freshReplicaId
 import kotlin.random.Random
 
 /**
@@ -20,10 +20,10 @@ import kotlin.random.Random
  * ```kotlin
  * // Before:
  * Quilter(
- *     replica = ReplicaId(room.selfId.value),
+ *     replica = freshReplicaId(room.selfId),
  *     seam = room.channel(channelId),
  *     initial = initial,
- *     messageSerializer = QuiltMessage.serializer(stateSerializer),
+ *     stateSerializer = stateSerializer,
  *     scope = scope,
  *     config = config,
  *     clock = clock,
@@ -42,8 +42,7 @@ import kotlin.random.Random
  * @param id channel identifier passed to [Room.channel]. Same id on both sides of a
  *   2-peer room maps to the same logical channel.
  * @param initial the starting state (typically the CRDT's zero / empty value).
- * @param stateSerializer a [KSerializer] for [S]. The wrapper derives the
- *   [QuiltMessage] envelope serializer internally.
+ * @param stateSerializer the [KSerializer] for [S].
  * @param scope the [CoroutineScope] for background replication coroutines. In tests pass
  *   `backgroundScope` from [kotlinx.coroutines.test.TestScope].
  * @param config optional tuning; defaults to [QuilterConfig] production defaults.
@@ -55,8 +54,11 @@ import kotlin.random.Random
  *   default, [Random.Default]. Under a `TestDispatcher` this call throws while
  *   this is still the default, so a test must pass a seeded `Random(seed)`.
  *
- * @return a fully wired [Quilter]`<S>` whose [Quilter.replica] is derived
- *   from [Room.selfId].
+ * @param replica the id this peer writes under. It defaults to a new one at each call ([freshReplicaId]), since
+ *   [Room.selfId] is the same in each run for a peer that acts as a persona. Read it from [Quilter.replica]. Pass your own if
+ *   the app stores the state and restores it before it writes: [ReplicaId] says when that is safe.
+ *
+ * @return a fully wired [Quilter]`<S>`.
  */
 public fun <S : Quilted<S>> RoomReplicator(
     room: Room,
@@ -67,6 +69,7 @@ public fun <S : Quilted<S>> RoomReplicator(
     config: QuilterConfig = QuilterConfig(),
     @IntroducedAt("0.7.9") clock: MonotonicMillis = MonotonicMillis.System,
     @IntroducedAt("0.7.9") random: Random = Random.Default,
+    @IntroducedAt("0.8.0") replica: ReplicaId = freshReplicaId(room.selfId),
 ): Quilter<S> {
     checkReplicationTimeUnderTestDispatcher(
         scope = scope,
@@ -77,10 +80,10 @@ public fun <S : Quilted<S>> RoomReplicator(
         random = random,
     )
     return Quilter(
-        replica = ReplicaId(room.selfId.value),
+        replica = replica,
         seam = room.channel(id),
         initial = initial,
-        messageSerializer = QuiltMessage.serializer(stateSerializer),
+        stateSerializer = stateSerializer,
         scope = scope,
         config = config,
         clock = clock,

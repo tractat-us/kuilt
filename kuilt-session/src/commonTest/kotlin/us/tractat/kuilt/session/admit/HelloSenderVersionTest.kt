@@ -6,6 +6,8 @@ import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
+// not wire vectors: frames of builds from before the floor, which this one refuses
+
 /**
  * A [AdmitMessage.Hello] built to be sent states its versions even when its author never thought about
  * them (#2117). The decoder keeps the opposite default, `null` for a frame that names no version:

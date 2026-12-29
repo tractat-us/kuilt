@@ -68,10 +68,10 @@ val merged = a.piece(b)  // MaxInt(7) — always the higher value, on every repl
 
 // Or live-replicate it:
 val replicator = Quilter(
-    replica = ReplicaId("node-1"),
+    replica = freshReplicaId(seam.selfId),
     seam = seam,
     initial = MaxInt(0),
-    messageSerializer = QuiltMessage.serializer(MaxInt.serializer()),
+    stateSerializer = MaxInt.serializer(),
     scope = scope,
 )
 replicator.apply(Patch(MaxInt(42)))

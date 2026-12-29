@@ -11,6 +11,7 @@ paths:
   - "kuilt-deal-test/**"
   - "kuilt-seal/**"
   - "kuilt-scale/**"
+  - "kuilt-wire-dump/**"
 ---
 # Replication
 

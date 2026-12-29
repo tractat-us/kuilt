@@ -211,5 +211,6 @@ internal class ChaosSeam(
         if (maxMs > 0L) delay(random.nextLong(0L, maxMs + 1L))
     }
 
+    override fun arrivedFrom(peer: PeerId): Long? = null
     override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
 }

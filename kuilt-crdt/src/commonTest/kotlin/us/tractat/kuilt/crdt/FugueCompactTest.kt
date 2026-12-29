@@ -15,13 +15,9 @@ import us.tractat.kuilt.test.assertAll
 /**
  * Tests for [Fugue] causal-stability GC: [Fugue.compact] and [Fugue.causalDots].
  *
- * Mirrors the shape of [RgaCompactConcurrentInsertSoundnessTest] and
- * [RgaCompactEvictionSafeBarrierTest], following the same four safety conditions
- * from the design note (docs/op-log-crdt-compaction.md):
- *  1. Tombstoned.
- *  2. Causally stable — `id.seq ≤ stableCut[id.replicaId]`.
- *  3. Frontier-complete — this replica has delivered every known dot.
- *  4. No surviving tree anchor — no live Insert has `parent == id` OR `rightOrigin == id`.
+ * What is collected is removed, and causally stable: `id.seq ≤ stableCut[id.replicaId]`.
+ *
+ * That compaction moves no visible element is `CompactionKeepsPlacesTest`'s.
  */
 class FugueCompactTest {
 
@@ -62,14 +58,11 @@ class FugueCompactTest {
         val (f1, op1) = Fugue.empty<String>().insertAt(a, 0, "x")
         val (f2, _) = f1.removeAt(0)!!
 
-        // Make it GC-eligible: causally stable, frontier-complete, no tree-children
         val seq = op1.id.seq
         val stableCut = VersionVector.of(mapOf(a to seq))
-        val frontierMax = stableCut
-        val delivered = stableCut
 
         val (compacted, compactOp) = assertNotNull(
-            f2.compact(stableCut = stableCut, frontierMax = frontierMax, delivered = delivered),
+            f2.compact(stableCut),
             "should compact the tombstoned-and-stable insert",
         )
         // After compaction the Insert is gone from ops, but its dot must still appear in causalDots
@@ -83,32 +76,14 @@ class FugueCompactTest {
     // ── compact — precondition guards ────────────────────────────────────────
 
     @Test
-    fun compactRefusesWhenFrontierIncomplete() {
-        val (f1, op1) = Fugue.empty<String>().insertAt(a, 0, "x")
-        val (f2, _) = f1.removeAt(0)!!
-
-        val seq = op1.id.seq
-        // delivered is BEHIND frontierMax → condition 3 fails
-        val stableCut = VersionVector.of(mapOf(a to seq))
-        val frontierMax = VersionVector.of(mapOf(a to seq, b to 1L))   // knows about B's op
-        val delivered = VersionVector.of(mapOf(a to seq))               // but hasn't delivered it
-
-        assertNull(
-            f2.compact(stableCut = stableCut, frontierMax = frontierMax, delivered = delivered),
-            "must refuse GC while frontier is incomplete",
-        )
-    }
-
-    @Test
     fun compactRefusesWhenNotTombstoned() {
         val (f1, op1) = Fugue.empty<String>().insertAt(a, 0, "x")
 
         val seq = op1.id.seq
         val stableCut = VersionVector.of(mapOf(a to seq))
-        val delivered = stableCut
 
         assertNull(
-            f1.compact(stableCut = stableCut, frontierMax = stableCut, delivered = delivered),
+            f1.compact(stableCut),
             "must refuse GC for a live (non-tombstoned) insert",
         )
     }
@@ -121,24 +96,18 @@ class FugueCompactTest {
         val seq = op1.id.seq
         // stableCut does not yet cover this insert's seq
         val stableCut = VersionVector.of(mapOf(a to seq - 1))
-        val frontierMax = VersionVector.of(mapOf(a to seq))
-        val delivered = frontierMax
 
         assertNull(
-            f2.compact(stableCut = stableCut, frontierMax = frontierMax, delivered = delivered),
+            f2.compact(stableCut),
             "must refuse GC when stableCut has not yet covered the insert's seq",
         )
     }
 
-    // ── compact — safety condition 4 (no surviving tree child) ───────────────
+    // ── compact — elements that others hang from ─────────────────────────────
 
-    /**
-     * A tombstoned Insert whose id is still a live parent MUST NOT be GC'd.
-     * This is the Fugue-specific analogue of RGA's "no surviving successor" rule —
-     * the parent in Fugue's tree, not the sequence predecessor.
-     */
+    /** Only its place is left, and `y` goes on hanging from that (#4750). */
     @Test
-    fun compactDoesNotDropNodeThatIsStillAParent() {
+    fun compactDropsANodeThatIsStillAParent() {
         // Insert "x" at position 0; then insert "y" after "x" (making x the parent of y).
         val (f1, opX) = Fugue.empty<String>().insertAt(a, 0, "x")
         val (f2, opY) = f1.insertAt(a, 1, "y")    // y is a right-child of x in the tree
@@ -150,13 +119,10 @@ class FugueCompactTest {
         val seqY = opY.id.seq
         val maxSeq = maxOf(seqX, seqY)
         val stableCut = VersionVector.of(mapOf(a to maxSeq))
-        val delivered = stableCut
-        val frontierMax = stableCut
 
-        assertNull(
-            f3.compact(stableCut = stableCut, frontierMax = frontierMax, delivered = delivered),
-            "must not GC a tombstoned node whose id is still a live tree parent",
-        )
+        val (compacted, _) = assertNotNull(f3.compact(stableCut))
+        assertEquals(setOf(opX.id), compacted.compactedIds)
+        assertEquals(listOf("y"), compacted.toList())
     }
 
     // ── compact — happy path ──────────────────────────────────────────────────
@@ -169,10 +135,9 @@ class FugueCompactTest {
         val opsBefore = f2.ops.size     // Insert + Remove = 2
         val seq = op1.id.seq
         val stableCut = VersionVector.of(mapOf(a to seq))
-        val delivered = stableCut
 
         val (compacted, compactOp) = assertNotNull(
-            f2.compact(stableCut = stableCut, frontierMax = stableCut, delivered = delivered),
+            f2.compact(stableCut),
         )
         assertTrue(
             compacted.ops.size < opsBefore,
@@ -194,9 +159,8 @@ class FugueCompactTest {
         // Cover all inserts' seqs in the stable cut (opB.id is a Remove, not in Insert list).
         val maxSeq = f4.ops.filterIsInstance<FugueOp.Insert<String>>().maxOf { it.id.seq }
         val stableCut = VersionVector.of(mapOf(a to maxSeq))
-        val delivered = stableCut
 
-        val result = f4.compact(stableCut = stableCut, frontierMax = stableCut, delivered = delivered)
+        val result = f4.compact(stableCut)
         if (result != null) {
             val (compacted, _) = result
             assertEquals(
@@ -231,31 +195,11 @@ class FugueCompactTest {
         val (fB2, opB2) = fB1.insertAt(b, 0, "b2")
         fB = fB2
 
-        // A knows B exists but hasn't seen B's ops; B's frontier reaches opB2.seq
+        // A has not seen B's ops. That does not keep it from cleaning up its own (#4829).
         val maxSeqA = maxOf(opA1.id.seq, opA2.id.seq, opA3.id.seq)
-        val maxSeqB = maxOf(opB1.id.seq, opB2.id.seq)
         val stableCut = VersionVector.of(mapOf(a to maxSeqA))   // only A's ops are stable
-        val frontierMax = VersionVector.of(mapOf(a to maxSeqA, b to maxSeqB))
-        val delivered = stableCut   // A hasn't delivered B's ops yet → frontier incomplete
-
-        // Compaction should refuse (frontier not complete)
-        assertNull(
-            fA.compact(stableCut = stableCut, frontierMax = frontierMax, delivered = delivered),
-            "must refuse: B's ops are in the frontier but not delivered",
-        )
-
-        // Now A delivers B's ops
-        val fAFull = fA.apply(opB1).apply(opB2)
-        val deliveredFull = VersionVector.of(mapOf(a to maxSeqA, b to maxSeqB))
-        val stableFull = VersionVector.of(mapOf(a to maxSeqA, b to maxSeqB))
-
-        val compactResult = fAFull.compact(
-            stableCut = stableFull,
-            frontierMax = stableFull,
-            delivered = deliveredFull,
-        )
-        assertNotNull(compactResult, "should compact once all ops are delivered and stable")
-        val (fACompacted, _) = compactResult
+        val (fAAlone, _) = assertNotNull(fA.compact(stableCut))
+        val fACompacted = fAAlone.apply(opB1).apply(opB2)
 
         // Merge the compacted A with B — B has all of A's ops too
         val fBFull = fB.apply(opA1).apply(opA2).apply(opA3).apply(remA3).apply(remA2).apply(remA1)
@@ -279,9 +223,8 @@ class FugueCompactTest {
 
         val seq = op1.id.seq
         val stableCut = VersionVector.of(mapOf(a to seq))
-        val delivered = stableCut
         val (_, compactOp) = assertNotNull(
-            f2.compact(stableCut = stableCut, frontierMax = stableCut, delivered = delivered),
+            f2.compact(stableCut),
         )
 
         // A peer that still has the full op-log applies the Compact
@@ -297,9 +240,8 @@ class FugueCompactTest {
 
         val seq = op1.id.seq
         val stableCut = VersionVector.of(mapOf(a to seq))
-        val delivered = stableCut
         val (_, compactOp) = assertNotNull(
-            f2.compact(stableCut = stableCut, frontierMax = stableCut, delivered = delivered),
+            f2.compact(stableCut),
         )
 
         val once = f2.apply(compactOp)
@@ -318,7 +260,6 @@ class FugueCompactTest {
     @Test
     fun compactedFormIsByteStable() {
         val serializer = Fugue.wireSerializer(serializer<String>())
-        // FugueOp.Compact.positions is Map<FugueId, FugueId> — requires allowStructuredMapKeys for JSON.
         val json = Json { encodeDefaults = true; allowStructuredMapKeys = true }
         val cbor = Cbor
 
@@ -328,10 +269,9 @@ class FugueCompactTest {
 
         val seq = op1.id.seq
         val stableCut = VersionVector.of(mapOf(a to seq))
-        val delivered = stableCut
 
         val (compacted1, compactOp) = assertNotNull(
-            f2.compact(stableCut = stableCut, frontierMax = stableCut, delivered = delivered),
+            f2.compact(stableCut),
         )
         // Replica 2: receives and applies the compact op
         val compacted2 = f2.apply(compactOp)
@@ -356,7 +296,7 @@ class FugueCompactTest {
         val seqA = opA.id.seq
         val cutA = VersionVector.of(mapOf(a to seqA))
         val (compA, compOpA) = assertNotNull(
-            fARemoved.compact(stableCut = cutA, frontierMax = cutA, delivered = cutA),
+            fARemoved.compact(cutA),
         )
 
         val (fB, opB) = Fugue.empty<String>().insertAt(b, 0, "y")
@@ -364,7 +304,7 @@ class FugueCompactTest {
         val seqB = opB.id.seq
         val cutB = VersionVector.of(mapOf(b to seqB))
         val (compB, compOpB) = assertNotNull(
-            fBRemoved.compact(stableCut = cutB, frontierMax = cutB, delivered = cutB),
+            fBRemoved.compact(cutB),
         )
 
         // Two independent compacted replicas merged via piece
@@ -372,21 +312,16 @@ class FugueCompactTest {
         assertTrue(merged.ops.filterIsInstance<FugueOp.Compact>().isNotEmpty(), "merged state must contain at least one Compact op")
     }
 
-    // ── compact — safety condition 4 (rightOrigin anchor) ────────────────────
 
     /**
-     * A tombstoned Insert whose id is still a live **rightOrigin** MUST NOT be GC'd.
-     *
-     * The rightOrigin anchors right-sibling ordering in [Fugue.buildTree]. Compacting it
-     * would cause [Fugue.buildTree] to substitute it with its nearest ancestor, changing
-     * the observed sibling order and breaking non-interleaving.
+     * The right origin of `x` still counts when only its place is left.
      *
      * The Insert is constructed directly via [FugueOp.Insert] to explicitly control the
      * [FugueOp.Insert.rightOrigin] field, which the high-level [Fugue.insertAt] API does
      * not always produce with a non-null rightOrigin.
      */
     @Test
-    fun compactDoesNotDropNodeThatIsStillARightOriginAnchor() {
+    fun compactDropsANodeThatIsStillARightOrigin() {
         // Manually construct three ops:
         //   opA: Insert("a") as right-child of HEAD
         //   opB: Insert("b") as right-child of a — this is what will become the rightOrigin
@@ -406,12 +341,11 @@ class FugueCompactTest {
         // b is tombstoned, causally stable, but x still references it as rightOrigin.
         // stableCut must cover all inserted ops so condition 2 is met for b.
         val stableCut = VersionVector.of(mapOf(a to maxOf(aId.seq, bId.seq), b to xId.seq))
-        val delivered = stableCut
 
-        assertNull(
-            f.compact(stableCut = stableCut, frontierMax = stableCut, delivered = delivered),
-            "must not GC a tombstoned node whose id is still a live rightOrigin anchor (condition 4)",
-        )
+        assertEquals(listOf("a", "x"), f.toList())
+        val (compacted, _) = assertNotNull(f.compact(stableCut))
+        assertEquals(setOf(bId), compacted.compactedIds)
+        assertEquals(listOf("a", "x"), compacted.toList())
     }
 
     // ── randomized fuzz — compaction preserves toList() ──────────────────────
@@ -421,8 +355,7 @@ class FugueCompactTest {
      * and removes, compact all eligible tombstones, and verify that [Fugue.toList] is
      * unchanged.
      *
-     * This covers the full condition-4 predicate (parent AND rightOrigin) across many
-     * structural shapes that are hard to enumerate by hand.
+     * Most of what it compacts is a parent or a right origin of something that is left.
      */
     @Test
     fun randomizedCompactionPreservesToList() {
@@ -476,11 +409,7 @@ class FugueCompactTest {
             val stableCut = VersionVector.of(allSeqs)
             val delivered = stableCut
 
-            val result = merged.compact(
-                stableCut = stableCut,
-                frontierMax = stableCut,
-                delivered = delivered,
-            )
+            val result = merged.compact(stableCut)
             if (result != null) {
                 val (compacted, compactOp) = result
                 assertEquals(
@@ -547,13 +476,8 @@ class FugueCompactTest {
             .groupBy { it.id.replicaId }
             .mapValues { (_, ops) -> ops.maxOf { it.id.seq } }
         val stableCut = VersionVector.of(allSeqs)
-        val delivered = stableCut
 
-        val result = merged.compact(
-            stableCut = stableCut,
-            frontierMax = stableCut,
-            delivered = delivered,
-        )
+        val result = merged.compact(stableCut)
         if (result != null) {
             val (compacted, compactOp) = result
             assertEquals(expectedList, compacted.toList(), "seed=244 regression: toList() unchanged after compact")
@@ -583,7 +507,7 @@ class FugueCompactTest {
         val (t3, p3) = t2.insertAt(b, 2, "p3")
         val (t4, _) = t3.removeAt(2)!!
         val stable = VersionVector.of(mapOf(b to p3.id.seq))
-        val (_, compactOp) = t4.compact(stable, stable, stable)!!
+        val (_, compactOp) = t4.compact(stable)!!
 
         // A peer that has delivered only p1 and p2 then receives the Compact via `apply`.
         val seeded = Fugue.empty<String>().apply(p1).apply(p2)

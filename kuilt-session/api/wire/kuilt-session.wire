@@ -1,0 +1,87 @@
+// The wire and stored formats of :kuilt-session, read from its serializers. The build checks this file.
+// After a change that is meant: ./gradlew :kuilt-session:updateWireFormats
+// By hand are only the comments in front of a type, and its first word:
+//   fixed: may not change
+//   growing: may gain optional fields: an older reader skips them, or never gets to read them
+//   open: may also gain kinds: an older reader drops those
+//   outside: is not covered by the floor
+//   unmarked: is new, and somebody has to choose one of the other marks
+
+growing us.tractat.kuilt.session.RelayDest = one of
+  all = fields
+  one = fields
+    peer: us.tractat.kuilt.core.PeerId
+
+growing us.tractat.kuilt.session.RelayEnvelope = fields
+  origin: us.tractat.kuilt.core.PeerId
+  dest: us.tractat.kuilt.session.RelayDest
+  payload: list<Byte>
+
+open us.tractat.kuilt.session.admit.AdmitMessage = one of
+  challenge = fields
+    statement: list<Byte>
+  goodbye = fields
+    statement: list<Byte>
+  grant-renewal = fields
+    grant: list<Byte>
+  hello = fields
+    displayName: String
+    sessionId: String
+    deviceId: String? (optional)
+    targetRoom: String? (optional)
+    protocolVersion: Int? (optional)
+    key: us.tractat.kuilt.identity.DidKey? (optional)
+    joinerNonce: list<Byte>? (optional)
+    oldestVersion: Int? (optional)
+  notice = fields
+    statement: list<Byte>
+  proof = fields
+    statement: list<Byte>
+    grants: list<list<Byte>> (optional)
+    personaStatements: list<list<Byte>> (optional)
+    delegation: list<Byte>? (optional)
+    delegationStatements: list<list<Byte>> (optional)
+    revocations: list<Byte>? (optional)
+  reject = fields
+    reason: String
+    code: String? (optional)
+    answers: list<Byte>? (optional)
+    notice: list<Byte>? (optional)
+    retryable: Boolean? (optional)
+  welcome = fields
+    assignedPeerId: String
+    displayName: String
+    sessionId: String
+    key: us.tractat.kuilt.identity.DidKey
+    deviceId: String? (optional)
+    roomId: String? (optional)
+    returnKind: us.tractat.kuilt.session.admit.ReturnKind? (optional)
+    answers: list<Byte>? (optional)
+    grant: list<Byte>? (optional)
+    previousPeerId: String? (optional)
+    persona: String? (optional)
+    hostWelcome: list<Byte>? (optional)
+    hostPersonaStatements: list<list<Byte>> (optional)
+    rosterEntry: list<Byte>? (optional)
+
+fixed us.tractat.kuilt.session.admit.ReturnKind = enum
+  restored
+  returning
+
+open us.tractat.kuilt.session.election.LobbyMessage = one of
+  commit = fields
+    hostId: String
+    epoch: Long
+  freeze = fields
+    hostId: String
+    roster: list<String>
+    epoch: Long
+  freeze-ack = fields
+    hostId: String
+    epoch: Long
+  priority = fields
+    priority: Int
+  reopen = fields
+    epoch: Long
+
+fixed us.tractat.kuilt.session.partition.RoomId = String

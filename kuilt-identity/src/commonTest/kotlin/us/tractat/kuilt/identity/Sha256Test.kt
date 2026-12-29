@@ -4,6 +4,8 @@ import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
+// not wire vectors: the known answers of an algorithm that kuilt does not define
+
 /**
  * [Sha256] against the FIPS 180-2 example messages, on every target. The 448-bit message is the
  * padding edge: at 56 bytes its length field no longer fits in the first block, so the digest takes

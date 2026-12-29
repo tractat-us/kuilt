@@ -1,11 +1,6 @@
 /**
- * Unit tests for [RgaGcCoordinator] against the eviction-safe causal-stability barrier
- * (ADR-003 addendum v3, #262).
- *
- * The coordinator consumes a [CutFrontier] (`stableCut` + `frontierMax`) and this replica's
- * contiguous `delivered` VV, exactly as [Quilter] publishes them. These tests drive
- * those two flows directly as [MutableStateFlow]s (modelling the cut as version vectors, like
- * `RgaCompactEvictionSafeBarrierTest`) — no real replicator, no seq bridge.
+ * Unit tests for [RgaGcCoordinator]. They drive the [CutFrontier] that [Quilter] publishes as a
+ * [MutableStateFlow], with no real replicator.
  *
  * All tests use [UnconfinedTestDispatcher] so coroutine launches are eager.
  */
@@ -51,12 +46,10 @@ class RgaGcCoordinatorTest {
     fun doesNotFireAtEmptyCut() = runTest(UnconfinedTestDispatcher()) {
         val sink = PatchSink(Rga.empty<String>())
         val cut = MutableStateFlow(CutFrontier.EMPTY)
-        val delivered = MutableStateFlow(VersionVector.EMPTY)
 
         RgaGcCoordinator(
             state = sink.stateFlow,
             cutFrontier = cut,
-            delivered = delivered,
             applyCompaction = sink::apply,
             scope = backgroundScope,
         )
@@ -71,45 +64,38 @@ class RgaGcCoordinatorTest {
         val sink = PatchSink(state0)
         val seqA = op.id.seq
         val cut = MutableStateFlow(CutFrontier.EMPTY)
-        val delivered = MutableStateFlow(VersionVector.EMPTY)
 
         RgaGcCoordinator(
             state = sink.stateFlow,
             cutFrontier = cut,
-            delivered = delivered,
             applyCompaction = sink::apply,
             scope = backgroundScope,
         )
 
-        delivered.value = vv(alice to seqA)
         cut.value = CutFrontier(stableCut = vv(alice to seqA), frontierMax = vv(alice to seqA))
         testScheduler.advanceUntilIdle()
 
         assertEquals(0, sink.patches.size, "no tombstones → no compaction patch")
     }
 
-    // ---- basic compaction: fires when frontier-complete AND stableCut covers the tombstone ----
+    // ---- basic compaction: fires when stableCut covers the tombstone ----
 
     @Test
-    fun firesCompactionWhenFrontierCompleteAndStableCovers() = runTest(UnconfinedTestDispatcher()) {
+    fun firesCompactionWhenStableCovers() = runTest(UnconfinedTestDispatcher()) {
         val (s0, opA) = Rga.empty<String>().insertAfter(alice, RgaId.HEAD, "a")
         val (s1, _) = s0.removeAt(0)!! // tombstone "a"
         val seqA = opA.id.seq
 
         val sink = PatchSink(s1)
         val cut = MutableStateFlow(CutFrontier.EMPTY)
-        val delivered = MutableStateFlow(VersionVector.EMPTY)
 
         RgaGcCoordinator(
             state = sink.stateFlow,
             cutFrontier = cut,
-            delivered = delivered,
             applyCompaction = sink::apply,
             scope = backgroundScope,
         )
 
-        // delivered dominates frontierMax (frontier-complete) AND stableCut covers (alice, seqA).
-        delivered.value = vv(alice to seqA)
         cut.value = CutFrontier(stableCut = vv(alice to seqA), frontierMax = vv(alice to seqA))
         testScheduler.advanceUntilIdle()
 
@@ -129,7 +115,6 @@ class RgaGcCoordinatorTest {
         RgaGcCoordinator(
             state = sink.stateFlow,
             cutFrontier = MutableStateFlow(CutFrontier(stableCut = stable, frontierMax = stable)),
-            delivered = MutableStateFlow(stable),
             applyCompaction = sink::apply,
             scope = backgroundScope,
         )
@@ -143,45 +128,39 @@ class RgaGcCoordinatorTest {
         assertEquals(1, sink.patches.size, "clean-up still runs after it")
     }
 
-    // ---- the key diagnostic: refuses when frontier-incomplete ----
+    // ---- a write that has not arrived ----
 
     @Test
-    fun refusesWhenFrontierIncomplete() = runTest(UnconfinedTestDispatcher()) {
-        // A tombstoned "I" is stable, but Carol's frontier witnesses a dot (carol, 1) A has NOT
-        // delivered — frontierMax includes it, delivered does not dominate → GC refused (#275).
+    fun collectsWhileAWriteIsOnItsWay() = runTest(UnconfinedTestDispatcher()) {
+        // Carol has told of a write that is not here. "I" keeps its place, so that write stands right when it comes (#4829).
         val (s0, opI) = Rga.empty<String>().insertAfter(alice, RgaId.HEAD, "I")
         val (s1, _) = s0.removeAt(0)!!
         val seqI = opI.id.seq
 
         val sink = PatchSink(s1)
         val cut = MutableStateFlow(CutFrontier.EMPTY)
-        val delivered = MutableStateFlow(VersionVector.EMPTY)
 
         RgaGcCoordinator(
             state = sink.stateFlow,
             cutFrontier = cut,
-            delivered = delivered,
             applyCompaction = sink::apply,
             scope = backgroundScope,
         )
 
-        delivered.value = vv(alice to seqI, carol to 0L) // A has not delivered carol's dot
         cut.value = CutFrontier(
             stableCut = vv(alice to seqI),
             frontierMax = vv(alice to seqI, carol to 1L), // known-but-undelivered (carol, 1)
         )
         testScheduler.advanceUntilIdle()
 
-        assertEquals(0, sink.patches.size, "frontier-incomplete → GC refused (known-but-undelivered dot)")
-        assertTrue(sink.stateFlow.value.tombstones.contains(opI.id), "I survives")
+        assertEquals(1, sink.patches.size, "nothing waits for carol's write")
     }
 
-    // ---- loop-until-stable: chain GC ----
+    // ---- chain GC ----
 
     @Test
-    fun loopsUntilStableForChainedTombstones() = runTest(UnconfinedTestDispatcher()) {
-        // Insert "a", "b" after "a", remove both. First pass GCs "b" (no successor),
-        // second pass GCs "a" (predecessor freed). One cut emission → both gone.
+    fun collectsAChainOfTombstonesInOnePass() = runTest(UnconfinedTestDispatcher()) {
+        // Insert "a", "b" after "a", remove both. "a" goes although "b" stands after it, so both go together.
         val (s0, opA) = Rga.empty<String>().insertAfter(alice, RgaId.HEAD, "a")
         val (s1, opB) = s0.insertAfter(alice, opA.id, "b")
         val (s2, _) = s1.removeAt(0)!! // remove "a"
@@ -190,23 +169,20 @@ class RgaGcCoordinatorTest {
 
         val sink = PatchSink(s3)
         val cut = MutableStateFlow(CutFrontier.EMPTY)
-        val delivered = MutableStateFlow(VersionVector.EMPTY)
 
         RgaGcCoordinator(
             state = sink.stateFlow,
             cutFrontier = cut,
-            delivered = delivered,
             applyCompaction = sink::apply,
             scope = backgroundScope,
         )
 
-        delivered.value = vv(alice to seqB)
         cut.value = CutFrontier(stableCut = vv(alice to seqB), frontierMax = vv(alice to seqB))
         testScheduler.advanceUntilIdle()
 
         val finalState = sink.stateFlow.value
         assertEquals(emptyList(), finalState.toList())
-        assertTrue(sink.patches.size >= 2, "expected at least 2 compaction passes for chain GC")
+        assertEquals(1, sink.patches.size, "one pass takes the whole chain")
         assertFalse(finalState.tombstones.contains(opA.id), "opA should be GC'd")
         assertFalse(finalState.tombstones.contains(opB.id), "opB should be GC'd")
     }
@@ -221,17 +197,14 @@ class RgaGcCoordinatorTest {
 
         val sink = PatchSink(s1)
         val cut = MutableStateFlow(CutFrontier.EMPTY)
-        val delivered = MutableStateFlow(VersionVector.EMPTY)
 
         RgaGcCoordinator(
             state = sink.stateFlow,
             cutFrontier = cut,
-            delivered = delivered,
             applyCompaction = sink::apply,
             scope = backgroundScope,
         )
 
-        delivered.value = vv(alice to seqA)
         cut.value = CutFrontier(stableCut = vv(alice to seqA), frontierMax = vv(alice to seqA))
         testScheduler.advanceUntilIdle()
 
@@ -260,20 +233,17 @@ class RgaGcCoordinatorTest {
 
         val sink = PatchSink(s1)
         val cut = MutableStateFlow(CutFrontier.EMPTY)
-        val delivered = MutableStateFlow(VersionVector.EMPTY)
         val windowPolicy = WindowPolicy { _, tombstones -> tombstones }
 
         RgaGcCoordinator(
             state = sink.stateFlow,
             cutFrontier = cut,
-            delivered = delivered,
             applyCompaction = sink::apply,
             windowPolicy = windowPolicy,
             scope = backgroundScope,
         )
 
-        // frontier-complete (delivered dominates frontierMax) but stableCut does NOT cover opA.
-        delivered.value = vv(alice to seqA)
+        // stableCut does NOT cover opA.
         cut.value = CutFrontier(stableCut = VersionVector.EMPTY, frontierMax = VersionVector.EMPTY)
         testScheduler.advanceUntilIdle()
 
@@ -289,18 +259,15 @@ class RgaGcCoordinatorTest {
 
         val sink = PatchSink(s1)
         val cut = MutableStateFlow(CutFrontier.EMPTY)
-        val delivered = MutableStateFlow(VersionVector.EMPTY)
 
         RgaGcCoordinator(
             state = sink.stateFlow,
             cutFrontier = cut,
-            delivered = delivered,
             applyCompaction = sink::apply,
             windowPolicy = WindowPolicy.never(),
             scope = backgroundScope,
         )
 
-        delivered.value = vv(alice to seqA)
         cut.value = CutFrontier(stableCut = vv(alice to seqA), frontierMax = vv(alice to seqA))
         testScheduler.advanceUntilIdle()
 

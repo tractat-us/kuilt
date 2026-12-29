@@ -8,6 +8,7 @@ public final class us/tractat/kuilt/gossip/GossipSeam : us/tractat/kuilt/core/Pr
 	public static final field Companion Lus/tractat/kuilt/gossip/GossipSeam$Companion;
 	public synthetic fun <init> (Lus/tractat/kuilt/core/Seam;Lkotlin/random/Random;Lkotlin/jvm/functions/Function0;Lus/tractat/kuilt/liveness/HeartbeatConfig;ILkotlin/ranges/ClosedRange;ILus/tractat/kuilt/gossip/TopologyPolicy;Lus/tractat/kuilt/core/DeliveryPolicy;JLus/tractat/kuilt/gossip/RelayPolicy;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public synthetic fun <init> (Lus/tractat/kuilt/core/Seam;Lkotlin/random/Random;Lkotlin/jvm/functions/Function0;Lus/tractat/kuilt/liveness/HeartbeatConfig;ILkotlin/ranges/ClosedRange;ILus/tractat/kuilt/gossip/TopologyPolicy;Lus/tractat/kuilt/core/DeliveryPolicy;JLus/tractat/kuilt/gossip/RelayPolicy;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun arrivedFrom-ngToHgY (Ljava/lang/String;)Ljava/lang/Long;
 	public fun broadcast ([BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun close (Lus/tractat/kuilt/core/CloseReason;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun flush-VtjQ1oo (JLkotlin/coroutines/Continuation;)Ljava/lang/Object;

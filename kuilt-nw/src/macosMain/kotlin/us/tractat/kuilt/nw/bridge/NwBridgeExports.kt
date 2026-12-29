@@ -275,16 +275,18 @@ public fun nw_stop_browsing(handle: COpaquePointer?): Int {
     }.getOrDefault(-1)
 }
 
+/**
+ * Dials the endpoint and returns at once, with the number of the dial, or `<0` if nothing was dialled. Its connection is called `nw-` and the
+ * number, in every callback and in [nw_disconnect]. So the caller hears of its end by that name, whether it opens
+ * ([nw_set_connection_viability_callback]) or fails ([nw_set_connection_closed_state_callback]).
+ */
 @OptIn(ExperimentalForeignApi::class, ExperimentalNativeApi::class)
 @CName("nw_connect")
 @Suppress("ktlint:standard:function-naming")
 public fun nw_connect(handle: COpaquePointer?, endpointId: CPointer<ByteVar>?): Int {
     if (handle == null || endpointId == null) return -1
     val runtime = handle.asStableRef<NwBridgeRuntime>().get()
-    return runCatchingCancellable {
-        runBlocking { runtime.connect(endpointId.toKString()) }
-        0
-    }.getOrDefault(-1)
+    return runCatchingCancellable { runtime.startConnect(endpointId.toKString()) }.getOrDefault(-1)
 }
 
 @OptIn(ExperimentalForeignApi::class, ExperimentalNativeApi::class)

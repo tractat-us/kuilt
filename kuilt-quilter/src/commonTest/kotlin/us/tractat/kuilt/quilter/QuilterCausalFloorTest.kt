@@ -118,8 +118,8 @@ class QuilterCausalFloorTest {
      *
      * `dropWindow` folds seqs 1 and 2 into the floor, so `causalDots()` afterwards holds only
      * `(a,3)`. A frontier walk that started at `0` would report `0` for `a` — a *regression*
-     * from the 3 it had a moment earlier — which is then gossiped, and `compact`'s condition 3
-     * (`delivered.dominates(frontierMax)`) can never be satisfied again.
+     * from the 3 it had a moment earlier — which is then gossiped, and the group's
+     * stable cut stays below 3 for good.
      */
     @Test
     fun aWindowedRgaUnderAQuilterKeepsItsDeliveredFrontier() = runTest(UnconfinedTestDispatcher()) {
@@ -130,7 +130,7 @@ class QuilterCausalFloorTest {
             replica = a,
             seam = seam,
             initial = Rga.empty<String>(),
-            messageSerializer = QuiltMessage.serializer(Rga.wireSerializer(serializer<String>())),
+            stateSerializer = Rga.wireSerializer(serializer<String>()),
             scope = backgroundScope,
             config = QuilterConfig(expectVirtualTime = true),
             clock = MonotonicMillis { testScheduler.currentTime },

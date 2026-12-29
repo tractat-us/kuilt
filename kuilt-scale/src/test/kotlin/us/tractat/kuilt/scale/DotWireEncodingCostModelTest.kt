@@ -136,7 +136,7 @@ class DotWireEncodingCostModelTest {
 
     private val replica = ReplicaId("replica-0")
 
-    /** [buildInMemoryMesh] names peers `peer-N`, and [Quilter] defaults its replica to the peer id. */
+    /** [buildInMemoryMesh] names peers `peer-N`, and each [Quilter] here writes under its peer's id. */
     private val meshSender = ReplicaId("peer-0")
 
     /**
@@ -179,17 +179,17 @@ class DotWireEncodingCostModelTest {
     private val string = String.serializer()
     private val orSetStoreSerializer = DotMap.serializer(string, DotSet.serializer())
     private val orSetCausalSerializer = Causal.serializer(orSetStoreSerializer)
-    private val orSetCausalFrame = QuiltMessage.serializer(orSetCausalSerializer)
-    private val orSetFrame = QuiltMessage.serializer(ORSet.serializer(string))
-    private val gsetFrame = QuiltMessage.serializer(GSet.serializer(string))
+    private val orSetCausalFrame = StateFrames(orSetCausalSerializer)
+    private val orSetFrame = StateFrames(ORSet.serializer(string))
+    private val gsetFrame = StateFrames(GSet.serializer(string))
 
     private fun <T> bytes(serializer: KSerializer<T>, value: T): ByteArray =
         Cbor.encodeToByteArray(serializer, value)
 
     private fun <T> bytesOf(serializer: KSerializer<T>, value: T): Int = bytes(serializer, value).size
 
-    private fun <S> frameBytes(serializer: KSerializer<QuiltMessage<S>>, state: S, sender: ReplicaId = replica): Int =
-        bytesOf(serializer, QuiltMessage.FullState(sender, state))
+    private fun <S> frameBytes(frames: StateFrames<S>, state: S, sender: ReplicaId = replica): Int =
+        frames.fullState(sender, state).size
 
     // ---- A. the probe families ---------------------------------------------------------------
 
@@ -266,17 +266,20 @@ class DotWireEncodingCostModelTest {
         val context: ArrayInternedContext,
     )
 
-    private val namedFrame = QuiltMessage.serializer(NamedCausal.serializer())
-    private val internedFrame = QuiltMessage.serializer(InternedCausal.serializer())
-    private val arrayFrame = QuiltMessage.serializer(ArrayCausal.serializer())
-    private val labelFrame = QuiltMessage.serializer(LabelCausal.serializer())
-    private val arrayInternedFrame = QuiltMessage.serializer(ArrayInternedCausal.serializer())
+    private val namedFrame = StateFrames(NamedCausal.serializer())
+    private val internedFrame = StateFrames(InternedCausal.serializer())
+    private val arrayFrame = StateFrames(ArrayCausal.serializer())
+    private val arrayInternedFrame = StateFrames(ArrayInternedCausal.serializer())
 
     /** `preferCborLabelsOverNames` only bites where `@CborLabel` is present, so it isolates [LabelDot]. */
     private val labelledCbor = Cbor { preferCborLabelsOverNames = true }
 
     /** Definite-length encoding: a codec flag, not a protocol change. Priced on the baseline mirror. */
     private val definiteCbor = Cbor { useDefiniteLengthEncoding = true }
+
+    private val labelFrame = StateFrames(LabelCausal.serializer(), labelledCbor)
+    private val definiteFrame = StateFrames(NamedCausal.serializer(), definiteCbor)
+    private val definiteArrayInternedFrame = StateFrames(ArrayInternedCausal.serializer(), definiteCbor)
 
     // ---- B. the pin: the baseline probe reproduces today's bytes exactly ----------------------
 
@@ -378,15 +381,15 @@ class DotWireEncodingCostModelTest {
 
         println("\n=== #2037 Phase 0 (B): the pin — baseline probe vs the real Causal frame ===")
         shapes.forEach { (n, r, w) ->
-            val real = bytes(orSetCausalFrame, QuiltMessage.FullState(replica, realCausal(n, r, w)))
-            val mirror = bytes(namedFrame, QuiltMessage.FullState(replica, namedCausal(n, r, w)))
+            val real = orSetCausalFrame.fullState(replica, realCausal(n, r, w))
+            val mirror = namedFrame.fullState(replica, namedCausal(n, r, w))
             println("  n=%6d R=%4d idWidth=%2d  real=%9d b  mirror=%9d b  %s".format(
                 n, r, w, real.size, mirror.size, if (real.contentEquals(mirror)) "IDENTICAL" else "DIVERGED"))
         }
 
         shapes.forEach { (n, r, w) ->
-            val real = bytes(orSetCausalFrame, QuiltMessage.FullState(replica, realCausal(n, r, w)))
-            val mirror = bytes(namedFrame, QuiltMessage.FullState(replica, namedCausal(n, r, w)))
+            val real = orSetCausalFrame.fullState(replica, realCausal(n, r, w))
+            val mirror = namedFrame.fullState(replica, namedCausal(n, r, w))
             assertContentEquals(
                 real, mirror,
                 "the baseline probe must encode byte-for-byte as the real Causal frame at " +
@@ -523,17 +526,14 @@ class DotWireEncodingCostModelTest {
         }
 
         val sample = 128
-        val roundTripped = Cbor.decodeFromByteArray(
-            internedFrame,
-            bytes(internedFrame, QuiltMessage.FullState(replica, internedCausal(sample, 4, DEFAULT_ID_WIDTH))),
-        )
+        val roundTripped = internedFrame.stateIn(internedFrame.fullState(replica, internedCausal(sample, 4, DEFAULT_ID_WIDTH)))
 
         assertAll(
             // A smaller encoding nobody can read back is not a candidate.
             {
                 assertEquals(
                     internedCausal(sample, 4, DEFAULT_ID_WIDTH),
-                    (roundTripped as QuiltMessage.FullState).state,
+                    roundTripped,
                     "the interned frame must round-trip through Cbor",
                 )
             },
@@ -612,10 +612,8 @@ class DotWireEncodingCostModelTest {
             listOf(1_000, GRID_N).forEach { n ->
                 val base = frameBytes(namedFrame, namedCausal(n, 4, w))
                 val array = frameBytes(arrayFrame, arrayCausal(n, 4, w))
-                val label = labelledCbor
-                    .encodeToByteArray(labelFrame, QuiltMessage.FullState(replica, labelCausal(n, 4, w))).size
-                val definite = definiteCbor
-                    .encodeToByteArray(namedFrame, QuiltMessage.FullState(replica, namedCausal(n, 4, w))).size
+                val label = labelFrame.fullState(replica, labelCausal(n, 4, w)).size
+                val definite = definiteFrame.fullState(replica, namedCausal(n, 4, w)).size
                 println("  %9d %9d %12d %12d %12d %12d".format(w, n, base, array, label, definite))
             }
         }
@@ -625,10 +623,8 @@ class DotWireEncodingCostModelTest {
         idWidths.forEach { w ->
             val base = frameBytes(namedFrame, namedCausal(GRID_N, 4, w))
             val array = frameBytes(arrayFrame, arrayCausal(GRID_N, 4, w))
-            val label = labelledCbor
-                .encodeToByteArray(labelFrame, QuiltMessage.FullState(replica, labelCausal(GRID_N, 4, w))).size
-            val definite = definiteCbor
-                .encodeToByteArray(namedFrame, QuiltMessage.FullState(replica, namedCausal(GRID_N, 4, w))).size
+            val label = labelFrame.fullState(replica, labelCausal(GRID_N, 4, w)).size
+            val definite = definiteFrame.fullState(replica, namedCausal(GRID_N, 4, w)).size
             println("  %9d %11.1f%% %11.1f%% %11.1f%% %11.1f%%".format(
                 w,
                 (base - array) * 100.0 / base,
@@ -641,45 +637,31 @@ class DotWireEncodingCostModelTest {
         // A smaller encoding nobody can read back is not a candidate. Round-trip every form
         // through the codec that would carry it, at a shape with more than one replica.
         val sample = 128
-        val arrayRoundTrip = Cbor.decodeFromByteArray(
-            arrayFrame,
-            bytes(arrayFrame, QuiltMessage.FullState(replica, arrayCausal(sample, 4, DEFAULT_ID_WIDTH))),
-        )
-        val labelRoundTrip = labelledCbor.decodeFromByteArray(
-            labelFrame,
-            labelledCbor.encodeToByteArray(
-                labelFrame,
-                QuiltMessage.FullState(replica, labelCausal(sample, 4, DEFAULT_ID_WIDTH)),
-            ),
-        )
-        val definiteRoundTrip = definiteCbor.decodeFromByteArray(
-            namedFrame,
-            definiteCbor.encodeToByteArray(
-                namedFrame,
-                QuiltMessage.FullState(replica, namedCausal(sample, 4, DEFAULT_ID_WIDTH)),
-            ),
-        )
+        val arrayRoundTrip = arrayFrame.stateIn(arrayFrame.fullState(replica, arrayCausal(sample, 4, DEFAULT_ID_WIDTH)))
+        val labelRoundTrip = labelFrame.stateIn(labelFrame.fullState(replica, labelCausal(sample, 4, DEFAULT_ID_WIDTH)))
+        val definiteRoundTrip =
+            definiteFrame.stateIn(definiteFrame.fullState(replica, namedCausal(sample, 4, DEFAULT_ID_WIDTH)))
 
         assertAll(
             // Decodability, first — the cheapest way this whole direction could be dead.
             {
                 assertEquals(
                     arrayCausal(sample, 4, DEFAULT_ID_WIDTH),
-                    (arrayRoundTrip as QuiltMessage.FullState).state,
+                    arrayRoundTrip,
                     "the array-encoded dot must round-trip through Cbor",
                 )
             },
             {
                 assertEquals(
                     labelCausal(sample, 4, DEFAULT_ID_WIDTH),
-                    (labelRoundTrip as QuiltMessage.FullState).state,
+                    labelRoundTrip,
                     "the label-encoded dot must round-trip through the labelled Cbor",
                 )
             },
             {
                 assertEquals(
                     namedCausal(sample, 4, DEFAULT_ID_WIDTH),
-                    (definiteRoundTrip as QuiltMessage.FullState).state,
+                    definiteRoundTrip,
                     "definite-length encoding must round-trip",
                 )
             },
@@ -862,33 +844,18 @@ class DotWireEncodingCostModelTest {
         val reversed = forward.reversed()
         val vv = contextParts(n, replicas, w)
 
-        val canonicalForward = bytes(
-            internedFrame,
-            QuiltMessage.FullState(replica, internedWith(canonicalTable(n, replicas, w), forward, vv)),
-        )
-        val canonicalReversed = bytes(
-            internedFrame,
-            QuiltMessage.FullState(replica, internedWith(canonicalTable(n, replicas, w), reversed, vv)),
-        )
-        val firstSeenForward = bytes(
-            internedFrame,
-            QuiltMessage.FullState(replica, internedWith(firstSeenTable(forward), forward, vv)),
-        )
-        val firstSeenReversed = bytes(
-            internedFrame,
-            QuiltMessage.FullState(replica, internedWith(firstSeenTable(reversed), reversed, vv)),
-        )
+        val canonicalForward = internedFrame.fullState(replica, internedWith(canonicalTable(n, replicas, w), forward, vv))
+        val canonicalReversed = internedFrame.fullState(replica, internedWith(canonicalTable(n, replicas, w), reversed, vv))
+        val firstSeenForward = internedFrame.fullState(replica, internedWith(firstSeenTable(forward), forward, vv))
+        val firstSeenReversed = internedFrame.fullState(replica, internedWith(firstSeenTable(reversed), reversed, vv))
 
-        val arrayForward = bytes(arrayFrame, QuiltMessage.FullState(replica, arrayCausal(n, replicas, w)))
-        val arrayReversed = bytes(
-            arrayFrame,
-            QuiltMessage.FullState(
-                replica,
-                ArrayCausal(
-                    reversed.sortedBy { it.first }
-                        .associate { (key, dot) -> key to listOf(ArrayDot(dot.first, dot.second)) },
-                    ArrayContext(vv.toSortedMap(), emptyList()),
-                ),
+        val arrayForward = arrayFrame.fullState(replica, arrayCausal(n, replicas, w))
+        val arrayReversed = arrayFrame.fullState(
+            replica,
+            ArrayCausal(
+                reversed.sortedBy { it.first }
+                    .associate { (key, dot) -> key to listOf(ArrayDot(dot.first, dot.second)) },
+                ArrayContext(vv.toSortedMap(), emptyList()),
             ),
         )
 
@@ -933,13 +900,11 @@ class DotWireEncodingCostModelTest {
 
     // ---- H. which path actually consumes these bytes ------------------------------------------
 
-    private fun rootDigestBytes(sender: ReplicaId = replica): Int = bytesOf(
-        orSetFrame,
-        QuiltMessage.RootDigest<ORSet<String>>(sender = sender, root = REPRESENTATIVE_ROOT, upThrough = 1L),
-    )
+    private fun rootDigestBytes(sender: ReplicaId = replica): Int =
+        digestFrame(sender, REPRESENTATIVE_ROOT).size
 
     private fun ackBytes(sender: ReplicaId = replica): Int =
-        bytesOf(orSetFrame, QuiltMessage.Ack<ORSet<String>>(acker = sender, sender = sender, seq = 1L))
+        frameOf(QuiltMessage.Ack(acker = sender, sender = sender, seq = 1L)).size
 
     private fun digestRoundBytes(sender: ReplicaId = replica): Int = rootDigestBytes(sender) + ackBytes(sender)
 
@@ -954,31 +919,25 @@ class DotWireEncodingCostModelTest {
      * drift: [theOnPerMutationFullStateDominatesBootstrapAndSteadyStateAlike] pins it against what
      * [ORSet.add] really produces.
      */
-    private fun minimalDeltaBytes(width: Int = DEFAULT_ID_WIDTH): Int = bytesOf(
-        QuiltMessage.serializer(orSetCausalSerializer),
-        QuiltMessage.Delta(
-            sender = replica,
-            seq = 1L,
-            delta = Causal(
-                DotMap(mapOf(element(0) to DotSet(setOf(Dot(ReplicaId(replicaIdOf(0, width)), 1L))))),
-                DotContext.of(Dot(ReplicaId(replicaIdOf(0, width)), 1L)),
-            ),
+    private fun minimalDeltaBytes(width: Int = DEFAULT_ID_WIDTH): Int = orSetCausalFrame.delta(
+        sender = replica,
+        seq = 1L,
+        delta = Causal(
+            DotMap(mapOf(element(0) to DotSet(setOf(Dot(ReplicaId(replicaIdOf(0, width)), 1L))))),
+            DotContext.of(Dot(ReplicaId(replicaIdOf(0, width)), 1L)),
         ),
-    )
+    ).size
 
     /**
      * The same add, through the real [ORSet.add] and [Quilter]'s own frame. Differs from
      * [minimalDeltaBytes] only by `ORSet`'s one-field serialization wrapper — `Causal` reached
      * through a `{"causal": …}` map rather than directly — which is [ORSET_WRAPPER_SLACK] bytes.
      */
-    private fun realDeltaBytes(width: Int = DEFAULT_ID_WIDTH): Int = bytesOf(
-        orSetFrame,
-        QuiltMessage.Delta(
-            sender = replica,
-            seq = 1L,
-            delta = ORSet.empty<String>().add(ReplicaId(replicaIdOf(0, width)), element(0)).delta,
-        ),
-    )
+    private fun realDeltaBytes(width: Int = DEFAULT_ID_WIDTH): Int = orSetFrame.delta(
+        sender = replica,
+        seq = 1L,
+        delta = ORSet.empty<String>().add(ReplicaId(replicaIdOf(0, width)), element(0)).delta,
+    ).size
 
     @Test
     fun theOnPerMutationFullStateDominatesBootstrapAndSteadyStateAlike() {
@@ -1190,7 +1149,7 @@ class DotWireEncodingCostModelTest {
         val clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
         fun flush() = repeat(flushSteps) { testScheduler.advanceTimeBy(1); testScheduler.runCurrent() }
 
-        val messageSerializer = QuiltMessage.serializer(probe.serializer)
+        val probeFrames = StateFrames(probe.serializer)
         val seeded = probe.seed(stateSize)
 
         val mesh = buildInMemoryMesh(MESH_NODES)
@@ -1213,6 +1172,7 @@ class DotWireEncodingCostModelTest {
         val quilters = gossips.map { gossip ->
             Quilter(
                 seam = gossip,
+                replica = ReplicaId(gossip.selfId.value),
                 initial = seeded,
                 valueSerializer = probe.serializer,
                 scope = backgroundScope,
@@ -1294,8 +1254,8 @@ class DotWireEncodingCostModelTest {
         }
         val roundBytes = mesh.clusterMetrics().totalBytesOut - beforeRounds
 
-        val fullState = frameBytes(messageSerializer, quilters.first().state.value, meshSender)
-        val seededState = frameBytes(messageSerializer, seeded, meshSender)
+        val fullState = frameBytes(probeFrames, quilters.first().state.value, meshSender)
+        val seededState = frameBytes(probeFrames, seeded, meshSender)
 
         quilters.forEach { it.close() }
         gossips.forEach { it.close() }
@@ -1554,10 +1514,7 @@ class DotWireEncodingCostModelTest {
             val array = frameBytes(arrayFrame, arrayCausal(GRID_N, 4, w))
             val interned = frameBytes(internedFrame, internedCausal(GRID_N, 4, w))
             val both = frameBytes(arrayInternedFrame, arrayInternedCausal(GRID_N, 4, w))
-            val allThree = definiteCbor.encodeToByteArray(
-                arrayInternedFrame,
-                QuiltMessage.FullState(replica, arrayInternedCausal(GRID_N, 4, w)),
-            ).size
+            val allThree = definiteArrayInternedFrame.fullState(replica, arrayInternedCausal(GRID_N, 4, w)).size
             val sumOfSavings = (base - array) + (base - interned)
             println("  %9d %12d %12d %12d %14d %12d %9.1f%% %12d".format(
                 w, base, array, interned, both, sumOfSavings, (base - both) * 100.0 / base, allThree))
@@ -1694,7 +1651,7 @@ private const val O_N_CONTROL = 3.0
 private const val DELTA_HEADLINE_RATIO = 50.0
 
 /**
- * Converged anti-entropy, per node per round: a `RootDigest` out and an `Ack` back. #1955 took this
+ * Converged anti-entropy, per node per round: a digest out and an `Ack` back. #1955 took this
  * path to a digest exchange and #1986 confirmed the dot-based types inherited it; part (I) asserts
  * the delta path did not disturb it. Re-record from part (I)'s `round b/node` column if the frame
  * itself changes — but check first that it is the frame and not a full state leaking in.
@@ -1702,7 +1659,7 @@ private const val DELTA_HEADLINE_RATIO = 50.0
  * Re-recorded at 134 b from 94 b when the tick moved to `QuiltMessage.VectorDigest` (#3622): the
  * digest now carries one component per replica it has heard from, four in this mesh. So the round
  * stays flat in state size, which is what part (I) asserts, but grows with room size. [rootDigestBytes]
- * still models the older frame, which a peer that has never sent us a vector digest receives.
+ * prices a digest with one component, the least a room that has been written to sends.
  */
 private const val CONVERGED_ROUND_BYTES = 134.0
 

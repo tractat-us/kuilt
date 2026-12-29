@@ -5,6 +5,8 @@ package us.tractat.kuilt.game
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -13,6 +15,7 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -41,12 +44,13 @@ import us.tractat.kuilt.raft.RaftRole
 import us.tractat.kuilt.raft.RaftStorage
 import us.tractat.kuilt.raft.SeamRaftTransport
 import kotlin.random.Random
+import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 /** MuxSeam channel tag for the Raft consensus traffic in [gameHost] and [gameJoin]. */
-private const val RAFT_CHANNEL: Byte = 1
+internal const val RAFT_CHANNEL: Byte = 1
 
 /**
  * The single named [us.tractat.kuilt.session.Room] channel view that carries **all** of
@@ -76,12 +80,12 @@ internal const val GAME_ROOM_CHANNEL: String = "kuilt.game"
  * flood plane, so every channel — Raft, presence, app, heartbeat — sits directly on the one mux and
  * the wire layout is byte-identical to the pre-#1370 arrangement.
  */
-private const val BROADCAST_CHANNEL: Byte = 0
+internal const val BROADCAST_CHANNEL: Byte = 0
 
 /**
  * MuxSeam channel tag for the lobby presence traffic in [gameHost].
  */
-private const val PRESENCE_CHANNEL: Byte = 2
+internal const val PRESENCE_CHANNEL: Byte = 2
 
 /**
  * MuxSeam channel tag carrying the application-envelope [NamedMux] in every bootstrap path.
@@ -92,7 +96,7 @@ private const val PRESENCE_CHANNEL: Byte = 2
  * channels (raft/presence/app-envelope); application channels live in the unbounded [NamedMux]
  * name namespace, never on a reserved tag.
  */
-private const val APP_ENVELOPE_CHANNEL: Byte = 3
+internal const val APP_ENVELOPE_CHANNEL: Byte = 3
 
 /**
  * MuxSeam channel tag for heartbeat ping/pong frames used by [HeartbeatPartitionDetector]
@@ -164,6 +168,8 @@ internal class GamePerPeerSeam(
     override val incoming: Flow<Swatch> get() = rawShared.filter { it.sender == targetPeerId }
     override suspend fun broadcast(payload: ByteArray): Unit = delegate.broadcast(payload)
     override suspend fun sendTo(peer: PeerId, payload: ByteArray): Unit = delegate.sendTo(peer, payload)
+    override val maxPayloadBytes: Int? get() = delegate.maxPayloadBytes
+    override fun arrivedFrom(peer: PeerId): Long? = delegate.arrivedFrom(peer)
     override suspend fun flush(timeout: Duration): FlushOutcome = delegate.flush(timeout)
     override suspend fun close(reason: CloseReason): Unit = Unit
 }
@@ -211,7 +217,9 @@ public class JoinTimeoutException(
  *
  * Distinct from [SpectateTimeoutException] so callers can diagnose "spectators are disabled
  * or the gallery is full" vs "host gone / crashed mid-handshake". Surface this as a
- * user-visible error (e.g. "spectating is not allowed for this game") rather than retrying.
+ * user-visible error (e.g. "spectating is not allowed for this game") rather than retrying at once. A full
+ * gallery can have a place later. Close the seam: a peer that stays connected is still taken for a spectator
+ * who waits, and gets that place.
  */
 public class SpectatorsClosedException(
     message: String = "spectators are not allowed or the spectator cap has been reached",
@@ -422,7 +430,9 @@ internal fun CoroutineScope.bootstrapRosterGiven(
  *   see [gameSpectate].
  * @param maxSpectators Maximum number of spectators to admit. Ignored when [allowSpectators] is
  *   `false`. Once this cap is reached, additional [gameSpectate] calls throw
- *   [SpectatorsClosedException]. Must be ≥ 0.
+ *   [SpectatorsClosedException]. Must be ≥ 0. A spectator who comes back through [gameJoin] and gets a
+ *   seat frees his place, and so does one whose link is gone for longer than the `reconnectWindow` of
+ *   [livenessConfig]. With no [livenessConfig] a spectator who is gone keeps it.
  * @param storage Durable Raft state. Defaults to [InMemoryRaftStorage].
  * @param raftConfig Timing and behaviour parameters. Tests pass
  *   `RaftConfig(expectVirtualTime = true)` — this is the only supported path to
@@ -435,11 +445,12 @@ internal fun CoroutineScope.bootstrapRosterGiven(
  *   automatic seat reclamation must pass a [HeartbeatConfig]. This is an explicit opt-in
  *   because the feature carries observable timing state; omitting it for sessions that have
  *   their own membership management (e.g. `gameNode`) is a supported use case.
- * @param clock Clock for heartbeat liveness measurements. **Required** — no wall-clock default,
+ * @param clock The time of day, for heartbeat liveness and for the count on what this host declares to the
+ *   lobby, so that it replaces what an earlier run under the same peer id left there. **Required** — no wall-clock default,
  *   so a virtual-time caller can never silently fall through to the system clock (the same
  *   "optional ≠ tuning" convention `clusterClient` follows). Production callers pass
- *   `{ kotlin.time.Clock.System.now() }`; tests inject a controllable clock. Read only when
- *   [livenessConfig] is non-null — still pass a clock when omitting liveness.
+ *   `{ kotlin.time.Clock.System.now() }`; tests inject a controllable clock.
+ *   Read with or without a [livenessConfig].
  * @param hostDeclarationTimeout Upper bound on the presence-convergence wait before the
  *   duplicate-host check proceeds regardless. This is genuine tuning, not a functional
  *   switch: a connected-but-silent peer (or a real fabric whose round-trip exceeds the
@@ -518,7 +529,7 @@ public suspend fun CoroutineScope.gameHost(
     val (presenceSeam, appMux) = broadcastPlane(mux, overlay)
 
     val presence = checkNotDuplicateHost(
-        GamePresence(presenceSeam, this, raftConfig.expectVirtualTime, presenceClock, presenceRandom),
+        GamePresence(presenceSeam, this, raftConfig.expectVirtualTime, presenceClock, presenceRandom, clock.asClock()),
         presenceSeam,
         hostDeclarationTimeout,
     )
@@ -541,7 +552,7 @@ public suspend fun CoroutineScope.gameHost(
     // The one membership writer the admission, spectator and eviction loops share (#3135).
     val membership = HostMembership(node, self)
     val latecomerLoop = admitToReturnPolicy(seam, membership, peerCount, presence, returnAt)
-    val spectatorLoop = launchSpectatorManagement(seam, membership, presence, allowSpectators, maxSpectators)
+    val spectatorLoop = launchSpectatorManagement(seam, membership, presence, allowSpectators, maxSpectators, livenessConfig?.reconnectWindow)
 
     // Voter liveness monitoring — optional; enabled when the caller supplies a [livenessConfig].
     // The leader observes PeerLost events and evicts the dead voter, then re-opens the admission
@@ -609,6 +620,10 @@ public suspend fun CoroutineScope.gameHost(
  *   Production leaves the default, [Random.Default]. Under a `TestDispatcher` this call throws
  *   while this is still the default, so a test must pass a
  *   seeded `Random(seed)`.
+ * @param presenceWallClock The time of day, so that what this peer declares replaces what an earlier run under the same
+ *   peer id left on the others' boards. Not [presenceClock], which starts again with each run. Production leaves the
+ *   default, [Clock.System]. Under a `TestDispatcher` this call throws while this is still the default, so a
+ *   test must pass a `Clock` that reads virtual time.
  * @param overlay Optional gossip-flood wrapper for the broadcast plane (presence + app); `null`
  *   (default) gives a flat mux. When non-null it must match the host's overlay so both sides speak
  *   the same broadcast envelope; Raft/heartbeat stay below the flood (#1370). See [gameNode].
@@ -629,6 +644,7 @@ public suspend fun CoroutineScope.gameJoin(
     placement: ConsensusPlacement = ConsensusPlacement.SessionOwned,
     @IntroducedAt("0.7.9") presenceClock: MonotonicMillis = MonotonicMillis.System,
     @IntroducedAt("0.7.9") presenceRandom: Random = Random.Default,
+    @IntroducedAt("0.8.0") presenceWallClock: Clock = Clock.System,
     overlay: (CoroutineScope.(Seam) -> Seam)? = null,
 ): GameSession {
     requireSessionPeerSeating(placement, entryPoint = "gameJoin")
@@ -640,6 +656,7 @@ public suspend fun CoroutineScope.gameJoin(
         randomParameter = "presenceRandom",
         random = presenceRandom,
     )
+    checkWallClockUnderTestDispatcher(this, entryPoint = "gameJoin", parameter = "presenceWallClock", presenceWallClock)
     val mux = MuxSeam(seam, this)
     val raftSeam = mux.channel(RAFT_CHANNEL)
     val (presenceSeam, appMux) = broadcastPlane(mux, overlay)
@@ -647,7 +664,7 @@ public suspend fun CoroutineScope.gameJoin(
     val self = NodeId(seam.selfId.value)
 
     // Announce presence (non-host) so the host's convergence wait sees us promptly.
-    val presence = GamePresence(presenceSeam, this, raftConfig.expectVirtualTime, presenceClock, presenceRandom)
+    val presence = GamePresence(presenceSeam, this, raftConfig.expectVirtualTime, presenceClock, presenceRandom, presenceWallClock)
     answerHeartbeatPings(mux.channel(HEARTBEAT_CHANNEL), presence)
     presence.declarePresent()
 
@@ -682,10 +699,17 @@ public suspend fun CoroutineScope.gameJoin(
  * `maxSpectators >= 1`. If spectators are disabled (the default) or the cap is already reached,
  * [gameSpectate] throws [SpectatorsClosedException] immediately — never a silent hang.
  *
- * **Permanent role — no promotion.** A spectator's [GameSession.node] role is permanently
- * [RaftRole.Learner]. Unlike [gameJoin]'s learner, which the host promotes to voter on
- * admission, a spectator is never promoted. Promoting one mid-game, which handing a live
- * game's leadership to a spectator would need, is deferred to #1445.
+ * **No promotion.** A spectator's [GameSession.node] role stays [RaftRole.Learner]. Unlike [gameJoin]'s
+ * learner, he is not promoted to voter on admission. To play, he closes this session and comes back
+ * through [gameJoin], under the same peer id if he likes, and gets a seat if one is open. A player the
+ * host has evicted gets none again in this session once every seat has been taken for the first time.
+ * Promoting a spectator mid-game, which handing a live game's leadership to him would need, is deferred
+ * to #1445. One thing can still seat him: any peer can write his entry on the lobby board (#3080), and
+ * the host believes one that says he plays.
+ *
+ * **Losing his place.** With a `livenessConfig` the host gives a spectator's place away once his link has
+ * been gone for longer than the `reconnectWindow`. If his link comes back later he is let in again when a
+ * place is free. If the gallery is full by then, he gets no more of the game, and nothing tells him.
  *
  * **Coming back to watch after leaving a seat.** A voter who called [GameSession.leave] and returns here
  * under the same peer id gives his seat up first, and is a learner once the host has freed it. Only a
@@ -721,6 +745,10 @@ public suspend fun CoroutineScope.gameJoin(
  *   Production leaves the default, [Random.Default]. Under a `TestDispatcher` this call throws
  *   while this is still the default, so a test must pass a
  *   seeded `Random(seed)`.
+ * @param presenceWallClock The time of day, so that what this peer declares replaces what an earlier run under the same
+ *   peer id left on the others' boards. Not [presenceClock], which starts again with each run. Production leaves the
+ *   default, [Clock.System]. Under a `TestDispatcher` this call throws while this is still the default, so a
+ *   test must pass a `Clock` that reads virtual time.
  * @param overlay Optional gossip-flood wrapper for the broadcast plane (presence + app); `null`
  *   (default) gives a flat mux. When non-null it must match the host's overlay; Raft/heartbeat stay
  *   below the flood (#1370). See [gameNode].
@@ -738,6 +766,7 @@ public suspend fun CoroutineScope.gameSpectate(
     placement: ConsensusPlacement = ConsensusPlacement.SessionOwned,
     @IntroducedAt("0.7.9") presenceClock: MonotonicMillis = MonotonicMillis.System,
     @IntroducedAt("0.7.9") presenceRandom: Random = Random.Default,
+    @IntroducedAt("0.8.0") presenceWallClock: Clock = Clock.System,
     overlay: (CoroutineScope.(Seam) -> Seam)? = null,
 ): GameSession {
     requireSessionPeerSeating(placement, entryPoint = "gameSpectate")
@@ -749,6 +778,7 @@ public suspend fun CoroutineScope.gameSpectate(
         randomParameter = "presenceRandom",
         random = presenceRandom,
     )
+    checkWallClockUnderTestDispatcher(this, entryPoint = "gameSpectate", parameter = "presenceWallClock", presenceWallClock)
     val mux = MuxSeam(seam, this)
     val raftSeam = mux.channel(RAFT_CHANNEL)
     val (presenceSeam, appMux) = broadcastPlane(mux, overlay)
@@ -756,7 +786,7 @@ public suspend fun CoroutineScope.gameSpectate(
     val self = NodeId(seam.selfId.value)
 
     // Announce spectate intent so the host can enumerate spectator-intending replicas.
-    val presence = GamePresence(presenceSeam, this, raftConfig.expectVirtualTime, presenceClock, presenceRandom)
+    val presence = GamePresence(presenceSeam, this, raftConfig.expectVirtualTime, presenceClock, presenceRandom, presenceWallClock)
     presence.declareSpectate()
 
     // Start as a learner with no known voters. The host will commit a config that includes
@@ -1051,7 +1081,14 @@ private suspend fun CoroutineScope.admitToReturnPolicy(
  * On every new spectator declaration:
  *   - If [allowSpectators] and the [maxSpectators] cap is not yet reached → admit the peer as a
  *     permanent learner.
- *   - Otherwise → publish spectators-closed and exit.
+ *   - Otherwise → publish spectators-closed. It stands until a place comes free, and for good if
+ *     [allowSpectators] is `false`.
+ *
+ * A spectator gives his place up in two ways (#4837): he comes back to play and gets a seat, or his link is gone
+ * for longer than [reconnectWindow]. Only the second goes by his link. The first goes by his entry on the board, which any
+ * peer can write (#3080): while he is connected and a seat is open, a false "present" takes him out of the gallery and
+ * seats him. He tells nobody that he leaves, since [GameSession.leave] does nothing for a spectator. With no
+ * [reconnectWindow] nobody decides that he is gone, as for a voter's seat.
  *
  * A voter who left and came back to watch can still hold his seat (#3684). While the gallery is open he
  * waits, without holding up anyone else or taking a place, until the seat is free. The liveness monitor
@@ -1069,22 +1106,63 @@ private fun CoroutineScope.launchSpectatorManagement(
     presence: GamePresence,
     allowSpectators: Boolean,
     maxSpectators: Int,
+    reconnectWindow: Duration?,
 ): Job =
     launch {
+        if (reconnectWindow != null) launch { freePlacesOfTheGone(seam, membership, reconnectWindow) }
+        val placeFree = membership.spectators.map { allowSpectators && it.size < maxSpectators }
+        val placed = combine(membership.spectators, membership.voters) { spectators, voters -> spectators + voters }
         membership.keepAdmitting {
             while (true) {
-                // Only this loop admits spectators, so the answer holds while it waits for the next one.
-                val open = allowSpectators && membership.spectators.value.size < maxSpectators
-                if (!open) {
-                    nextSpectatorPeer(presence, seam, excluded = membership.spectators)
+                // Only this loop admits spectators, so a place that is free stays free while it waits for the next one.
+                if (placeFree.first()) {
+                    presence.declareSpectatorsOpen()
+                    membership.admitSpectator(nextSpectatorPeer(presence, seam, excluded = placed))
+                } else if (somebodyIsTurnedAway(placeFree) { nextSpectatorPeer(presence, seam, excluded = membership.spectators) }) {
                     presence.declareSpectatorsClosed()
-                    break
+                    placeFree.first { it }
                 }
-                val placed = combine(membership.spectators, membership.voters) { spectators, voters -> spectators + voters }
-                membership.admitSpectator(nextSpectatorPeer(presence, seam, excluded = placed))
             }
         }
     }
+
+/** Waits for [nextSpectator] in a full gallery. `false` if a place comes free first. */
+private suspend fun somebodyIsTurnedAway(placeFree: Flow<Boolean>, nextSpectator: suspend () -> NodeId): Boolean =
+    merge(
+        flow {
+            nextSpectator()
+            emit(true)
+        },
+        placeFree.filter { it }.map { false },
+    ).first()
+
+/**
+ * Takes each spectator out whose link has been gone for all of [window], until cancelled. A link that comes back stops
+ * the count. A link that is up and silent is not counted: a spectator answers no pings.
+ */
+private suspend fun freePlacesOfTheGone(seam: Seam, membership: HostMembership, window: Duration) {
+    fun isAway(spectator: NodeId) = PeerId(spectator.value) !in seam.peers.value
+    membership.keepAdmitting {
+        coroutineScope {
+            val gone = Channel<NodeId>(Channel.UNLIMITED)
+            launch {
+                val counting = mutableMapOf<NodeId, Job>()
+                combine(membership.spectators, seam.peers) { _, _ -> }.collect {
+                    val away = membership.spectators.value.filter(::isAway).toSet()
+                    (counting.keys - away).forEach { counting.remove(it)?.cancel() }
+                    (away - counting.keys).forEach { spectator ->
+                        counting[spectator] = launch {
+                            delay(window)
+                            gone.send(spectator)
+                        }
+                    }
+                }
+            }
+            // The change is made here, so that a link that comes back does not cancel it half way.
+            for (spectator in gone) membership.dismissSpectator(spectator) { isAway(spectator) }
+        }
+    }
+}
 
 /**
  * Admit connecting voter peers as learner→voter until the cluster reaches [target] voters.
@@ -1092,7 +1170,8 @@ private fun CoroutineScope.launchSpectatorManagement(
  * Drives the shared admit loop used by both the synchronous return-watermark phase and the
  * background latecomer phase of [gameHost], and by [VoterLivenessMonitor]'s replacement. Each
  * promotion goes through [membership], which keeps every other member. Skips any admitted spectator
- * — a permanent learner must not consume a voter seat — and any peer in [excluded],
+ * — a permanent learner must not consume a voter seat — until he says that he has come back to play,
+ * and any peer in [excluded],
  * which is asked again each time the peers or the voters change.
  *
  * The roster can fill without this loop, when a failed eviction turns out to have been undone (#4636).
@@ -1112,10 +1191,10 @@ internal suspend fun admitVotersUntil(
 
 /**
  * Suspends until a voter-intending peer appears in [seam.peers] that is neither an admitted voter,
- * an admitted spectator, nor in [excluded], then returns that peer's [NodeId]. Returns null if the
+ * an admitted spectator who still watches, nor in [excluded], then returns that peer's [NodeId]. Returns null if the
  * roster reaches [target] voters first.
  *
- * Spectator NodeIds are excluded: they are identified by checking [presence.spectators] and
+ * Spectator NodeIds are excluded: they are identified by checking [presence.spectating] and
  * mapping to [NodeId]. This ensures a spectator peer connecting to the mesh never consumes
  * a voter seat — the voter loop simply waits past it for the next non-spectator peer.
  */
@@ -1126,12 +1205,19 @@ private suspend fun nextVoterPeer(
     excluded: () -> Set<NodeId>,
     presence: GamePresence,
 ): NodeId? {
-    // Combine peers, announced and the admitted rosters so the exclusion set refreshes whenever
-    // any of them changes: a spectator that declares just before connecting is still excluded, and
-    // a peer another admission loop has just admitted is not picked again.
-    return combine(seam.peers, presence.announced, membership.voters, membership.spectators) { peerSet, _, voters, spectators ->
-        val currentSpectators = presence.spectators().map { NodeId(it.value) }.toSet()
-        val allExcluded = voters + spectators + excluded() + currentSpectators
+    // Combine peers, declared spectators and the admitted rosters so the exclusion set refreshes whenever
+    // any of them changes: a spectator that declares just before connecting is still excluded, one that
+    // comes back to play is not (#4828, #4837), and a peer another admission loop has just admitted is not picked again.
+    return combine(
+        seam.peers,
+        presence.spectating,
+        presence.playing,
+        membership.voters,
+        membership.spectators,
+    ) { peerSet, _, _, voters, spectators ->
+        // The board is read here: what its two flows deliver can be older than the peer that `peers` shows.
+        val inTheGallery = spectators - presence.players().map { NodeId(it.value) }.toSet()
+        val allExcluded = voters + inTheGallery + excluded() + presence.spectators().map { NodeId(it.value) }
         val full = voters.size >= target
         NextVoter(full, peerSet.map { NodeId(it.value) }.firstOrNull { !full && it !in allExcluded })
     }
@@ -1155,8 +1241,9 @@ private suspend fun nextSpectatorPeer(
 ): NodeId {
     // Combine spectator declarations with connected peers so the result stays fresh as
     // new declarations arrive, a returning peer's included, or new peers connect.
-    return combine(presence.spectating, seam.peers, excluded) { spectators, peerSet, excludedIds ->
-        val spectatorNodeIds = spectators.map { NodeId(it.value) }.toSet()
+    return combine(presence.spectating, seam.peers, excluded) { _, peerSet, excludedIds ->
+        // Read here, as in [nextVoterPeer].
+        val spectatorNodeIds = presence.spectators().map { NodeId(it.value) }.toSet()
         val connectedPeerIds = peerSet.map { NodeId(it.value) }.toSet()
         (spectatorNodeIds intersect connectedPeerIds - excludedIds).firstOrNull()
     }

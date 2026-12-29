@@ -10,8 +10,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
-import kotlinx.serialization.cbor.Cbor
-import us.tractat.kuilt.core.BoundedCbor
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PumpFailure
 import us.tractat.kuilt.core.PumpVerdict
@@ -135,7 +133,9 @@ public data class BoundedCounterTransferConfig(
  *
  * @param coordSeam a [us.tractat.kuilt.core.MuxSeam] channel — must be pre-wired by the caller.
  * @param state live [BoundedCounter] state (updated whenever [Quilter] applies a patch).
- * @param self this replica's [ReplicaId].
+ * @param self this replica's [ReplicaId]. It must be `ReplicaId(coordSeam.selfId.value)`, since the coordinators find each
+ *   other's quota by peer id, so give the counter's [Quilter] that id too and not its default. The counter then depends on
+ *   the peer's stored state: one that starts again with that id and an empty counter spends quota it had spent before.
  * @param applyTransfer called by the donor side with a transfer [Patch]; the caller is expected to
  *   invoke [Quilter.apply] so the delta propagates to peers.
  * @param scope the caller's [CoroutineScope]. The coordinator launches nothing directly into it —
@@ -154,6 +154,12 @@ public class BoundedCounterTransferCoordinator(
     private val config: BoundedCounterTransferConfig = BoundedCounterTransferConfig(),
     private val equalizerConfig: BoundedCounterEqualizerConfig? = null,
 ) : ScopedCloseable(scope) {
+    init {
+        require(self.value == coordSeam.selfId.value) {
+            "A BoundedCounterTransferCoordinator finds each peer's quota by its peer id, so self must be ${coordSeam.selfId.value}, not ${self.value}."
+        }
+    }
+
     private val serializer = BoundedCounterCoordMessage.serializer()
     private val lock = reentrantLock()
 
@@ -280,7 +286,7 @@ public class BoundedCounterTransferCoordinator(
     private fun dispatch(sender: PeerId, swatch: Swatch) {
         // A frame that does not decode, including a request for fewer than one unit, which
         // TransferRequest refuses as it is read, is a peer's mistake rather than ours: no trace.
-        val msg = runCatchingCancellable { swatch.decode(BoundedCbor(Cbor), serializer) }
+        val msg = runCatchingCancellable { swatch.decode(ENVELOPE, serializer) }
             .onFailure { logger.debug { "dropping undecodable coordinator frame from $sender: ${it.describeForLog()}" } }
             .getOrNull() ?: return
         when (msg) {
@@ -410,5 +416,5 @@ public class BoundedCounterTransferCoordinator(
         quotaOrNull(replica)?.let { it > threshold } ?: true
 
     private fun encode(msg: BoundedCounterCoordMessage): ByteArray =
-        Cbor.encodeToByteArray(serializer, msg)
+        ENVELOPE.encodeToByteArray(serializer, msg)
 }

@@ -1,5 +1,6 @@
 package us.tractat.kuilt.stream
 
+// wire vectors: a TCP link
 /**
  * A verbatim copy of `kuilt-stream/wire/tcp-wire-v1.vectors.json`, the TCP wire's golden vectors.
  *

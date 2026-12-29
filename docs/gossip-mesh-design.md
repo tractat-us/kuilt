@@ -167,10 +167,11 @@ with it via `sendTo`. The receiver merges idempotently (join-semilattice), so
 delivery is order-independent and a reconcile may safely be repeated.
 
 As shipped in Phase 1 this pushed the current post-merge **full state** every
-round, whatever the peer already had. Since **#1955** it sends a
-`QuiltMessage.RootDigest` instead — a 64-bit FNV-1a hash of the encoded state,
-plus the sender's own-delta high-water — and the receiver replies with a
-`QuiltMessage.FullStateRequest` only when its own root differs. `FullState` is
+round, whatever the peer already had. Since **#1955** it sends a digest instead,
+today `QuiltMessage.VectorDigest` — a 64-bit FNV-1a hash of the encoded state,
+plus what the sender has seen of every replica's deltas (#3622) — and the receiver
+replies with a `QuiltMessage.FullStateRequest` only when its own root differs and the
+digest shows something it lacks. `FullState` is
 untouched and remains the fallback; see "Digest-gated reconcile" below for the
 measured effect and for why the digest has to carry that high-water.
 
@@ -197,17 +198,9 @@ request → state) where it took one, so a frame lost mid-exchange costs a furth
 that the unconditional push did not. Eventual convergence is unaffected — the next round
 that selects the peer starts over — but heal latency has a longer tail than before.
 
-The gate also assumes the peer can *read* a digest, which a build predating #1955 cannot:
-it drops the frame at the decode guard, and this side's anti-entropy towards it stops
-dead. #2006 closed that by keying the gate to evidence rather than assuming it. A peer
-that has sent us a `RootDigest` of its own is proven — silence in *reply* would be
-ambiguous, since a converged peer answers a matched root with nothing, but nothing except
-a current build ever *sends* one. An unproven peer is sent the state alongside the digest,
-which is the pre-#1955 cost and never worse. Two details carry it: the digest goes to
-every peer regardless, because it is the only thing that can ever set the latch; and first
-contact announces one beside its `FullState`, because otherwise the proof waits on the
-peer's own tick drawing us — the same coupon-collector tail as above, during which a mesh
-of entirely current peers would take the fallback on nearly every round.
+The gate also assumes the peer can *read* a digest. Every build that can share a room
+can (#4572), so nothing is sent beside it any more. Until then #2006 sent the whole state
+to any peer that had not yet sent a digest of its own.
 
 ### Named follow-ups
 
@@ -220,10 +213,11 @@ can reach flipped that verdict: a converged 100k-entry `GSet` node was paying
 **58.1 KB/s** of steady-state egress, ≈5 GB/day, purely to tell peers things they
 already knew.
 
-What shipped is a **bare root hash, not a tree.** `QuiltMessage.RootDigest(sender,
-root, upThrough)` carries a 64-bit FNV-1a hash of the `binaryFormat`-encoded state;
+What shipped is a **bare root hash, not a tree.** It went out as `RootDigest(sender,
+root, upThrough)`; `VectorDigest` has since taken its place, with a vector where
+`upThrough` was. It carries a 64-bit FNV-1a hash of the `binaryFormat`-encoded state;
 a receiver whose own root differs answers `QuiltMessage.FullStateRequest` and the
-sender ships `FullState` exactly as before. Measured: a converged round drops to two
+sender ships `FullState` exactly as before. Measured then: a converged round drops to two
 small frames — the 54–57 b digest out, plus the matched peer's 40–46 b `Ack` of
 `upThrough` back, ~94–103 b in all — both flat in state size, so steady-state egress
 at 100k entries falls to **roughly 1.7 B/s**, a ~34,000× reduction. (Treat the
@@ -368,10 +362,15 @@ the tens–low-hundreds target the flood's redundant sends are bounded by k, not
   most once. The TTL (default 16, well above the k-regular overlay diameter) is
   only a hard cap against pathological loops. A node also drops its *own* broadcast
   echoed back.
-- **`sendTo` stays unwrapped** — point-to-point, no header, no relay (a full-mesh
+- **`sendTo` is not flooded** — point-to-point, no relay header, no relay (a full-mesh
   base reaches any peer directly). A receiver tells a relay frame from a raw
   `sendTo` frame (and from a heartbeat ping/pong, a distinct text prefix) by the
   frame magic + structural decode.
+- **A `sendTo` frame that looks like one of the overlay's own is marked (#4853).** A room
+  over the overlay has heartbeats of its own, with the same text prefix, and the overlay used
+  to keep those too. So `sendTo` puts the four bytes `gsd1` in front of a frame that starts
+  like a heartbeat, like a `GossipFrame` or like the mark itself, and the far end takes them
+  off (`MarkedFrame`). The overlay neither answers nor hides such a heartbeat.
 - **Cost.** Per broadcast, total relay sends are ≈ N·k (each of N nodes floods to
   ~k neighbours once) — sub-quadratic vs the full-mesh N·(N−1). The sim harness
   asserts this bound and single-delivery convergence.
@@ -435,7 +434,7 @@ sender for each (`OutgoingLinks`, #4482). A neighbour that stops reading holds u
   round. A broadcast that is said once, with no replica behind it, is not repaired.
 - **`sendTo` waits for the broadcasts queued ahead of it,** so one link still sees the order of sending.
 - **`flush` waits for the queues, and `close` does not.** An idle link has the frame before `broadcast`
-  returns, so only a link that is behind can lose one to a close.
+  returns, so only a link that is behind can lose one to a close. A neighbour that leaves meanwhile does not count against the answer.
 - **A queue ends with its link:** when the neighbour leaves the roster, or the seam closes, the send in
   progress is cancelled too.
 

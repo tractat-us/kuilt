@@ -24,9 +24,11 @@ import kotlin.test.assertNull
 @OptIn(HelloWireForm::class) // it stands in for builds that named no version, or no key
 class HelloVersionWireCompatTest {
 
+    // wire vectors: a Hello without a version
     /** `AdmitMessage.encode(Hello("Ada", "s-1", targetRoom = "room-7"))` before #1569 added the version. */
     private val goldenVersionlessHello =
         "619f6568656c6c6fbf6b646973706c61794e616d65634164616973657373696f6e496463732d316a746172676574526f6f6d66726f6f6d2d37ffff"
+    // end of wire vectors
 
     @Test
     fun `a hello minted before the version field decodes with a null version`() {

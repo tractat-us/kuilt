@@ -85,13 +85,11 @@ peers that dial each other at the same moment end up on the same single link wit
 coordination.
 
 ```kotlin
-val memory = LinkMemory(me) // keep it for as long as you dial
-val mesh: Mesh = meshSeam(memory, connections = listOf(connectionToB, connectionToC), dispatcher)
+val mesh: Mesh = meshSeam(LinkMemory(me), connections = listOf(connectionToB, connectionToC), dispatcher)
 ```
 
-`LinkMemory` holds this peer's id and how often it has let a peer go. Say your phone's link dies and
-you dial again. The other end may still hold the old link, and that count tells it which one is new. So
-keep the memory in your `Loom`, and do not make one for each dial.
+`LinkMemory` holds this peer's id. Say your phone's link dies and you dial again. The other end may still
+hold the old link. Your new one says that you have no other, so both ends take it. You keep nothing from one dial to the next.
 
 `meshSeam()` suspends until every greeting completes, then returns a `Mesh` (a
 `Seam` plus `addLink`). Each peer's roster includes itself and every reachable
@@ -115,7 +113,12 @@ subclassing `MeshConformanceSuite`.)
 A peer that errors or disconnects is dropped from `peers` and the mesh keeps
 running — it stays `Woven` until you call `close()`. A peer that dials in *after*
 construction is admitted live with `Mesh.addLink(connection)`, which runs the same
-greeting and dedup before adding it to the roster.
+greeting and dedup before adding it to the roster. It answers what became of the link:
+in use, a duplicate, or turned away and for how long.
+
+If you doubt the link to a peer that `peers` still lists, because your app has come back
+to the front, say, dial it again with `addLink(connection, redialOf = peer)`. Then the new
+link wins at both ends, and the peer never leaves `peers`.
 
 ## Beyond two topologies
 

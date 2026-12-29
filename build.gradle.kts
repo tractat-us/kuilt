@@ -5742,6 +5742,353 @@ val forbidTightRunTestTimeout by tasks.registering {
     }
 }
 
+// Locates a `runTest` whose result its function does not return, for `forbidUnreturnedRunTest` below. Same `object`
+// rationale as `KotlinCodeScanner`: it is called from inside `doLast`.
+//
+// It reads declarations and calls out of the stripped text. A call is RETURNED when it is the first thing in an expression
+// body (`= runTest(…) { … }`) or stands right after `return`. A function that returns one is a helper, and a call of a
+// helper is held to the same rule, however many helpers deep.
+object UnreturnedRunTestScanner {
+    /** [path] is relative to the root, `<module>/src/<source set>/…`. */
+    class Source(val path: String, val raw: String)
+
+    data class Hit(val path: String, val line: Int, val callee: String)
+
+    private class Function(val name: String, val nameAt: Int, val isPrivate: Boolean, val takesNothing: Boolean, val body: IntRange, val isExpression: Boolean)
+
+    private class Call(val name: String, val at: Int, val passesNothing: Boolean)
+
+    private class Parsed(val path: String, val code: String) {
+        val module = path.substringBefore("/src/")
+        val isMain = path.substringAfter("/src/").substringBefore('/').endsWith("Main")
+        val functions = functionsIn(code)
+        val calls = callsIn(code, functions.map { it.nameAt }.toSet())
+
+        fun enclosing(call: Call): Function? = functions.filter { call.at in it.body }.maxByOrNull { it.body.first }
+
+        fun isReturned(call: Call): Boolean {
+            val function = enclosing(call) ?: return false
+            val before = code.substring(function.body.first, call.at)
+            return (function.isExpression && before.isBlank()) || returned.containsMatchIn(before)
+        }
+
+        fun lineOf(call: Call): Int = code.take(call.at).count { it == '\n' } + 1
+    }
+
+    private class Helper(val file: Parsed, val function: Function) {
+        fun isVisibleIn(other: Parsed) =
+            file === other || (!function.isPrivate && (file.module == other.module || file.isMain))
+    }
+
+    private val returned = Regex("""\breturn\s+$""")
+    private val declaration = Regex("""\bfun\b""")
+    private val word = Regex("""\w+""")
+    private val bodyStart = Regex("""\s*(?::[^={\n]+)?(?:\s*\bwhere\s[^={\n]+(?:(?<=,)\n[^={\n]+)*)?\s*([={])""")
+    private val callee = Regex("""(?<![\w.])(\w+)(?:[ \t]*(?=[({])|(?=<))""")
+    private val delegation = Regex("""\bby\s+$""")
+    private val backticked = Regex("""(\bfun\s[^`(\n]*)`[^`\n]+`""")
+
+    /** Every `runTest`, or call of a helper that returns one, that is not returned. */
+    fun hits(sources: List<Source>): List<Hit> {
+        val files = sources.map { Parsed(it.path, KotlinCodeScanner.stripNonCode(withPlainNames(it.raw))) }
+        val helpers = mutableMapOf<String, MutableList<Helper>>()
+        fun returnsOne(file: Parsed, call: Call): Boolean {
+            if (call.name == "runTest") return true
+            val named = helpers[call.name] ?: return false
+            // A file's own function of that name is the one it means.
+            val own = file.functions.any { it.name == call.name }
+            return named.any { (if (own) it.file === file else it.isVisibleIn(file)) && (call.passesNothing || !it.function.takesNothing) }
+        }
+        val pending = files.flatMap { file -> file.calls.filter(file::isReturned).map { file to it } }.toMutableList()
+        do {
+            val found = pending.filter { (file, call) -> returnsOne(file, call) }
+            found.forEach { (file, call) ->
+                val function = file.enclosing(call)!!
+                helpers.getOrPut(function.name) { mutableListOf() }.add(Helper(file, function))
+            }
+            pending.removeAll(found.toSet())
+        } while (found.isNotEmpty())
+        return files.flatMap { file ->
+            file.calls.filter { returnsOne(file, it) && !file.isReturned(it) }.map { Hit(file.path, file.lineOf(it), it.name) }
+        }
+    }
+
+    /** `stripNonCode` takes the apostrophe in a test's name for a char literal and drops the rest of the line. */
+    private fun withPlainNames(raw: String): String {
+        var n = 0
+        return backticked.replace(raw) { "${it.groupValues[1]}backticked${n++}" }
+    }
+
+    private fun functionsIn(code: String): List<Function> = declaration.findAll(code).mapNotNull { match ->
+        val name = nameAfter(code, match.range.last + 1) ?: return@mapNotNull null
+        val open = code.indexOf('(', name.range.last)
+        val close = closing(code, open)
+        val start = bodyStart.matchAt(code, close + 1) ?: return@mapNotNull null
+        val isExpression = start.groupValues[1] == "="
+        val from = start.range.last + 1
+        val line = code.substring(code.lastIndexOf('\n', match.range.first) + 1, match.range.first)
+        val to = if (isExpression) endOfExpression(code, from, line.length - line.trimStart().length) else closing(code, start.range.last)
+        val isPrivate = "private" in word.findAll(line.substring(line.indexOfLast { it in "{};" } + 1)).map { it.value }
+        Function(name.value, name.range.first, isPrivate, code.substring(open + 1, close).isBlank(), from until to, isExpression)
+    }.toList()
+
+    /** The name in a head that goes on at [from], after the type parameters and the receiver. None if it is not a named function's. */
+    private fun nameAfter(code: String, from: Int): MatchResult? {
+        var at = afterTypes(code, from)
+        while (at < code.length) {
+            if (code[at] == '(') {
+                // The receiver is a function type.
+                at = afterSpace(code, closing(code, at) + 1)
+            } else {
+                val name = word.matchAt(code, at) ?: return null
+                at = afterSpace(code, name.range.last + 1)
+                if (code.startsWith("(", at)) return name
+                at = afterTypes(code, at)
+            }
+            if (code.startsWith("?", at)) at++
+            if (!code.startsWith(".", at)) return null
+            at = afterSpace(code, at + 1)
+        }
+        return null
+    }
+
+    private fun afterSpace(code: String, from: Int): Int = (from until code.length).firstOrNull { !code[it].isWhitespace() } ?: code.length
+
+    /** The next thing after [from] that is no space, and is not in the `<…>` there, if there is one. */
+    private fun afterTypes(code: String, from: Int): Int {
+        val open = afterSpace(code, from)
+        if (!code.startsWith("<", open)) return open
+        var depth = 0
+        for (k in open until code.length) {
+            when (code[k]) {
+                '<' -> depth++
+                '>' -> if (code[k - 1] != '-' && --depth == 0) return afterSpace(code, k + 1)
+                // Not types, but a comparison.
+                '{', '}', ';', '=' -> return open
+            }
+        }
+        return open
+    }
+
+    /** An expression body ends before the first line that is indented no deeper than its function and closes nothing. */
+    private fun endOfExpression(code: String, from: Int, indent: Int): Int {
+        var newline = code.indexOf('\n', from)
+        while (newline != -1) {
+            val next = code.indexOf('\n', newline + 1).let { if (it == -1) code.length else it }
+            val line = code.substring(newline + 1, next)
+            val text = line.trimStart()
+            if (text.isNotEmpty() && line.length - text.length <= indent && text[0] !in ")}]") return newline
+            newline = if (next == code.length) -1 else next
+        }
+        return code.length
+    }
+
+    private fun callsIn(code: String, declared: Set<Int>): List<Call> = callee.findAll(code).mapNotNull { match ->
+        val at = match.range.first
+        if (at in declared || delegation.containsMatchIn(code.substring(maxOf(0, at - 8), at))) return@mapNotNull null
+        val open = afterTypes(code, match.range.last + 1)
+        if (code.getOrNull(open) != '(' && code.getOrNull(open) != '{') return@mapNotNull null
+        val passesNothing = code[open] == '(' && closing(code, open).let { close ->
+            code.substring(open + 1, close).isBlank() && code.drop(close + 1, 40).trimStart(' ', '\t').firstOrNull() != '{'
+        }
+        Call(match.groupValues[1], at, passesNothing)
+    }.toList()
+
+    private fun String.drop(from: Int, length: Int) = substring(minOf(from, this.length), minOf(from + length, this.length))
+
+    private fun closing(code: String, open: Int): Int {
+        var depth = 0
+        for (k in open until code.length) {
+            when (code[k]) {
+                '(', '[', '{' -> depth++
+                ')', ']', '}' -> if (--depth == 0) return k
+            }
+        }
+        return code.length
+    }
+
+    private class Arm(val name: String, val expected: List<String>, vararg val sources: Pair<String, String>)
+
+    private const val TEST = "a/src/commonTest/T.kt"
+
+    // Each arm: sources, and the `path:line` of every hit they must yield.
+    private val arms: List<Arm> = listOf(
+        Arm("a block body", listOf("$TEST:2"), TEST to "@Test\nfun t() { runTest { } }\n"),
+        Arm(
+            "a block body with something before it",
+            listOf("$TEST:3"),
+            TEST to "fun t() {\n    val dispatcher = StandardTestDispatcher()\n    runTest(dispatcher, timeout = LONG) {\n    }\n}\n",
+        ),
+        Arm("a loop", listOf("$TEST:3"), TEST to "fun t() {\n    for (seed in 1..20) {\n        runTest { check(seed) }\n    }\n}\n"),
+        Arm("a loop as an expression body", listOf("$TEST:2"), TEST to "fun t() = repeat(200) { order ->\n    runTest { check(order) }\n}\n"),
+        Arm("a list of promises", listOf("$TEST:1"), TEST to "fun t() = (0 until 9).filter { runTest { } }\n"),
+        Arm("a property", listOf("$TEST:1"), TEST to "val result = runTest { }\n"),
+        Arm("a return from a lambda alone", listOf("$TEST:1"), TEST to "fun t() = seeds.map { return@map runTest { } }\n"),
+        Arm(
+            "a helper that returns one, called twice",
+            listOf("$TEST:4", "$TEST:5"),
+            TEST to "private fun at(hour: Int) =\n    runTest(DISPATCHER) { }\nfun t() {\n    at(0)\n    at(2)\n}\n",
+        ),
+        Arm(
+            "a helper of a helper",
+            listOf("$TEST:3"),
+            TEST to "fun one(n: Int): TestResult { return runTest { } }\nfun two() = one(1)\nfun t() { two() }\n",
+        ),
+        Arm(
+            "a helper that loops",
+            listOf("$TEST:1"),
+            TEST to "private fun both(body: () -> Unit) { for (n in 0..1) runTest { body() } }\nfun t() = both { }\n",
+        ),
+        Arm(
+            "a helper in another file of the module",
+            listOf("$TEST:1"),
+            TEST to "fun t() { simTest { } }\n",
+            "a/src/commonTest/H.kt" to "internal fun simTest(body: () -> Unit) = runTest { body() }\n",
+        ),
+        Arm(
+            "a published helper of another module",
+            listOf("$TEST:1"),
+            TEST to "fun t() { simTest { } }\n",
+            "b/src/commonMain/H.kt" to "public fun simTest(body: () -> Unit): TestResult = runTest { body() }\n",
+        ),
+        Arm("a name with an apostrophe", listOf("$TEST:1"), TEST to "fun `a peer's board`() { runTest { } }\n"),
+        Arm("an expression body", emptyList(), TEST to "@Test\nfun t() = runTest { }\nfun u(): TestResult =\n    runTest(timeout = LONG) {\n    }\n"),
+        Arm(
+            "a return",
+            emptyList(),
+            TEST to "fun t(): TestResult {\n    val dispatcher = StandardTestDispatcher()\n    return runTest(dispatcher) { for (n in 0..9) check(n) }\n}\n",
+        ),
+        Arm("a returned helper", emptyList(), TEST to "private fun test(body: () -> Unit) = runTest { body() }\nfun t() = test { }\n"),
+        Arm(
+            "a test whose name an overload shares",
+            emptyList(),
+            TEST to "fun kept(): TestResult = runTest { run(this) }\nsuspend fun run(s: TestScope) { kept(s, 1) }\nsuspend fun kept(s: TestScope, n: Int) { }\n",
+        ),
+        Arm(
+            "a delegation to a value that shares a helper's name",
+            emptyList(),
+            TEST to "private fun held(body: () -> Unit) = runTest { body() }\nfun t() = runTest { val c = object : Connection by held { } }\n",
+        ),
+        Arm(
+            "a private helper of another file",
+            emptyList(),
+            TEST to "fun t() { test { } }\n",
+            "a/src/commonTest/H.kt" to "private fun test(body: () -> Unit) = runTest { body() }\n",
+        ),
+        Arm("prose and strings", emptyList(), TEST to "/** `fun t() { runTest { } }` */\nval s = \"runTest { }\" // runTest { }\n"),
+        Arm(
+            "a call with type arguments",
+            listOf("$TEST:2"),
+            TEST to "fun <S> h(s: S) = runTest { }\nfun t() { h<Q<Int>>(1) }\nfun u() = h<Q<Int>>(1)\n",
+        ),
+        Arm("a name in backticks after type parameters", listOf("$TEST:1"), TEST to "fun <S> `a peer's board`() { runTest { } }\n"),
+    ) + listOf(
+        "nested type parameters" to "private fun <S : Q<S>> h(s: S): TestResult",
+        "a function type as a bound" to "fun <S : (Q<S>) -> Unit> h(s: S)",
+        "a receiver with nested type arguments" to "fun Foo<Bar<X>, Y>.h(n: Int)",
+        "a receiver with a dot in it" to "fun Outer.Inner?.h(n: Int)",
+        "a function as the receiver" to "fun (() -> Unit).h(n: Int)",
+        "a where clause" to "fun <S> h(s: S): TestResult where S : Q<S>",
+        "a where clause over two lines" to "fun <S> h(s: S): TestResult\n    where S : Q<S>,\n          S : Any",
+        "a where clause and no return type" to "fun <S> h(s: S) where S : Any",
+        "a function type with a default" to "fun h(n: Int, body: (Int) -> Map<Int, Int> = { mapOf(it to (1)) })",
+        "an annotation with a call in it" to "@Foo(bar(1), [2]) private fun h(n: Int)",
+        "an annotation with a dot and type arguments" to "@a.Foo<Int>(1) fun h(n: Int)",
+    ).flatMap { (name, head) ->
+        // The `runTest` in a function with this head is returned, and a test that drops a call of it is a hit.
+        val line = head.count { it == '\n' } + 2
+        listOf(
+            Arm("$name, returned", emptyList(), TEST to "$head = runTest { }\nfun t() = h(1)\n"),
+            Arm("$name, dropped", listOf("$TEST:$line"), TEST to "$head = runTest { }\nfun t() { h(1) }\n"),
+        )
+    }
+
+    val armCount: Int get() = arms.size
+
+    fun selfTestFailures(): List<String> = arms.mapNotNull { arm ->
+        val actual = hits(arm.sources.map { (path, raw) -> Source(path, raw) }).map { "${it.path}:${it.line}" }.sorted()
+        if (actual == arm.expected.sorted()) null else "${arm.name} — expected ${arm.expected}, got $actual"
+    }
+}
+
+// Guard: every `runTest` is returned by its test, and by every helper on the way (#4868).
+//
+// WHAT IS BANNED. On wasm `runTest` starts the test and hands back a promise. Only a test that returns the promise is waited
+// for. One that calls `runTest` in a `{ }` body or in a loop is green before its body has run, and stays green when the body
+// fails. On the JVM and on Kotlin/Native `runTest` blocks, so the same test works there, and nobody sees the difference:
+// sixteen tests in two modules had it. The first was noticed because it counted its own rounds.
+//
+// THE FIX. `fun t() = runTest { … }`, or `fun t(): TestResult { …; return runTest { … } }`. A loop goes inside the `runTest`,
+// with a scope for each round that ends with it.
+//
+// WHY A SCAN. A type would be stronger, and there is none to use: on the JVM and on Native `TestResult` is `Unit`, so the
+// compiler accepts a test that drops it, on wasm too. Kotlin's check for unused return values
+// (`-Xreturn-value-checker=check`, tried with Kotlin 2.4.21 and coroutines 1.11.0) reports only functions that are marked for
+// it, and `runTest` is not. A type-resolving linter could do it, and there is none here (#2540). A helper that takes the loop
+// inside does not stop anybody from leaving the helper out. Retire this scan once the compiler reports `runTest`.
+//
+// SCOPE. Every source set that wasm may compile, so all but those named for the JVM, Android and Apple. `*Main` is in, since
+// `:kuilt-raft-test` and its like publish helpers from there. A new source set is scanned until somebody excludes it.
+//
+// THERE IS NO MARKER to opt out with. In these source sets a dropped `runTest` is always wrong.
+//
+// THE POSITIVE CONTROL is `UnreturnedRunTestScanner.selfTestFailures()`, run on every execution before the tree is scanned.
+//
+// WHAT IT DOES NOT SEE:
+//   * A `runTest` under an import alias or its full name, or passed on as a reference (`::runTest`).
+//   * A helper that is called on a receiver (`rig.test { }`), or by a name in backticks.
+//   * A `return runTest { … }` in a function without a name (`fun(n: Int): TestResult { … }`), which counts as its function's.
+//   * A helper that returns a `runTest` in another way than the two above. The `runTest` in it is a hit, so it cannot get in.
+//     For the same reason `= if (c) runTest { … } else …` is a hit, though it is right. Put the `if` inside.
+//   * Another function that returns a promise, such as Ktor's `testApplication`. No source set in scope uses it.
+//   * Overloads that both take arguments. If one of them is a helper, a call of the other is a hit too.
+//   * `:spike`, `build-logic/` and `*.kts`, as with every sibling guard.
+val forbidUnreturnedRunTest by tasks.registering {
+    group = "verification"
+    description = "Fails if a test or a helper does not return its runTest, so that on wasm nobody waits for it (#4868)."
+    val sources = files(subprojects.map { it.projectDir.resolve("src") }).asFileTree.matching {
+        include("**/*.kt")
+        exclude("jvm*/**", "android*/**", "apple*/**", "ios*/**", "macos*/**", "main/**", "test/**")
+    }
+    inputs.files(sources).withPropertyName("kotlinSources")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    // See "Guard plumbing" above: the verdict is a function of the paths (a helper's module) and the contents.
+    val stamp = layout.buildDirectory.file("verification/forbid-unreturned-runtest.ok")
+    outputs.file(stamp)
+    outputs.cacheIf { true }
+    val rootPath = rootDir
+    doLast {
+        val selfTest = UnreturnedRunTestScanner.selfTestFailures()
+        if (selfTest.isNotEmpty()) {
+            error(
+                "The scanner for a runTest that is not returned does not agree with its own positive control, so its " +
+                    "verdict, in EITHER direction, means nothing:\n  " + selfTest.joinToString("\n  "),
+            )
+        }
+        val hits = UnreturnedRunTestScanner.hits(
+            sources.files.sortedBy { it.invariantSeparatorsPath }
+                .map { UnreturnedRunTestScanner.Source(it.relativeTo(rootPath).invariantSeparatorsPath, it.readText()) },
+        )
+        if (hits.isNotEmpty()) {
+            error(
+                "A test or a helper does not return its `runTest` (#4868). On wasm `runTest` only hands back a promise, so " +
+                    "nobody waits for this one: the test is green before its body has run, and stays green if it fails.\n" +
+                    "  Return it, and put a loop inside it:\n" +
+                    "      fun t() = runTest { for (seed in 1..20) { … } }\n" +
+                    "      fun t(): TestResult { val rig = …; return runTest { … } }\n" +
+                    "  Give each round of a loop a scope of its own, and cancel it at the end of the round.\n  " +
+                    hits.joinToString("\n  ") { "${it.path}:${it.line}  ${it.callee}" },
+            )
+        }
+        val out = stamp.get().asFile
+        out.parentFile.mkdirs()
+        out.writeText(
+            "ok — ${sources.files.size} Kotlin sources scanned; positive control agreed on all " +
+                "${UnreturnedRunTestScanner.armCount} arms\n",
+        )
+    }
+}
+
 // Locates a coroutine STARTED WHILE THE OBJECT IS STILL BEING CONSTRUCTED — from a class-member
 // property initialiser (#2465), or from an `init { }` block that is not last in its class body
 // (#2482) — for `forbidCoroutineLaunchDuringConstruction` below. Same `object` rationale as the
@@ -10678,6 +11025,29 @@ tasks.register<Exec>("verifyCapabilityProbeManifest") {
     commandLine("python3", ".github/scripts/capability-probes.py", "--self-test")
 }
 
+// The marks in every committed `api/wire/<module>.wire`, the golden vectors, and the comparison of both with every
+// release from the floor on (#4572). A kuilt from the floor on shares rooms with every later one, so after that release
+// a fixed type may not change, a growing one may only gain optional fields, and an open one may also gain kinds.
+// `checkWireFormats` keeps the files true to the code, one module at a time; this reads the files alone. The rules and
+// their positive controls are in `:kuilt-wire-dump`'s tests.
+//
+// Until somebody tags the floor there is nothing to compare with, and the task says so. ci.yml fetches the releases, so
+// the comparison starts by itself. A `kuiltFloor` without a tag fails once a release has had a floor. To raise the
+// floor, release it and then change `kuiltFloor`. That this task and `checkWireFormats` run in the PR build at all is
+// arm 4 of .github/scripts/abi-gate-control.sh.
+val wireDump = configurations.create("wireDump") {
+    isCanBeConsumed = false
+    attributes { attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_RUNTIME)) }
+}
+dependencies { wireDump(project(":kuilt-wire-dump")) }
+val verifyWireFormats by tasks.registering(JavaExec::class) {
+    group = "verification"
+    description = "Check the marks of every wire format, and what has changed since each release from the floor on."
+    classpath(wireDump)
+    mainClass.set("us.tractat.kuilt.wiredump.WireFormatsKt")
+    args("verify", rootDir.path, "v" + providers.gradleProperty("kuiltFloor").get())
+}
+
 // Every root source-scan guard, in one task, so a run can ask for them without `check`'s compile and
 // test graph. They take seconds, and the local gate in AGENTS.md runs them beside
 // `jvmTest macosArm64Test`; before this, a bare `runCatching` passed that gate and went red in CI.
@@ -10719,9 +11089,11 @@ tasks.register("rootGuards") {
     dependsOn("forbidRuntimeSelfSkippingProbe")
     dependsOn("forbidCancellationSwallowingCatch")
     dependsOn("forbidTightRunTestTimeout")
+    dependsOn("forbidUnreturnedRunTest")
     dependsOn("forbidCoroutineLaunchDuringConstruction")
     dependsOn("forbidSuspendCallUnderLock")
     dependsOn("forbidDemotedFieldTrail")
+    dependsOn("verifyWireFormats")
 }
 
 // Run the guards as part of `check` (hence `build`, hence CI) in every module.

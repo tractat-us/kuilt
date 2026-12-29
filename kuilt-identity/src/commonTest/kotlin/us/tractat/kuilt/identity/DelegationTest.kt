@@ -12,6 +12,8 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+// not wire vectors: made up for a test, or broken on purpose
+
 /**
  * A person persona's signed word that an agent persona acts for it: a `kuilt/grant` v2 layout whose
  * scope field is arm `0x03`. The golden layouts are written out by hand, field by field, never derived
@@ -325,6 +327,7 @@ class DelegationTest {
     }
 
     private companion object {
+        // wire vectors: delegation
         /** The two fixed points of `CompressedPointProbeTest`, one of each parity. */
         const val EVEN_POINT = "02bb5e9f71cd43e4452723479973d0326f901ed963fee59f419bba6cd8649ffb17"
         const val ODD_POINT = "0339a9e222559fa1d3da385b00368b9d29258895752e83e3f9d34dfd29d957e296"
@@ -372,6 +375,7 @@ class DelegationTest {
                 "0008" + "0000018bd01c5680" +
                 "0010" + "000102030405060708090a0b0c0d0e0f" +
                 "0000"
+        // not wire vectors: made up for a test, or broken on purpose
 
         fun entry(scope: String): ByteArray = scope.encodeToByteArray().let { byteArrayOf(it.size.toByte()) + it }
 

@@ -167,13 +167,15 @@ public object TypedModel : DinnerModel<TypedState> {
         val delta = checkNotNull(s.lastDelta) {
             "typed: this state came from merge, not a mutation, so it has no last delta to measure"
         }
-        return Cbor.encodeToByteArray(deltaSerializer, delta).size
+        return Cbor { alwaysUseByteString = true }.encodeToByteArray(deltaSerializer, delta).size
     }
 
     private fun append(s: TypedState, replica: ReplicaId, entry: Entry): Pair<TypedState, RgaId> {
         val (next, op) = s.log.insertAt(replica, s.log.size, entry)
         return TypedState(next, lastDelta = Rga.empty<Entry>().apply(op)) to op.id
     }
+
+    private val VenueHandle.dot: Dot get() = id as Dot
 
     private fun requireVisible(s: TypedState, venue: VenueHandle) {
         require(shortlist(s).any { it.handle == venue }) {

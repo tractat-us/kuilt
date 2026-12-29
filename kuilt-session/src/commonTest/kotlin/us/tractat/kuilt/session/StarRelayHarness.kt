@@ -560,6 +560,7 @@ internal class WireTapSeam(
         flushAnswer = answer
     }
 
+    override fun arrivedFrom(peer: PeerId): Long? = null
     override suspend fun flush(timeout: Duration): FlushOutcome {
         flushesAsked++
         return flushAnswer?.invoke() ?: delegate.flush(timeout)

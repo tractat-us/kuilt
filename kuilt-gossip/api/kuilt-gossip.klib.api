@@ -58,6 +58,7 @@ final class us.tractat.kuilt.gossip/GossipSeam : us.tractat.kuilt.core/Principal
     final val state // us.tractat.kuilt.gossip/GossipSeam.state|{}state[0]
         final fun <get-state>(): kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.core/SeamState> // us.tractat.kuilt.gossip/GossipSeam.state.<get-state>|<get-state>(){}[0]
 
+    final fun arrivedFrom(us.tractat.kuilt.core/PeerId): kotlin/Long? // us.tractat.kuilt.gossip/GossipSeam.arrivedFrom|arrivedFrom(us.tractat.kuilt.core.PeerId){}[0]
     final fun start(kotlinx.coroutines/CoroutineScope) // us.tractat.kuilt.gossip/GossipSeam.start|start(kotlinx.coroutines.CoroutineScope){}[0]
     final suspend fun broadcast(kotlin/ByteArray) // us.tractat.kuilt.gossip/GossipSeam.broadcast|broadcast(kotlin.ByteArray){}[0]
     final suspend fun close(us.tractat.kuilt.core/CloseReason) // us.tractat.kuilt.gossip/GossipSeam.close|close(us.tractat.kuilt.core.CloseReason){}[0]

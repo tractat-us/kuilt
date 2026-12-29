@@ -110,6 +110,11 @@ internal class PlyLinkTable(
     val inUse: Map<Pair<PlyId, PeerId>, PeerId>
         get() = buildMap { all().forEach { entry -> entry.link?.far?.let { put(entry.ply to entry.transportId, it.id) } } }
 
+    /** Every link in use to the composite called [id], with where it is: its ply, and the peer's id there. */
+    fun waysTo(id: PeerId): Map<PlyLink, Pair<PlyId, PeerId>> = buildMap {
+        all().forEach { entry -> entry.link?.takeIf { it.far?.id == id }?.let { put(it, entry.ply to entry.transportId) } }
+    }
+
     /** How many far ends are remembered, and how many runs. */
     val known: Int get() = all().count { it.far != null }
     val knownRuns: Int get() = runs.size

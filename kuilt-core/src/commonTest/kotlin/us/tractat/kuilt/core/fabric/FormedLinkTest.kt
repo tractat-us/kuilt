@@ -37,6 +37,8 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
+// not wire vectors: frames for a far end, whose bytes are vectors in LinkWireVectorsTest
+
 private val ANN = PeerId("ann")
 private val BOB = PeerId("bob")
 private val BOTH = setOf(Paced, Replaceable)
@@ -50,8 +52,8 @@ class FormedLinkTest {
     @Test
     fun twoEndsThatOfferTheSameHaveItOn(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
         val (annRaw, bobRaw) = connectionPair()
-        val ann = greet(annRaw, memory(ANN, drops = 3, heard = mapOf(BOB to 7)), settings(BOTH))
-        val bob = greet(bobRaw, memory(BOB, drops = 5), settings(BOTH))
+        val ann = greet(annRaw, ANN, settings(BOTH), LinkStanding(3, trustsNoLink = true))
+        val bob = greet(bobRaw, BOB, settings(BOTH), LinkStanding(5, trustsNoLink = false))
         val links = listOf(ann, bob).map { it.await() }
         val said = links.map { link ->
             val ends = link.agreed.getValue(Replaceable)
@@ -63,7 +65,7 @@ class FormedLinkTest {
         assertAll(
             { assertEquals(listOf(BOB, ANN), links.map { it.remoteId }) },
             { assertEquals(listOf(BOTH, BOTH), links.map { it.agreed.keys }) },
-            { assertEquals(listOf(3L to 7L, 5L to 0L), said.map { (mine, _) -> mine.drops to mine.heard }) },
+            { assertEquals(listOf(LinkStanding(3, true) to LinkStanding(5, false), LinkStanding(5, false) to LinkStanding(3, true)), said.map { (mine, theirs) -> mine.standing to theirs.standing }) },
             { assertEquals(said[0].first.nonce.toHexString(), said[1].second.nonce.toHexString()) },
             { assertTrue(said[0].first.nonce.toHexString() != said[0].second.nonce.toHexString(), "a nonce each") },
             { assertTrue(links.all { it.connection is PacedConnection }) },
@@ -105,7 +107,7 @@ class FormedLinkTest {
             override val incoming: Flow<ByteArray> = bobRaw.incoming.onEach { reachedBob += it.size }
         }
         val both = settings(setOf(Paced))
-        val greeted = listOf(greet(annRaw, LinkMemory(ANN), both), greet(limited, LinkMemory(BOB), both))
+        val greeted = listOf(greet(annRaw, ANN, both), greet(limited, BOB, both))
         val (ann, bob) = greeted.map { it.await().connection }
         val got = listOf(ann, bob).map { link -> mutableListOf<Int>().also { backgroundScope.launch { link.incoming.collect { frame -> it += frame.size } } } }
         ann.send(ByteArray(40_000))
@@ -156,30 +158,33 @@ class FormedLinkTest {
         )
     }
 
-    /** One that rose after this link opened could rank it above a newer one. */
+    /** As it writes its `Open`, and not when it dials. It asks about the far end, whom it knows only by then, and once. */
     @Test
-    fun theDropCountIsTheOneFromWhenTheLinkOpened(): TestResult = far { far ->
-        val memory = memory(ANN, drops = 4)
-        val link = far.greets(settings(setOf(Replaceable)), memory)
+    fun theStandingIsTheOneAsTheOpenIsWritten(): TestResult = far { far ->
+        val asked = mutableListOf<PeerId>()
+        var now = TRUSTING
+        val link = far.greets(settings(setOf(Replaceable)), standing = { peer -> now.also { asked += peer } })
         runCurrent()
-        memory.dropped()
-        far.says(hello(0x0002), "11" + "00".repeat(32))
+        now = LinkStanding(4, trustsNoLink = true)
+        far.says(hello(0x0002), "11" + "00".repeat(25))
         runCurrent()
         val mine = Replaceable.settings.read(link.await().getOrThrow().agreed.getValue(Replaceable).mine)
-        assertEquals(4, mine.drops)
+        assertAll(
+            { assertEquals(now, mine.standing) },
+            { assertEquals(listOf(BOB), asked) },
+        )
     }
 
-    /** Bob has let five peers go. He once heard 9 from Ann, who has started again since. */
     @Test
-    fun whatTheFarEndSaysIsRemembered(): TestResult = far { far ->
-        val memory = memory(ANN, drops = 1)
-        val link = far.greets(settings(setOf(Replaceable)), memory)
-        far.says(hello(0x0002), "11" + "00".repeat(16) + "0000000000000005" + "0000000000000009")
+    fun aFarEndThatIsNotLetInIsToldNothingOfTheStanding(): TestResult = far { far ->
+        var asked = 0
+        val link = far.greets(settings(setOf(Replaceable)), standing = { LinkStanding.NEW.also { asked++ } }, admission = { _, _ -> false })
+        far.says(hello(0x0002))
         runCurrent()
-        link.await().getOrThrow()
+        val outcome = link.await()
         assertAll(
-            { assertEquals(5, memory.heardFrom(BOB)) },
-            { assertEquals(10, memory.drops, "past what she once said") },
+            { assertIs<LinkRejectedException>(outcome.exceptionOrNull()) },
+            { assertEquals(0, asked) },
         )
     }
 
@@ -352,16 +357,11 @@ class FormedLinkTest {
     private fun settings(offers: Set<LinkFeature>, needs: Set<LinkFeature> = emptySet()) =
         LinkSettings(offers, needs, greetingBound = LIMIT)
 
-    private fun memory(selfId: PeerId, drops: Int, heard: Map<PeerId, Long> = emptyMap()) = LinkMemory(selfId).apply {
-        repeat(drops) { dropped() }
-        heard.forEach { (peer, count) -> told(peer, ReplaceableSettings(ByteArray(ReplaceableSettings.NONCE_BYTES), drops = count, heard = 0)) }
-    }
-
     /** Bob's Hello with [flags]. */
     private fun hello(flags: Int) = "6b75696c01" + flags.toHexString().takeLast(4) + "0003626f62"
 
-    private fun TestScope.greet(conn: Connection, memory: LinkMemory, settings: LinkSettings) = async {
-        FormedLink.greet(conn, memory, settings, LinkAdmission.AcceptAll, StandardTestDispatcher(testScheduler), Random(memory.selfId.hashCode()))
+    private fun TestScope.greet(conn: Connection, selfId: PeerId, settings: LinkSettings, standing: LinkStanding = LinkStanding.NEW) = async {
+        FormedLink.greet(conn, selfId, settings, LinkAdmission.AcceptAll, StandardTestDispatcher(testScheduler), Random(selfId.hashCode())) { standing }
     }
 
     /**
@@ -420,13 +420,13 @@ class FormedLinkTest {
 
         fun greets(
             settings: LinkSettings,
-            memory: LinkMemory = LinkMemory(ANN),
+            standing: (PeerId) -> LinkStanding = { LinkStanding.NEW },
             principal: Principal? = null,
             admission: LinkAdmission = LinkAdmission.AcceptAll,
         ): Deferred<Result<FormedLink>> = scope.async {
             try {
                 Result.success(
-                    FormedLink.greet(near.withPrincipal(principal), memory, settings, admission, StandardTestDispatcher(scope.testScheduler), Random(1)),
+                    FormedLink.greet(near.withPrincipal(principal), ANN, settings, admission, StandardTestDispatcher(scope.testScheduler), Random(1), standing = standing),
                 )
             } catch (failure: Throwable) {
                 outcome = failure

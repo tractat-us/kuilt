@@ -38,6 +38,8 @@ class CrdtSamplesRunTest {
             "sampleLWWTimestampSource" to ::sampleLWWTimestampSource,
             "sampleORMap" to ::sampleORMap,
             "sampleJsonCrdt" to ::sampleJsonCrdt,
+            "sampleJsonCrdtRead" to ::sampleJsonCrdtRead,
+            "sampleJsonCrdtAtOnce" to ::sampleJsonCrdtAtOnce,
             "sampleBoundedCounter" to ::sampleBoundedCounter,
             "sampleCausal" to ::sampleCausal,
             "sampleCausalMap" to ::sampleCausalMap,

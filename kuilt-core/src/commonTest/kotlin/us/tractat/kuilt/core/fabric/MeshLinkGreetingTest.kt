@@ -22,8 +22,10 @@ import kotlinx.coroutines.withTimeout
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Principal
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.runCatchingCancellable
+import us.tractat.kuilt.core.withPrincipal
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.fabric.connectionPair
@@ -98,7 +100,6 @@ class MeshLinkGreetingTest {
     @Test
     fun aLinkThatDoesNotOpenCostsItselfOnly(): TestResult = test {
         Failing.entries.forEach { how ->
-            val memory = LinkMemory(me)
             val (toA, a1) = watchedPair()
             val (toC, c1) = watchedPair()
             a1.greetMesh(a, WINS)
@@ -106,7 +107,7 @@ class MeshLinkGreetingTest {
             val failing = failingLink(how)
             val told = mutableListOf<Pair<Connection, Exception>>()
             val mesh = peerMesh(
-                memory, listOf(toA, failing, toC), dispatcher(), admission = admissionFor(how),
+                LinkMemory(me), listOf(toA, failing, toC), dispatcher(), admission = admissionFor(how),
                 onLinkNotOpened = { link, why -> told += link to why },
             )
             runCurrent()
@@ -114,7 +115,6 @@ class MeshLinkGreetingTest {
                 { assertEquals(setOf(me, a, c), mesh.peers.value, "$how: the other two are in") },
                 { assertEquals(0 to 0, toA.gone to toC.gone, "$how: and their links are not touched") },
                 { assertEquals(1, failing.cuts, "$how") },
-                { assertEquals(0, memory.drops, "$how: nobody was in and then let go") },
                 { assertEquals(listOf<Connection>(failing), told.map { it.first }, "$how: the caller can write down which") },
                 { assertTrue(how.toldAlone.isInstance(told.single().second), "$how: and why, not ${told.single().second}") },
             )
@@ -377,7 +377,7 @@ class MeshLinkGreetingTest {
         val hub = hub()
         val first = join(hub, a, LOSES, reports = false)
         val big = ByteArray(LinkWindow.DEFAULT.bytes) { 7 }
-        val sending = async { hub.broadcast(big) }
+        val sending = async { hub.sendTo(a, big) }
         runCurrent()
         val waiting = sending.isActive
         join(hub, a, WINS)
@@ -398,60 +398,42 @@ class MeshLinkGreetingTest {
         )
     }
 
-    // ── what is counted as a drop ──
+    // ── how a mesh says that it stands with a peer ──
 
+    /** Its number goes on from link to link, and what becomes of another peer does not show in it. */
     @Test
-    fun aSeamCountsEachPeerItLetsGoAndItsOwnEndOnce(): TestResult = test {
-        val memory = LinkMemory(me)
-        val counts = mutableListOf<Pair<String, Long>>()
-        fun note(what: String) { runCurrent(); counts += what to memory.drops }
-
-        val hub = hub(memory)
-        note("a hub with nobody")
-        val first = join(hub, a, LOSES)
-        join(hub, a, WINS)
-        advanceTimeBy(DEFAULT_MESH_DRAIN_BOUND)
-        note("a double dial settled")
-        assertEquals(1, first.end.gone, "rig: it was settled")
+    fun aMeshSaysTheNumberOfTheLinkItHasOrLostLast(): TestResult = test {
+        val hub = hub()
+        val first = join(hub, a, WINS)
+        val loser = join(hub, a, LOSES)
+        val redial = join(hub, a, LOSES, standing = LinkStanding(1, trustsNoLink = true))
         val other = join(hub, b, WINS)
-        other.theirs.close()
-        note("one peer lost")
-        join(hub, b, WINS)
-        hub.close()
-        note("closed with two peers")
-        hub.close()
-        note("closed again")
-        hub(memory).close()
-        note("closed with nobody")
-
-        val (mine, theirs) = connectionPair()
-        val dialled = async { peerMesh(memory, listOf(mine), dispatcher()) }
-        theirs.greetMesh(a, WINS)
-        val peer = dialled.await()
-        note("a peer mesh")
-        theirs.close()
-        note("which lost its last peer")
-        assertIs<SeamState.Torn>(peer.state.value)
-
-        assertEquals(
-            listOf(
-                "a hub with nobody" to 0L, "a double dial settled" to 0L, "one peer lost" to 1L, "closed with two peers" to 2L,
-                "closed again" to 2L, "closed with nobody" to 2L, "a peer mesh" to 2L, "which lost its last peer" to 3L,
-            ),
-            counts,
+        redial.theirs.close()
+        runCurrent()
+        val back = join(hub, a, WINS)
+        val names = join(hub, a, WINS, standing = LinkStanding(70, trustsNoLink = true))
+        val last = join(hub, a, WINS)
+        assertAll(
+            { assertEquals(LinkStanding(0, trustsNoLink = true), first.told, "never met") },
+            { assertEquals(LinkStanding(1, trustsNoLink = false), loser.told, "over a healthy link") },
+            { assertEquals(LinkStanding(1, trustsNoLink = false), redial.told, "a duplicate moved nothing") },
+            { assertEquals(LinkStanding(0, trustsNoLink = true), other.told, "somebody else") },
+            { assertEquals(LinkStanding(2, trustsNoLink = true), back.told, "the link that was lost was the second") },
+            { assertEquals(LinkStanding(3, trustsNoLink = false), names.told) },
+            { assertEquals(LinkStanding(71, trustsNoLink = false), last.told, "the far end knew a later one") },
         )
     }
 
     /**
-     * This end told the far end its older count on that link, so the far end may rank it below the dead one. The next
-     * dial says the new count.
+     * This end told the far end on that link that it still had the other one. So the far end, which may not know that the other is dead,
+     * leaves it to the draw. The next dial says that it is lost.
      */
     @Test
     fun aLinkOpenedBeforeThePeerWasLetGoIsRefused(): TestResult = test {
         val hub = hub()
-        val first = join(hub, a, LOSES)
+        val first = join(hub, a, WINS)
         val (mine, theirs) = watchedPair()
-        val (hello, open) = meshGreeting(a, WINS)
+        val (hello, open) = meshGreeting(a, LOSES)
         val adding = launch { hub.addLink(mine) }
         theirs.send(hello)
         runCurrent()
@@ -506,7 +488,7 @@ class MeshLinkGreetingTest {
         val settings = LinkSettings(offers = setOf(Replaceable), needs = emptySet())
         val hello = LinkHello(b, settings.offers)
         theirs.send(Hello.encode(hello))
-        theirs.send(requireNotNull(AgreedFeatures(hello, hello).open(OwnEnd(settings.window, DEFAULT_PACED_FRAME_BYTES, ReplaceableSettings(WINS, 0, 0)))))
+        theirs.send(requireNotNull(AgreedFeatures(hello, hello).open(OwnEnd(settings.window, DEFAULT_PACED_FRAME_BYTES, ReplaceableSettings(WINS, TRUSTING)))))
         hub.addLink(mine)
         val raw = mutableListOf<String>()
         backgroundScope.launch { theirs.incoming.collect { raw += it.toHexString() } }
@@ -530,7 +512,7 @@ class MeshLinkGreetingTest {
         val (mine, theirs) = watchedPair(native = setOf(Replaceable))
         val hello = LinkHello(a, setOf(Paced))
         theirs.send(Hello.encode(hello))
-        theirs.send(requireNotNull(AgreedFeatures(hello, hello).open(OwnEnd(LinkWindow.DEFAULT, DEFAULT_PACED_FRAME_BYTES, ReplaceableSettings(WINS, 0, 0)))))
+        theirs.send(requireNotNull(AgreedFeatures(hello, hello).open(OwnEnd(LinkWindow.DEFAULT, DEFAULT_PACED_FRAME_BYTES, ReplaceableSettings(WINS, TRUSTING)))))
         val failure = runCatchingCancellable { hub.addLink(mine) }.exceptionOrNull()
         assertAll(
             { assertIs<LinkFeatureException>(failure) },
@@ -552,7 +534,7 @@ class MeshLinkGreetingTest {
         val slow = dialling.await()
         val heard = mutableListOf<Int>()
         backgroundScope.launch { slow.incoming.collect { delay(DEFAULT_MESH_STALL_BOUND / 2); heard += it.toByteArray().first().toInt() } }
-        val sending = launch { repeat(20) { hub.broadcast(ByteArray(MAX_PIECE_BYTES / 2) { _ -> it.toByte() }) } }
+        val sending = launch { repeat(20) { hub.sendTo(a, ByteArray(MAX_PIECE_BYTES / 2) { _ -> it.toByte() }) } }
         advanceTimeBy(DEFAULT_MESH_STALL_BOUND)
         val waited = sending.isActive
         sending.join()
@@ -564,61 +546,73 @@ class MeshLinkGreetingTest {
         )
     }
 
-    // ── what an app gets that forgets its count ──
+    // ── an app that remembers nothing ──
 
-    /** It keeps its loom from then on. The first dial can lose. It teaches the new memory the old count, or ends a seam. */
+    /** Each time the hub holds a dead link that it has not noticed, and the draw is against the dial. */
     @Test
-    fun anAppThatStartsAgainIsBackAtTheSecondDialAtTheLatest(): TestResult = test {
-        val dials = listOf(0, 1, 5).associateWith { earlier ->
-            val hub = hub()
-            val before = LinkMemory(a).also { memory -> repeat(earlier) { memory.dropped() } }
-            dial(hub, before, WINS).vanish()
-            val after = LinkMemory(a)
-            (1..5).first { dial(hub, after, LOSES).isIn() }
-        }
-        assertEquals(mapOf(0 to 2, 1 to 2, 5 to 2), dials, "with the draw against every dial")
-    }
-
-    /** With a memory for each dial and nothing counted before, every dial ties, and the draw decides each one anew. */
-    @Test
-    fun aNewMemoryForEachDialLeavesItToTheDraw(): TestResult = test {
+    fun aPeerThatStartsAgainIsBackAtTheFirstDial(): TestResult = test {
         val hub = hub()
-        dial(hub, LinkMemory(a), MIDDLING).vanish()
-        val lost = List(10) { dial(hub, LinkMemory(a), LOSES).isIn() }
-        val won = dial(hub, LinkMemory(a), WINS).isIn()
-        assertAll(
-            { assertEquals(List(10) { false }, lost, "a worse draw loses however often") },
-            { assertTrue(won, "a better one wins") },
-        )
+        dial(hub, WINS).vanish()
+        val dials = List(10) { dial(hub, LOSES).let { seam -> seam.isIn().also { seam.vanish() } } }
+        assertEquals(List(10) { true }, dials)
     }
+
+    // ── a far end that names any number it likes ──
 
     /**
-     * With a memory for each dial and a dead link that had counted, the best draw loses too. What ends it is the hub: it
-     * lets others go, or it writes to the dead link and hears nothing.
+     * It is let in, and goes, and its number goes with it. The real peer comes back over a link that begins after that, so the two are not
+     * compared.
      */
     @Test
-    fun aNewMemoryForEachDialIsKeptOutUntilTheHubMovesOn(): TestResult = test {
-        suspend fun keptOut(): Mesh {
-            val hub = hub()
-            dial(hub, LinkMemory(a).also { memory -> repeat(2) { memory.dropped() } }, LOSES).vanish()
-            assertEquals(List(10) { false }, List(10) { dial(hub, LinkMemory(a), WINS).isIn() }, "the best draw loses however often")
-            return hub
-        }
-        val counting = keptOut()
-        val afterDrops = List(3) {
-            join(counting, b, WINS).theirs.close()
-            runCurrent()
-            dial(counting, LinkMemory(a), LOSES).isIn()
-        }
-        val writing = keptOut()
-        writing.broadcast(frame(1))
-        advanceTimeBy(DEFAULT_MESH_STALL_BOUND)
+    fun nobodyCanKeepAPeerOutWithTheHighestNumber(): TestResult = test {
+        val hub = hub()
+        val liar = join(hub, a, WINS, standing = LinkStanding(Long.MAX_VALUE, trustsNoLink = true))
+        liar.theirs.close()
         runCurrent()
-        val afterTheWrite = dial(writing, LinkMemory(a), LOSES).isIn()
+        val between = hub.peers.value
+        val real = join(hub, a, LOSES)
         assertAll(
-            { assertEquals(listOf(false, false, true), afterDrops, "once the hub's count is past the dead link's") },
-            { assertTrue(afterTheWrite, "or once its write went unanswered for the limit") },
+            { assertEquals(setOf(me), between, "rig: it has gone") },
+            { assertEquals(LinkStanding.NEW, real.told, "the hub does not say that number again") },
+            { assertEquals(AddedLink.Live(a), real.answer) },
+            { assertEquals(setOf(me, a), hub.peers.value) },
         )
+    }
+
+    /** While that link is in use its number is said as it is. With another, a later link could not even tie with it. */
+    @Test
+    fun aLinkInUseKeepsItsNumberHoweverHigh(): TestResult = test {
+        val hub = hub()
+        join(hub, a, WINS, standing = LinkStanding(Long.MAX_VALUE, trustsNoLink = true))
+        assertEquals(LinkStanding(Long.MAX_VALUE, trustsNoLink = false), join(hub, a, LOSES).told)
+    }
+
+    /** What keeps a stranger from a peer's place is the admission. One that is turned away moves neither the link nor the number. */
+    @Test
+    fun aStrangerWhoIsTurnedAwayMovesNothing(): TestResult = test {
+        val hub = hubMesh(LinkMemory(me), emptyList(), dispatcher(), Always(HUBS), admission = { who, _ -> who == null })
+        val real = join(hub, a, LOSES)
+        val (mine, theirs) = watchedPair()
+        theirs.greetMesh(a, WINS, LinkStanding(Long.MAX_VALUE, trustsNoLink = true))
+        val refusal = runCatchingCancellable { hub.addLink(mine.withPrincipal(Principal("stranger"))) }.exceptionOrNull()
+        hub.broadcast(frame(1))
+        val next = join(hub, a, LOSES)
+        assertAll(
+            { assertIs<LinkRejectedException>(refusal) },
+            { assertEquals(listOf(1) to 0, real.heard to real.end.gone, "the link in use is not touched") },
+            { assertEquals(LinkStanding(1, trustsNoLink = false), next.told, "nor is its number") },
+        )
+    }
+
+    /** The same stranger, where nobody turns it away. A mesh trusts its admission to say who may use an id. */
+    @Test
+    fun aStrangerWhoIsLetInTakesThePeersPlace(): TestResult = test {
+        val hub = hub()
+        val real = join(hub, a, WINS)
+        val stranger = join(hub, a, LOSES, standing = LinkStanding.NEW)
+        hub.broadcast(frame(1))
+        runCurrent()
+        assertEquals(emptyList<Int>() to listOf(1), real.heard to stranger.heard)
     }
 
     // ── the rig ──
@@ -627,7 +621,7 @@ class MeshLinkGreetingTest {
     private fun TestScope.dispatcher() = StandardTestDispatcher(testScheduler)
     private fun frame(n: Int) = byteArrayOf(n.toByte())
 
-    private suspend fun TestScope.hub(memory: LinkMemory = LinkMemory(me)): Mesh = hubMesh(memory, emptyList(), dispatcher(), Always(HUBS))
+    private suspend fun TestScope.hub(): Mesh = hubMesh(LinkMemory(me), emptyList(), dispatcher(), Always(HUBS))
     /** This end of a link, which counts how it was let go of. */
     private class Watched(private val delegate: Connection, native: Set<LinkFeature>) : Connection by delegate {
         override val traits: LinkTraits = testLinkTraits(native = native)
@@ -651,12 +645,18 @@ class MeshLinkGreetingTest {
     /** A far end played by hand, with what it has heard. */
     private class FarEnd(val end: Watched, val theirs: Connection, val reports: Boolean) {
         val heard = mutableListOf<Int>()
+        private val greeting = mutableListOf<ByteArray>()
+
+        /** How the mesh said that it stands with this end. */
+        val told: LinkStanding get() = meshStandingIn(greeting[1])
+        var answer: AddedLink? = null
         var pieceBytes = 0
         private var pieces = 0L
 
         suspend fun report() = theirs.send(PacedFrame.report(pieces))
 
         suspend fun read() = theirs.incoming.collect { raw ->
+            if (greeting.size < 2) greeting += raw
             val piece = runCatchingCancellable { PacedFrame.decode(raw) }.getOrNull() as? PacedFrame.Piece ?: return@collect // the greeting is no paced frame
             pieces++
             pieceBytes += piece.payload.size
@@ -667,12 +667,12 @@ class MeshLinkGreetingTest {
     }
 
     /** Links [peer] to [hub] with a far end played by hand, which draws [nonce]. */
-    private suspend fun TestScope.join(hub: Mesh, peer: PeerId, nonce: ByteArray, reports: Boolean = true): FarEnd {
+    private suspend fun TestScope.join(hub: Mesh, peer: PeerId, nonce: ByteArray, reports: Boolean = true, standing: LinkStanding = TRUSTING): FarEnd {
         val (mine, theirs) = watchedPair()
         val far = FarEnd(mine, theirs, reports)
-        theirs.greetMesh(peer, nonce)
+        theirs.greetMesh(peer, nonce, standing)
         backgroundScope.launch { far.read() }
-        hub.addLink(mine)
+        far.answer = hub.addLink(mine)
         runCurrent()
         return far
     }
@@ -694,10 +694,10 @@ class MeshLinkGreetingTest {
         }
     }
 
-    /** One dial of a loom: a new seam of [a] with the count that [memory] has. */
-    private suspend fun TestScope.dial(hub: Mesh, memory: LinkMemory, nonce: ByteArray): Dialled {
+    /** One dial of an app that keeps nothing: a new seam of [a]. */
+    private suspend fun TestScope.dial(hub: Mesh, nonce: ByteArray): Dialled {
         val (mine, theirs) = watchedPair()
-        val opening = async { peerMesh(memory, listOf(mine), dispatcher(), Always(nonce)) }
+        val opening = async { peerMesh(LinkMemory(a), listOf(mine), dispatcher(), Always(nonce)) }
         hub.addLink(theirs)
         return Dialled(this, opening.await(), mine).also { runCurrent() }
     }

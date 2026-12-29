@@ -181,13 +181,13 @@ private class WriterArrivingDuringClose(private val write: () -> Unit) {
  */
 class QuilterConcurrencyTest {
 
-    private val gsetSer = QuiltMessage.serializer(GSet.serializer(serializer<String>()))
+    private val gsetSer = QuiltCodec(GSet.serializer(serializer<String>()))
 
     private fun gsetReplicator(seam: Seam, scope: CoroutineScope) = Quilter(
         replica = ReplicaId(seam.selfId.value),
         seam = seam,
         initial = GSet.empty<String>(),
-        messageSerializer = gsetSer,
+        stateSerializer = gsetSer.stateSerializer,
         scope = scope,
         // Real-clock anti-entropy is fine: these tests run on real time, not virtual time.
         // 250ms gives in-flight deltas time to land before a gap triggers a resend, so the
@@ -243,7 +243,7 @@ class QuilterConcurrencyTest {
                     replica = ReplicaId(seam.selfId.value),
                     seam = seam,
                     initial = GSet.empty<String>(),
-                    messageSerializer = gsetSer,
+                    stateSerializer = gsetSer.stateSerializer,
                     scope = scope,
                     config = QuilterConfig(
                         evictionAfter = 0.milliseconds,
@@ -394,7 +394,7 @@ class QuilterConcurrencyTest {
                     replica = ReplicaId(seam.selfId.value),
                     seam = seam,
                     initial = PNCounter.ZERO,
-                    messageSerializer = QuiltMessage.serializer(PNCounter.serializer()),
+                    stateSerializer = PNCounter.serializer(),
                     scope = scope,
                 )
 
@@ -448,7 +448,7 @@ class QuilterConcurrencyTest {
                     replica = ReplicaId(seam.selfId.value),
                     seam = seam,
                     initial = PNCounter.ZERO,
-                    messageSerializer = QuiltMessage.serializer(PNCounter.serializer()),
+                    stateSerializer = PNCounter.serializer(),
                     scope = scope,
                 )
 
@@ -506,7 +506,7 @@ class QuilterConcurrencyTest {
         var roundsRun = 0
         var racedRounds = 0
         var mergedRounds = 0
-        val serializer = QuiltMessage.serializer(GSet.serializer(String.serializer()))
+        val serializer = QuiltCodec(GSet.serializer(String.serializer()))
 
         withContext(Dispatchers.Default) {
             repeat(rounds) { round ->
@@ -518,18 +518,22 @@ class QuilterConcurrencyTest {
                     val handed = ConcurrentHashMap.newKeySet<String>()
                     val raw = InMemoryLoom().host(Pattern("drain-race-$round"))
                     val seam = object : Seam by raw {
+                        // Somebody is there. With nobody, a seam that tells no limit may only not know it yet, and held writes are not joined.
+                        override val peers = MutableStateFlow(setOf(raw.selfId, PeerId("reader")))
+                        override suspend fun sendTo(peer: PeerId, payload: ByteArray) = Unit
+
                         override suspend fun broadcast(payload: ByteArray) {
                             yield() // a send that suspends, so sends overlap the drain
-                            val delta = Cbor.decodeFromByteArray(serializer, payload) as QuiltMessage.Delta<GSet<String>>
+                            val delta = serializer.decode(payload) as QuiltMessage.Delta
                             frames.incrementAndGet()
-                            handed += delta.delta.elements
+                            handed += serializer.decodeState(delta.delta).elements
                         }
                     }
                     val rep = Quilter(
                         replica = ReplicaId(seam.selfId.value),
                         seam = seam,
                         initial = GSet.empty<String>(),
-                        messageSerializer = serializer,
+                        stateSerializer = serializer.stateSerializer,
                         scope = scope,
                     )
 
@@ -699,7 +703,7 @@ class QuilterConcurrencyTest {
                     replica = ReplicaId(seam.selfId.value),
                     seam = seam,
                     initial = PNCounter.ZERO,
-                    messageSerializer = QuiltMessage.serializer(PNCounter.serializer()),
+                    stateSerializer = PNCounter.serializer(),
                     scope = scope,
                 )
                 awaitUntil("first contact to finish") { rep.fullStateSlotsForTest.isEmpty() }
@@ -750,7 +754,7 @@ class QuilterConcurrencyTest {
             replica = ReplicaId(seam.selfId.value),
             seam = seam,
             initial = PNCounter.ZERO,
-            messageSerializer = QuiltMessage.serializer(PNCounter.serializer()),
+            stateSerializer = PNCounter.serializer(),
             scope = backgroundScope,
             config = QuilterConfig(expectVirtualTime = true),
             clock = MonotonicMillis { testScheduler.currentTime },

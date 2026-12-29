@@ -15,7 +15,6 @@ class RgaGcCoordinatorLifecycleTest : CloseableLifecycleConformanceSuite() {
     override fun create(scope: CoroutineScope): ScopedCloseable = RgaGcCoordinator(
         state = MutableStateFlow(Rga.empty<String>()),
         cutFrontier = MutableStateFlow(CutFrontier.EMPTY),
-        delivered = MutableStateFlow(VersionVector.EMPTY),
         applyCompaction = {},
         scope = scope,
     )

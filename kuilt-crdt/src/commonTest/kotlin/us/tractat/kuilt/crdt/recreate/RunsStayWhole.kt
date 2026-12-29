@@ -1,5 +1,6 @@
 package us.tractat.kuilt.crdt.recreate
 
+import us.tractat.kuilt.crdt.JsonCrdt
 import us.tractat.kuilt.crdt.ReplicaId
 import kotlin.random.Random
 
@@ -56,6 +57,31 @@ internal class RunsStayWhole<L>(private val type: ListUnderTest<L>, private val 
         return Mixed(seeds.count() * people.size, byRun, byElement, first)
     }
 
+    /**
+     * The same while the three type at once, each beside what they typed last, and hear of each other as they go. Counts
+     * the lists in which a run has something in it. Who starts inside the run of another is left out: that is their wish.
+     * For [Typing.ANY_ORDER], each of the three types forwards or backwards, whichever they like.
+     */
+    fun playWhileHearing(typing: Typing, seeds: IntRange): Int = seeds.count { seed ->
+        val random = Random(seed)
+        val lists = start(random).toMutableList()
+        val runs = List(people.size) { mutableListOf<Int>() }
+        val forwards = people.map { if (typing == Typing.ANY_ORDER) random.nextBoolean() else typing == Typing.FORWARDS }
+        while (runs.any { it.size < length }) {
+            val person = people.indices.filter { runs[it].size < length }.random(random)
+            if (random.nextBoolean()) lists[person] = type.merge(lists[person], lists[random.nextInt(people.size)])
+            val seen = type.read(lists[person])
+            val last = seen.indexOf(runs[person].lastOrNull())
+            val at = if (last < 0) random.nextInt(seen.size + 1) else if (forwards[person]) last + 1 else last
+            val splits = at in 1 until seen.size && runs.any { seen[at - 1] in it && seen[at] in it }
+            if (last < 0 && splits) continue
+            runs[person] += next
+            lists[person] = type.insert(lists[person], people[person], at, next++)
+        }
+        val all = type.read(lists.reduce(type::merge))
+        runs.any { run -> all.subList(all.indexOfFirst { it in run }, all.indexOfLast { it in run } + 1).any { it !in run } }
+    }
+
     private fun start(random: Random): List<L> {
         val lists = MutableList(people.size) { type.empty }
         repeat(random.nextInt(14)) {
@@ -78,29 +104,29 @@ internal class RunsStayWhole<L>(private val type: ListUnderTest<L>, private val 
     }
 }
 
-/** The list in a [ProposedDocument]. */
-internal object ProposedList : ListUnderTest<Document> {
+/** The list in a [StoredDocument]. */
+internal object StoredList : ListUnderTest<JsonCrdt> {
     private val path = listOf(Go.Key("p"))
-    override val empty: Document = ProposedDocument.empty
-    override fun insert(list: Document, author: ReplicaId, index: Int, value: Int): Document = list.piece(inserted(list, author, index, value))
-    override fun remove(list: Document, author: ReplicaId, index: Int): Document = list.piece(removed(list, author, index))
-    override fun merge(left: Document, right: Document): Document = left.piece(right)
-    override fun read(list: Document): List<Int> =
-        (ProposedDocument.view(list)["p"] as Json.List?)?.elements.orEmpty().map { stampOf((it as Json.Value).candidates.single()) }
+    override val empty: JsonCrdt = StoredDocument.empty
+    override fun insert(list: JsonCrdt, author: ReplicaId, index: Int, value: Int): JsonCrdt = list.piece(inserted(list, author, index, value))
+    override fun remove(list: JsonCrdt, author: ReplicaId, index: Int): JsonCrdt = list.piece(removed(list, author, index))
+    override fun merge(left: JsonCrdt, right: JsonCrdt): JsonCrdt = left.piece(right)
+    override fun read(list: JsonCrdt): List<Int> =
+        (StoredDocument.view(list)["p"] as Json.List?)?.elements.orEmpty().map { stampOf((it as Json.Value).candidates.single()) }
 
-    fun inserted(list: Document, author: ReplicaId, index: Int, value: Int): Document =
-        ProposedDocument.act(list, author, Edit.Insert(path, index, stamped(value)))
-    fun removed(list: Document, author: ReplicaId, index: Int): Document = ProposedDocument.act(list, author, Edit.Remove(path + Go.Index(index)))
+    fun inserted(list: JsonCrdt, author: ReplicaId, index: Int, value: Int): JsonCrdt =
+        StoredDocument.act(list, author, Edit.Insert(path, index, stamped(value)))
+    fun removed(list: JsonCrdt, author: ReplicaId, index: Int): JsonCrdt = StoredDocument.act(list, author, Edit.Remove(path + Go.Index(index)))
 }
 
 /** The same list as the changes that somebody has, some of which may be missing though others build on them. */
-internal object ProposedListWithGaps : ListUnderTest<Set<Document>> {
-    override val empty: Set<Document> = emptySet()
-    override fun insert(list: Set<Document>, author: ReplicaId, index: Int, value: Int): Set<Document> =
-        list + ProposedList.inserted(whole(list), author, index, value)
-    override fun remove(list: Set<Document>, author: ReplicaId, index: Int): Set<Document> = list + ProposedList.removed(whole(list), author, index)
-    override fun merge(left: Set<Document>, right: Set<Document>): Set<Document> = left + right
-    override fun read(list: Set<Document>): List<Int> = ProposedList.read(whole(list))
-    override fun part(list: Set<Document>, random: Random): Set<Document> = list.filterTo(mutableSetOf()) { random.nextInt(3) != 0 }
-    private fun whole(changes: Set<Document>): Document = changes.fold(ProposedList.empty, Document::piece)
+internal object StoredListWithGaps : ListUnderTest<Set<JsonCrdt>> {
+    override val empty: Set<JsonCrdt> = emptySet()
+    override fun insert(list: Set<JsonCrdt>, author: ReplicaId, index: Int, value: Int): Set<JsonCrdt> =
+        list + StoredList.inserted(whole(list), author, index, value)
+    override fun remove(list: Set<JsonCrdt>, author: ReplicaId, index: Int): Set<JsonCrdt> = list + StoredList.removed(whole(list), author, index)
+    override fun merge(left: Set<JsonCrdt>, right: Set<JsonCrdt>): Set<JsonCrdt> = left + right
+    override fun read(list: Set<JsonCrdt>): List<Int> = StoredList.read(whole(list))
+    override fun part(list: Set<JsonCrdt>, random: Random): Set<JsonCrdt> = list.filterTo(mutableSetOf()) { random.nextInt(3) != 0 }
+    private fun whole(changes: Set<JsonCrdt>): JsonCrdt = changes.fold(StoredList.empty, JsonCrdt::piece)
 }

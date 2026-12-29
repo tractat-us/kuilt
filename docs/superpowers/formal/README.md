@@ -46,6 +46,8 @@ is in ProVerif, and is who said it.
 when its receiver stops waiting (#4518).
 [`read-report/`](read-report/README.md) is what tells a sender that the far end still reads, and why
 its own buffer does not (#4546).
+[`link-rank/`](link-rank/README.md) is which of two links between the same two peers is kept, and whether a dial can lose to a dead
+one (#4572).
 [`raft-needs/`](raft-needs/README.md) is what a Raft node may do that is too old for an entry in its own
 log, and why it has to be able to lead (#4572).
 

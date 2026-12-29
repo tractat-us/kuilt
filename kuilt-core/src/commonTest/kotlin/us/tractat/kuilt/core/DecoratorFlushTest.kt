@@ -120,6 +120,17 @@ class DecoratorFlushTest {
         assertIs<FlushOutcome.Failed>(pending.await())
     }
 
+    /** The tear and the answer come at once, and either may be seen first. */
+    @Test
+    fun anAnswerThatComesWithTheTearIsStillAFailure() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val seam = InMemoryLoom().host(Pattern("flush"))
+        val outcome = seam.flushBelow(Duration.INFINITE) {
+            seam.close()
+            FlushOutcome.Drained
+        }
+        assertIs<SeamTorn>(assertIs<FlushOutcome.Failed>(outcome).cause)
+    }
+
     private fun scenario(body: suspend TestScope.() -> Unit) =
         runTest(UnconfinedTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) { body() }
 

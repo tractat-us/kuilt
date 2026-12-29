@@ -18,21 +18,20 @@ class IdentityTest {
         val (s1, handle) = m.addVenue(m.empty(a), a, "Uno", 40)
         val s2 = m.setBudget(s1, a, 30)
         assertAll(
-            { assertTrue(handle.dot in m.causalDots(s2), "${m.name}: venue has an identity") },
+            { assertTrue(handle.id in m.causalDots(s2), "${m.name}: venue has an identity") },
             { assertTrue(m.causalDots(s2).size >= 2, "${m.name}: budget edit has an identity") },
         )
     }
 
     @Test fun typedModelGivesEveryInputADot() = dotsCover(TypedModel)
 
-    /** The expected finding: a `JsonNode.Leaf` write mints no dot the document exposes (Review Focus 4). */
-    @Test fun jsonModelBudgetLeafHasNoDot() {
+    /** The document names every change, and keeps those names to itself. A venue has an id that stays, and no write has a dot to cite. */
+    @Test fun jsonModelExposesNoDots() {
         val (s1, handle) = JsonModel.addVenue(JsonModel.empty(a), a, "Uno", 40)
-        val before = JsonModel.causalDots(s1)
-        val after = JsonModel.causalDots(JsonModel.setBudget(s1, a, 30))
+        val s2 = JsonModel.setBudget(s1, a, 30)
         assertAll(
-            { assertTrue(handle.dot in before, "json: venue has an identity") },
-            { assertEquals(before, after, "Leaf budget contributes no dot (Review Focus 4)") },
+            { assertEquals(emptySet(), JsonModel.causalDots(s2)) },
+            { assertEquals(handle, JsonModel.shortlist(s2).single().handle, "the venue's id") },
         )
     }
 }

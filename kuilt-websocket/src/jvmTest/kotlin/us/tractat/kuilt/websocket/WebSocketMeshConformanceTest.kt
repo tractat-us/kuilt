@@ -19,9 +19,11 @@ import us.tractat.kuilt.conformance.DeadLink
 import us.tractat.kuilt.conformance.DeadLinkRig
 import us.tractat.kuilt.conformance.MeshConformanceSuite
 import us.tractat.kuilt.conformance.MeshReturn
+import us.tractat.kuilt.conformance.RedialInDoubt
 import us.tractat.kuilt.conformance.StallRig
 import us.tractat.kuilt.conformance.StalledMember
 import us.tractat.kuilt.conformance.meshDeadLinkPair
+import us.tractat.kuilt.conformance.meshStrangers
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.fabric.Connection
@@ -39,9 +41,8 @@ import io.ktor.client.plugins.websocket.WebSockets as ClientWebSockets
  * A `peerMesh` with a real WebSocket session for each pair of members. The lower index holds the server's
  * end, which is a [KtorConnectionSource]'s, as on a hub.
  *
- * Two things here are Ktor's and not `MeshSeam`'s. A session's outgoing queue has no limit, so a send
- * never waits, and the frames for a stalled member stay in memory. And the server pings: a member that
- * reads nothing never answers, so Ktor ends its session, which is how it is let go. Netty would also end it
+ * One thing here is Ktor's and not `MeshSeam`'s: the server pings. A member that reads nothing never answers, so Ktor may end
+ * its session before the mesh's own limit lets it go. Netty would also end it
  * after a write has waited 10 s. That is off here, because other engines have no such limit and the ping is
  * what kuilt sets up.
  *
@@ -101,6 +102,7 @@ class WebSocketMeshConformanceTest : MeshConformanceSuite() {
         StallRig(
             patience = PING_PERIOD * 3,
             context = Dispatchers.Default,
+            memberTakes = 0,
             stop = { _, _ -> proxy.stopReadingUpstream() },
         ),
     )
@@ -113,7 +115,10 @@ class WebSocketMeshConformanceTest : MeshConformanceSuite() {
     }
 
     override fun deadLink(): DeadLink = DeadLink.LetsThePeerBack(
-        DeadLinkRig(MeshReturn.entries.toSet(), step = 2.seconds, patience = 6.seconds, context = Dispatchers.Default) { favours, comesBack ->
+        DeadLinkRig(
+            MeshReturn.entries.toSet(), step = 2.seconds, patience = 6.seconds, inDoubt = RedialInDoubt.Wins, context = Dispatchers.Default,
+            strangers = { favours -> meshStrangers(favours, drainBound = 100.milliseconds) { sessionPair() } },
+        ) { favours, comesBack ->
             meshDeadLinkPair(favours, comesBack, drainBound = 100.milliseconds) { sessionPair() }
         },
     )

@@ -23,12 +23,23 @@ import kotlin.jvm.JvmInline
  * for one event, so its result depends on the order merges happen in: peers
  * diverge silently and permanently, with no runtime error.
  *
- * The safe default is a fresh unique id (a UUID) for each holder. Reuse one only
- * when the state it resumes from is known to be complete, such as a document
- * persisted after every mutation and restored before the next. Never derive an id
- * from a counter that can wrap or restart. A `Quilter`'s replica id (in
+ * There are two safe ways:
+ *
+ * - **A new unique id (a UUID) for each holder**, so at each start of an app. This is
+ *   the default to choose. A type that never forgets a writer keeps about 40 bytes
+ *   for each start.
+ * - **The same id, if each write is stored before it is sent.** Then what is stored
+ *   holds all that others can have seen.
+ *
+ * Storing the state *after* each `Quilter.mutate` is not enough. That call sends the
+ * write first. If the app is killed in between, others have a write that the stored
+ * state lacks. After the restart the next write gets the same name, and *both* can
+ * be lost on every device.
+ *
+ * Never derive an id from a counter that can wrap or restart. A `Quilter`'s replica id (in
  * `kuilt-quilter`) also names its stream of deltas, and is best not reused even
- * then: its `replica` parameter says what reuse costs.
+ * then: its `replica` parameter says what reuse costs, and by default it takes a new
+ * one (`freshReplicaId`).
  *
  * Implements [Comparable] so that serializers can emit entries in a canonical,
  * delivery-order-independent order (lexicographic on [value]).

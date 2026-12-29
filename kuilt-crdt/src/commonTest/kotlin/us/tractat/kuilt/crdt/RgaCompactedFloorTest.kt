@@ -763,19 +763,6 @@ class RgaCompactedFloorTest {
 
     // ── Composite aggregation — a floor beneath a composite must reach its surface ───
 
-    private fun leaf(text: String): JsonNode =
-        JsonNode.Leaf(MVRegister.empty<JsonValue>().set(me, JsonValue.Str(text)))
-
-    /**
-     * A [JsonNode.Array] authored by [author] whose first element has been folded into the floor,
-     * leaving [survivor] as its one live element and `{author: 1}` as its floor.
-     */
-    private fun flooredArray(author: ReplicaId, survivor: JsonNode): JsonNode.Array {
-        val (one, first) = Rga.empty<JsonNode>().insertAfter(author, RgaId.HEAD, leaf("dropped"))
-        val (two, _) = one.insertAfter(author, first.id, survivor)
-        return JsonNode.Array(two.dropWindow(author, setOf(first.id))!!.first)
-    }
-
     /**
      * [LatticeProduct] unions its components' [Quilted.causalDots]; its floor has to rise to both
      * the same way, or a product wrapping a floored [Rga] reports a frontier missing exactly the
@@ -798,41 +785,23 @@ class RgaCompactedFloorTest {
         )
     }
 
-    /** The nested array is floored on a different author from the outer one, so neither half alone passes. */
+    /** Equal states count from the same clock, or the next id would depend on whether the delta was sent or kept. */
+    @OptIn(ExperimentalSerializationApi::class)
     @Test
-    fun aJsonArrayRaisesItsFloorToTheArraysNestedInsideIt() {
-        val outer = flooredArray(me, flooredArray(peer, leaf("kept")))
-
-        assertEquals(
-            VersionVector.of(mapOf(me to 1L, peer to 1L)),
-            outer.causalFloor(),
-            "an array's floor is its own RGA's raised by every element's — not one or the other",
-        )
-    }
-
-    @Test
-    fun aJsonObjectRaisesItsFloorToTheArraysBeneathIt() {
-        val map = ORMap.empty<String, JsonNode>()
-            .piece { it.put(me, "mine", flooredArray(me, leaf("x"))) }
-            .piece { it.put(me, "theirs", flooredArray(peer, leaf("y"))) }
-
-        assertEquals(
-            VersionVector.of(mapOf(me to 1L, peer to 1L)),
-            JsonNode.Object(map).causalFloor(),
-            "every value's floor reaches the object's surface, not just one of them",
-        )
-    }
-
-    @Test
-    fun aJsonDocumentRaisesItsFloorToTheArraysBeneathIt() {
-        val doc = JsonCrdt.empty(me)
-            .piece { it.set("mine", flooredArray(me, leaf("x"))) }
-            .piece { it.set("theirs", flooredArray(peer, leaf("y"))) }
-
-        assertEquals(
-            VersionVector.of(mapOf(me to 1L, peer to 1L)),
-            doc.causalFloor(),
-            "the document root aggregates too — it is the receiver a Quilter over a JsonCrdt holds",
+    fun aDropsDeltaCountsTheIdsItDrops() {
+        val (theirs, inserts) = chain(3, author = peer)
+        val (_, foreign) = checkNotNull(theirs.dropWindow(me, inserts.map { it.id }.toSet()))
+        val (_, own) = checkNotNull(theirs.dropWindow(peer, inserts.map { it.id }.toSet()))
+        val wire = Rga.wireSerializer(serializer<String>())
+        assertAll(
+            *listOf("a place for each" to foreign.delta, "a floor" to own.delta).map { (name, delta) ->
+                {
+                    val decoded = Cbor.decodeFromByteArray(wire, Cbor.encodeToByteArray(wire, delta))
+                    assertEquals(delta, decoded, "$name: the rig")
+                    assertEquals(3L, delta.lamport, name)
+                    assertEquals(decoded.lamport, delta.lamport, "$name, decoded")
+                }
+            }.toTypedArray(),
         )
     }
 }

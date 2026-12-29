@@ -68,6 +68,8 @@ public class MetricTapHost internal constructor(
         random = random,
     )
 
+    private val tap = TapOffer(replicator, seam)
+
     init {
         scope.launch { offerLoop() }
     }
@@ -94,7 +96,7 @@ public class MetricTapHost internal constructor(
         offer()
     }
 
-    private fun offer(): Boolean = replicator.offer(seam, exporter.snapshotAll())
+    private fun offer(): Boolean = tap.offer(exporter.snapshotAll())
 
     private suspend fun offerLoop() {
         do delay(config.syncInterval) while (offer())

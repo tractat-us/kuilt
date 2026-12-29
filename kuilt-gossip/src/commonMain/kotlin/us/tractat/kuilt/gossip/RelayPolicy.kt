@@ -52,7 +52,7 @@ public sealed interface RelayPolicy {
      * **What changes for the app:**
      *
      * - [GossipSeam.sendTo] throws, and a frame with no gossip header is dropped. Either would get
-     *   round the check.
+     *   round the check. So it cannot carry a room, whose heartbeats and admission are sent that way.
      * - A delivered frame's `sender` is the neighbour it arrived from, not its author. Take the
      *   author from the payload, which is the part that was checked.
      * - [GossipSeam.broadcast] throws [IllegalArgumentException] for a payload [read] refuses. It

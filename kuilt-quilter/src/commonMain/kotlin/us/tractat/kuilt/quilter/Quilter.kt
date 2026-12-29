@@ -4,6 +4,7 @@ package us.tractat.kuilt.quilter
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.atomicfu.atomic
+import kotlinx.atomicfu.getAndUpdate
 import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -21,7 +22,8 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.BinaryFormat
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.cbor.Cbor
-import us.tractat.kuilt.core.BoundedCbor
+import us.tractat.kuilt.core.FlushOutcome
+import us.tractat.kuilt.core.PayloadTooLarge
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.ScopedCloseable
@@ -39,10 +41,13 @@ import us.tractat.kuilt.crdt.piece
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.random.Random
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import kotlin.uuid.ExperimentalUuidApi
+import kotlin.uuid.Uuid
 
 private val logger = KotlinLogging.logger("us.tractat.kuilt.crdt.Quilter")
 
@@ -62,10 +67,21 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.crdt.Quilter")
 internal const val RECENT_ROOTS: Int = 16
 
 /**
+ * How long one delta is not replayed again, whoever asks for it ([QuiltMessage.Resend]), or half of
+ * [QuilterConfig.resendRetryInterval] if that is less. A replay goes to the whole room, so one is
+ * enough for all who lack the delta, and no peer can buy more of them with small frames. A requester
+ * whose replay was lost asks again after a whole interval, and that is always answered.
+ */
+internal val REPLAY_PAUSE: Duration = 5.seconds
+
+/** For how many authors a [Quilter] remembers a place that its digests do not carry: about 25 kB, or more where a peer's digest names more. */
+internal const val REMEMBERED_CURSORS: Int = 256
+
+/**
  * Configuration for [Quilter].
  *
  * @param evictionAfter how long a peer can be absent from [Seam.peers] before it
- *   is evicted from [knownPeers]. Absent-and-silent peers pin the pending-delta
+ *   is evicted from the known peers. Absent-and-silent peers pin the pending-delta
  *   buffer; eviction releases that pin. A peer that reappears after eviction
  *   will receive a fresh [QuiltMessage.FullState].
  * @param antiEntropyInterval how often the background eviction check runs.
@@ -109,8 +125,8 @@ public data class QuilterConfig(
      * [QuiltMessage.FullStateRequest] before it may ask again (#3617).
      *
      * A replica keeps **at most one** whole-state request in flight, across all its peers, not one
-     * per peer: while one is outstanding, a mismatched [QuiltMessage.RootDigest] from any peer asks
-     * for nothing. The request clears when a [QuiltMessage.FullState] from the asked peer arrives,
+     * per peer: while one is outstanding, a mismatched [QuiltMessage.VectorDigest] from any peer asks
+     * for no whole state. The request clears when a [QuiltMessage.FullState] from the asked peer arrives,
      * when that peer leaves or is evicted, or when this timeout runs out. The timeout is what heals a
      * lost request or a lost reply.
      *
@@ -126,7 +142,7 @@ public data class QuilterConfig(
      */
     @IntroducedAt("0.7.7") val fullStateRequestTimeout: Duration = 30.seconds,
     /**
-     * How many mismatched [QuiltMessage.RootDigest]s in a row from one peer this replica ignores
+     * How many mismatched [QuiltMessage.VectorDigest]s in a row from one peer this replica ignores
      * while that peer has not yet acknowledged all of this replica's own deltas (#3617).
      *
      * A digest compares the sender's state against ours. When the sender has not acked our latest
@@ -161,7 +177,7 @@ public data class QuilterConfig(
      * reaches the backstop.
      * Only roots this replica computed, for a digest it sent or received, are remembered, and
      * under churn from more than one writer the sender's state is rarely one we held. `0` asks
-     * every time, as a [QuiltMessage.RootDigest] mismatch does.
+     * every time.
      */
     @IntroducedAt("0.7.7") val dominatedDigestBackstop: Duration = 30.seconds,
 ) {
@@ -230,17 +246,15 @@ public fun interface MonotonicMillis {
  *   known peer has acked through a seq, all deltas at or below that seq are GC'd.
  * - On first contact with a new peer, a [QuiltMessage.FullState] is sent so the
  *   late joiner converges immediately without waiting for a delta replay, plus a
- *   [QuiltMessage.RootDigest] announcing that this side speaks the digest exchange.
- * - On the anti-entropy tick, a [QuiltMessage.RootDigest] — a hash of the state, not the
- *   state — goes to one random peer, which replies with a [QuiltMessage.FullStateRequest]
- *   only when its own root differs; that request is answered with a [QuiltMessage.FullState].
- *   A peer that has never sent a digest of its own may be running a build that cannot read
- *   one, so it is sent the state alongside the digest until it proves otherwise (#2006).
+ *   [QuiltMessage.VectorDigest] of what this side has seen.
+ * - On the anti-entropy tick, a [QuiltMessage.VectorDigest] — a hash of the state, not the
+ *   state — goes to one random peer. When that peer's own root differs and the digest shows
+ *   something it lacks, it asks: for a missing range with a [QuiltMessage.Resend], or for the
+ *   whole state with a [QuiltMessage.FullStateRequest], answered with a [QuiltMessage.FullState].
  * - A [QuiltMessage.FullState] nobody asked for that lands strictly behind this replica's state,
  *   such as a rejoining peer's first contact, is answered with this replica's whole state at once
- *   (#828): a [QuiltMessage.StateReply] to a peer that has sent a [QuiltMessage.VectorDigest], a
- *   plain [QuiltMessage.FullState] to any other. A [QuiltMessage.StateReply], or a requested
- *   [QuiltMessage.FullState], that lands behind draws digests instead, so two lagged peers that
+ *   (#828), as a [QuiltMessage.StateReply]. A [QuiltMessage.StateReply], or a requested
+ *   [QuiltMessage.FullState], that lands behind draws a digest instead, so two lagged peers that
  *   both write do not bounce whole states (#3629).
  * - A [QuiltMessage.Delivered] gossips this replica's contiguous delivered version vector,
  *   the matrix-clock row that drives causal-stability GC for dot-carrying CRDTs.
@@ -255,7 +269,42 @@ public fun interface MonotonicMillis {
  *   deltas for the requested range. It sends the requester one [QuiltMessage.FullState]
  *   instead when part of the range has been GC'd, or when the deltas together weigh more
  *   than the encoded state (#4452): a peer that far behind catches up faster from a snapshot.
- *   A state over [Seam.maxPayloadBytes] could not be sent, so there the deltas are replayed.
+ *   A state over [Seam.maxPayloadBytes] could not be sent, so there the deltas are replayed, and
+ *   so they are for a requester that could not read our last whole state.
+ *
+ * ## A write that is too large
+ * A write goes to the peers as one message, and a connection has a limit for those ([Seam.maxPayloadBytes]).
+ * A write over it throws [WriteTooLarge], and nothing has changed then. Its message has this class's own
+ * header in it, so a value a little under the limit can be too large as well.
+ *
+ * **The limit can fall when somebody joins**, since the newcomer's link may carry less. A write just before that
+ * may be accepted and then not reach them, or not reach anybody. Every later write of this replica waits
+ * behind it at each peer that did not get it. The same goes for a whole state that has grown over the limit: a peer that needs
+ * it to catch up stays behind. Both are logged as warnings, with the size and the limit (#3144).
+ *
+ * The limit used is the last one read: as peers come and go, with each send, and after a refusal.
+ * **With nobody connected the last limit stays.** A connection with no link has none to tell, and the peer that comes
+ * back most likely brings the old one. So an app hears of a write that is too large while it is offline, and not when it is
+ * too late to change. A new `Quilter` that has not met anybody has no limit yet.
+ *
+ * **The last limit also stays when the peers left have none to tell.** Say the guest with the smallest limit goes, and the
+ * links to the others name none, as a WebSocket does. Writes over the old limit are then still refused, until a link tells
+ * a new one or you make a new `Quilter`. The seam says the same, `null`, while a member of a room is reconnecting, and
+ * a write that was accepted then could hold up every later one (#4864).
+ *
+ * ## Peers on another build
+ * Members of a room need not run the same version. A field or a kind of message this build does not
+ * know is skipped. A *state* it cannot take is another matter: it is dropped and not acked, and
+ * nothing its author writes afterwards is taken either, since a delta after a gap is never applied
+ * out of order. A later whole state from that peer that this build can take ends it.
+ *
+ * There are three causes, and each logs one warning for each peer:
+ * - A newer kuilt says that its state needs a newer reader. The peer is then in [peersAhead], and
+ *   only an update of this app helps.
+ * - The app's own serializer refuses the bytes, as when a newer version of the app writes a value
+ *   this one does not know.
+ * - [Quilted.piece] throws, as for two [us.tractat.kuilt.crdt.BloomFilter]s of different sizes. The
+ *   warning then carries what it threw. An [Error] is not caught, and neither is a cancellation.
  *
  * ## Peer eviction
  * Peers absent from [Seam.peers] beyond [QuilterConfig.evictionAfter] are
@@ -281,7 +330,7 @@ public fun interface MonotonicMillis {
  * which is why this warning lives here rather than on [close] itself.
  *
  * @param replica this peer's [ReplicaId], which names its stream of deltas.
- *   **Prefer a new one for each `Quilter`.** Every new `Quilter` numbers its deltas from 1 again.
+ *   **Prefer a new one for each `Quilter`**, from [freshReplicaId]. Every new `Quilter` numbers its deltas from 1 again.
  *   A peer that still holds an earlier `Quilter`'s receive cursor for this id starts counting again
  *   when a new delta carries something it lacks, which costs at most a [QuiltMessage.Resend] round
  *   trip while the link loses nothing. If it does lose a delta, that one can wait for anti-entropy.
@@ -290,8 +339,8 @@ public fun interface MonotonicMillis {
  * @param seam the [Seam] to ride. Collect [Seam.incoming] exactly once — this class
  *   takes sole ownership of the incoming stream.
  * @param initial the starting state (typically the CRDT's zero/empty value).
- * @param messageSerializer a [KSerializer] for [QuiltMessage]`<S>`, obtained via
- *   `QuiltMessage.serializer(stateSerializer)`.
+ * @param stateSerializer the [KSerializer] for [S], which writes and reads the state in each frame.
+ *   Equal states must encode to equal bytes, or no two replicas' digests ever match.
  * @param scope the [CoroutineScope] whose [Job] becomes the parent of the replicator's
  *   owned child job. In tests, pass `backgroundScope` from [kotlinx.coroutines.test.TestScope]
  *   so infinite-running collectors are cancelled cleanly at test end without raising
@@ -318,18 +367,26 @@ public class Quilter<S : Quilted<S>>(
     public val replica: ReplicaId,
     private val seam: Seam,
     initial: S,
-    private val messageSerializer: KSerializer<QuiltMessage<S>>,
+    stateSerializer: KSerializer<S>,
     scope: CoroutineScope,
     private val config: QuilterConfig = QuilterConfig(),
     private val clock: MonotonicMillis = MonotonicMillis.System,
     /**
-     * Binary format used to encode and decode [QuiltMessage] frames.
-     * Defaults to [Cbor]. Any [Cbor] given here reads behind [BoundedCbor], which refuses a peer's
-     * false lengths; another format is used as it is. Override in tests or for CRDTs whose serializer
-     * requires a custom [kotlinx.serialization.modules.SerializersModule]
+     * Binary format used to encode and decode the **state** in each [QuiltMessage]. The message
+     * around it is always kuilt's own CBOR.
+     *
+     * Defaults to `Cbor { alwaysUseByteString = true }`, which writes a [ByteArray] in the state as a byte string.
+     * Give a [Cbor] of your own the same setting. Without it such an array is a list of numbers, at up to twice the size, and
+     * a [us.tractat.kuilt.crdt.HyperLogLog] holds one. Any [Cbor] given here reads behind [us.tractat.kuilt.core.BoundedCbor],
+     * which refuses a peer's false lengths; another format is used as it is. Override in tests or for
+     * CRDTs whose serializer requires a custom [kotlinx.serialization.modules.SerializersModule]
      * (e.g. [us.tractat.kuilt.crdt.Rga] with a generic value type).
+     *
+     * Every member has to use the same settings: other settings write other bytes, and then no
+     * digest matches. Leave unknown fields refused, as [Cbor] does. A format that skips them lets two
+     * replicas hold the same write with different values, and they never agree again.
      */
-    binaryFormat: BinaryFormat = Cbor,
+    binaryFormat: BinaryFormat = STATE_FORMAT,
     /**
      * Narrows the peers this replica pushes deltas *to* and GCs *against*, out of the
      * full membership. The default — identity, i.e. all of `knownPeers` — preserves
@@ -338,7 +395,7 @@ public class Quilter<S : Quilted<S>>(
      * Supply a sparse selector (e.g. the ~k active neighbours from a `GossipSeam`) to
      * reduce the GC watermark from `min over N` to `min over k`. Peers excluded from this
      * set never pin the pending-delta buffer; they still converge because the anti-entropy
-     * backstop ([reconcileWithRandomPeer]) sends a [QuiltMessage.RootDigest] to a peer drawn
+     * backstop ([reconcileWithRandomPeer]) sends a [QuiltMessage.VectorDigest] to a peer drawn
      * from the **full** membership every round, and a peer that is behind necessarily has a
      * different root, so it asks for and merges the full state. State ships only when it is
      * needed, but the backstop still reaches every peer in full membership. Convergence no
@@ -347,8 +404,8 @@ public class Quilter<S : Quilted<S>>(
     private val deltaTargets: (Set<PeerId>) -> Set<PeerId> = { it },
     /**
      * RNG for anti-entropy peer selection. Each reconcile round picks one random peer from
-     * the full membership and sends it a [QuiltMessage.RootDigest]; the current post-merge full
-     * state follows only if that peer's root differs. The merge is idempotent
+     * the full membership and sends it a [QuiltMessage.VectorDigest]; the current post-merge full
+     * state follows only if that peer's root differs and it asks. The merge is idempotent
      * (join-semilattice), so the order or frequency of reconcile rounds does not affect the
      * final converged value.
      *
@@ -359,10 +416,10 @@ public class Quilter<S : Quilted<S>>(
      */
     private val random: kotlin.random.Random = kotlin.random.Random.Default,
 ) : ScopedCloseable(scope) {
-    private val binaryFormat: BinaryFormat = if (binaryFormat is Cbor) BoundedCbor(binaryFormat) else binaryFormat
+    private val codec = QuiltCodec(stateSerializer, binaryFormat)
 
     /**
-     * The replicator's truth (#4128): its state and the three views derived from it. Read and
+     * The replicator's truth (#4128): its state and the views published with it. Read and
      * written only under [lock]. A section reads these, never the public flows: those show what
      * was last published, which another thread's section can have moved past, and which the
      * opt-in [writeWithoutPublishing] leaves behind on purpose.
@@ -372,7 +429,7 @@ public class Quilter<S : Quilted<S>>(
     /**
      * Guards every mutation of the plain replicator state (`nextSeq`, `pendingDeltas`,
      * `knownPeers`, `ackedThrough`, `expectedReceiveSeq`, `pendingInbound`, `frontiers`,
-     * `retainedFrontier`, `monotonicStableCut`, `lastSeenAt`, the retry-job maps) and [truth].
+     * `monotonicStableCut`, `lastSeenAt`, `stoppedAt`, the retry-job maps) and [truth].
      *
      * Four contexts read-modify-write that state — public [apply] (any caller thread) plus the
      * three `launchIn(scope)` collectors ([dispatch] over `seam.incoming`, [onPeersChanged] over
@@ -477,6 +534,21 @@ public class Quilter<S : Quilted<S>>(
     public val universalAckFlow: StateFlow<Long> = ViewField(lock.published) { it.universalAck }
 
     /**
+     * The peers that run a **newer kuilt** than this one can follow: each has sent a state that says a
+     * reader must know something this build does not. Nothing in such a state was applied, so from
+     * then on this replica may lack what that peer writes, and [state] can fall behind for good. The
+     * app should ask its user to update.
+     *
+     * A peer stays here until it is evicted ([QuilterConfig.evictionAfter]), also if a later state of
+     * its can be read again. A state that the app's own serializer refuses adds nobody here: that is
+     * the app's own version, and it is logged as a warning. What an app does about that is in
+     * [`docs/usage.md`](https://github.com/tractat-us/kuilt/blob/main/docs/usage.md#when-people-in-a-room-run-different-versions-of-your-app).
+     *
+     * @sample us.tractat.kuilt.quilter.sampleQuilterPeersAhead
+     */
+    public val peersAhead: StateFlow<Set<PeerId>> = ViewField(lock.published) { it.peersAhead }
+
+    /**
      * This replica's **delivered** version vector: `author → highest contiguous
      * (gap-free) seq this replica has applied`, derived from the current merged
      * [state]'s [Quilted.causalDots]. Recomputed on every state change (local apply
@@ -498,17 +570,11 @@ public class Quilter<S : Quilted<S>>(
      */
     private val frontiers: MutableMap<PeerId, VersionVector> = mutableMapOf()
 
+    /** The replica id that each row in [frontiers] came under, which tells a peer that started again from a word that is late. Under [lock]. */
+    private val frontierWriters: MutableMap<PeerId, ReplicaId> = mutableMapOf()
+
     /** Exposed internally so tests can observe the matrix clock. */
     internal val frontiersForTest: Map<PeerId, VersionVector> get() = frontiers
-
-    /**
-     * The eviction-proof floor on known-to-exist dots (ADR §4.2). On eviction, a
-     * departing peer's last-gossiped frontier is folded in by elementwise max
-     * ([evictStalePeers], retain rule §4.3) so `F` never falls below a dot the peer
-     * witnessed; entries are released (§4.4 release rule) once self delivers them (R1)
-     * or a live peer dominates them (R2). Mutated only under [lock] (W2).
-     */
-    private var retainedFrontier: VersionVector = VersionVector.EMPTY
 
     /** The monotonic stable cut `S` — never decreases (ADR §4.2; a FullState-synced joiner must not lower it). */
     private var monotonicStableCut: VersionVector = VersionVector.EMPTY
@@ -516,18 +582,17 @@ public class Quilter<S : Quilted<S>>(
     /**
      * The causal-stability cut + frontier, recomputed on every matrix change (local
      * apply, inbound delta, inbound [QuiltMessage.Delivered], join, eviction) and
-     * published **atomically** as a single [CutFrontier] (W1 of ADR §4.6), in one view with the
-     * [state] and [deliveredLocal] it was computed from (#4128). A
-     * [us.tractat.kuilt.crdt.Rga] GC coordinator (#270) consumes this together with
-     * [deliveredLocal] and feeds them to `Rga.compact(stableCut, frontierMax, delivered)`.
+     * published as a single [CutFrontier], in one view with the
+     * [state] and [deliveredLocal] it was computed from (#4128). The GC coordinators
+     * ([RgaGcCoordinator], [FugueGcCoordinator], [MovableTreeGcCoordinator]) read it.
      * For CRDTs that expose no dots (the delta-state zoo) it stays at [CutFrontier.EMPTY].
      */
     public val cutFrontier: StateFlow<CutFrontier> = ViewField(lock.published) { it.cut }
 
-    /** Exposed internally so tests can observe the retained frontier. */
-    internal val retainedFrontierForTest: VersionVector get() = retainedFrontier
-
     private var nextSeq: Long = 0L
+
+    /** Whether a transform is running, so that a write to this replicator would come from inside it. Under [lock]. */
+    private var transforming = false
     private val pendingDeltas: MutableMap<Long, PendingDelta<S>> = mutableMapOf()
 
     /** What the frames of local writes that are in [Seam.broadcast], or about to be, weigh together (#4452). Under [lock]. */
@@ -544,10 +609,12 @@ public class Quilter<S : Quilted<S>>(
     internal val heldForTest: List<S> get() = lock.section { held.map { it.delta } }
 
     /**
-     * [Seam.maxPayloadBytes] as last read, or `null` before the first read. A send reads it, holding no
-     * lock, because a mesh takes its own lock to answer ([sendFullStateOrReplay]).
+     * [Seam.maxPayloadBytes] as last read, or `null` before the first read. A write never reads it under [lock],
+     * because a mesh takes its own lock to answer ([sendFullStateOrReplay]). It is read here, as [Seam.peers]
+     * changes, with each send, and after a refusal ([notePayloadLimit]). On a dispatcher that runs at once, the last
+     * two are on the writer's thread, after it has let go of [lock].
      */
-    private val payloadLimit = atomic<PayloadLimit?>(null)
+    private val payloadLimit = atomic(seam.maxPayloadBytes?.let(::PayloadLimit))
     private val knownPeers: MutableSet<PeerId> = mutableSetOf()
 
     /** Per-peer acked-through-seq for MY deltas: ackedThrough[peer] = highest seq B has acked. */
@@ -556,8 +623,54 @@ public class Quilter<S : Quilted<S>>(
     /** Per-sender expected receive seq: expectedReceiveSeq[sender] = next seq we expect. */
     private val expectedReceiveSeq: MutableMap<ReplicaId, Long> = mutableMapOf()
 
+    /**
+     * The place of each author we forgot ([forgetReplicaOf]), or know only from a peer whose state equals
+     * ours ([confirmPlaceOf]). Our vector does not carry it. It is asked when a peer's digest names the
+     * author ([forgottenOf]), and when the author itself is heard: then the confirmed place is its cursor
+     * ([takeUpPlaceOf]). How far we heard it ourselves is asked only where its whole state cannot be taken
+     * and its first deltas are gone, since any other state brings its own cursor ([refuseWholeState]).
+     * The oldest of [REMEMBERED_CURSORS] goes first. Under [lock].
+     */
+    private val rememberedCursors: LinkedHashMap<ReplicaId, RememberedCursor> = LinkedHashMap()
+
+    /** Exposed internally so tests can count what is remembered. */
+    internal val rememberedCursorsForTest: Map<ReplicaId, Long>
+        get() = lock.section { rememberedCursors.mapValues { (_, place) -> place.next } }
+
     /** Buffered out-of-order inbound deltas: pendingInbound[sender][seq] = delta. */
     private val pendingInbound: MutableMap<ReplicaId, MutableMap<Long, S>> = mutableMapOf()
+
+    /**
+     * Per author, the first of its deltas that this build could not take, at or after its receive
+     * cursor: it could not be read or merged, or the author no longer has it and its whole state
+     * could not be ([refuseWholeState]). The cursor can never pass that seq by deltas,
+     * so later ones are dropped rather than buffered, and nothing asks for them again. Dropped when a
+     * whole state or a matching digest moves the cursor past it, or when that very delta comes and
+     * can be read. Under [lock].
+     */
+    private val stoppedAt: MutableMap<ReplicaId, Long> = mutableMapOf()
+
+    /**
+     * The root of the last whole state from each peer that this build could not read or merge. A
+     * digest with the same root offers the same bytes, so it asks for nothing. Dropped on eviction
+     * and when a whole state from the peer is taken. Under [lock].
+     */
+    private val unreadableRoots: MutableMap<PeerId, Long> = mutableMapOf()
+
+    /**
+     * Per peer, the last whole state we asked for that landed behind ours and drew our digest, with
+     * our own state then ([onFullState]). Dropped with the peer's link. Under [lock].
+     */
+    private val answeredByDigest: MutableMap<PeerId, StatePair> = mutableMapOf()
+
+    /** Peers already warned about for a state the app's serializer refused. Dropped on eviction. Under [lock]. */
+    private val warnedUnreadable: MutableSet<PeerId> = mutableSetOf()
+
+    /** Peers already warned about for a state that could not be merged. Dropped on eviction. Under [lock]. */
+    private val warnedUnmergeable: MutableSet<PeerId> = mutableSetOf()
+
+    /** The peers whose link refused our whole state for its size, and for whom that is logged. Cleared when one is sent. Under [lock]. */
+    private val warnedStateTooLarge: MutableSet<PeerId> = mutableSetOf()
 
     /** Last-seen time (ms from clock) per peer for eviction tracking. */
     private val lastSeenAt: MutableMap<PeerId, Long> = mutableMapOf()
@@ -567,7 +680,7 @@ public class Quilter<S : Quilted<S>>(
      * to re-fire after [QuilterConfig.resendRetryInterval]. The job is cancelled
      * when the gap closes or a new Resend supersedes it for the same sender.
      */
-    private val pendingResendJobs: MutableMap<ReplicaId, Job> = mutableMapOf()
+    private val pendingResends: MutableMap<ReplicaId, OpenResend> = mutableMapOf()
 
     /**
      * Pending FullState retry jobs per peer: when a [QuiltMessage.FullState] is sent
@@ -578,45 +691,11 @@ public class Quilter<S : Quilted<S>>(
     private val pendingFullStateJobs: MutableMap<PeerId, Job> = mutableMapOf()
 
     /**
-     * Peers we have sent a [QuiltMessage.RootDigest] to and not yet answered a
+     * Peers we have sent a [QuiltMessage.VectorDigest] to on the tick and not yet answered a
      * [QuiltMessage.FullStateRequest] for. Gates the amplification lever: an unsolicited request
      * finds no entry and is dropped.
      */
     private val digestOutstanding: MutableSet<PeerId> = mutableSetOf()
-
-    /**
-     * Peers that have **sent us** a [QuiltMessage.RootDigest], and are therefore running a build
-     * that can read one (#2006). A peer absent from this set is *unproven*, not *old*: the tick
-     * ships it the whole state as well as the digest, which is exactly what the tick did before
-     * #1955.
-     *
-     * The discriminator is one-directional, and that is the whole point. *Silence in reply* to a
-     * digest is ambiguous — a converged current peer answers a matched root with nothing at all,
-     * which is what #1955 bought — but *having sent one* is not, because
-     * [reconcileWithRandomPeer] emits digests unconditionally and a build predating #1955 emits
-     * none. So there is no false positive that costs anything: an unproven peer gets the
-     * pre-#1955 behaviour, never worse than it.
-     *
-     * Monotonic within a peer's membership; dropped on eviction ([evictStalePeers]) because the
-     * proof is about the software behind a [PeerId], and a rejoining id may be attached to
-     * different software.
-     *
-     * **Limit, deliberately not engineered around:** a peer that *downgrades* mid-session keeps
-     * its latch and stops being healed by this side's tick, exactly as it would have before this
-     * mechanism existed. A version handshake on [QuiltMessage] — of which there is none today —
-     * subsumes all of this and remains the better long-term shape; this is the cheap correct-now
-     * option, not the last word on it.
-     */
-    private val everSentUsDigest: MutableSet<PeerId> = mutableSetOf()
-
-    /**
-     * Peers that have sent us a [QuiltMessage.VectorDigest], and so run a build that reads one
-     * (#3622). The same one-directional proof as [everSentUsDigest], one variant later: the tick
-     * sends a proven peer the vector digest alone, and an unproven one the [QuiltMessage.RootDigest]
-     * as well, so a build that drops the unknown variant still gets a digest it can answer. Dropped
-     * on eviction. Under [lock].
-     */
-    private val everSentUsVector: MutableSet<PeerId> = mutableSetOf()
 
     /**
      * Since when, per peer, every mismatched [QuiltMessage.VectorDigest] has shown nothing we lack,
@@ -629,7 +708,8 @@ public class Quilter<S : Quilted<S>>(
      * The [ReplicaId] each peer has named as its own, in a digest or a whole state (#3622). It is
      * what lets eviction drop the receive cursor of the replica behind an evicted [PeerId], so the
      * vector a [QuiltMessage.VectorDigest] carries does not grow with every replica that ever
-     * joined. Dropped on eviction. Under [lock].
+     * joined. Dropped on eviction, and replaced when the peer names another ([learnReplicaOf]).
+     * Under [lock].
      */
     private val replicaOf: MutableMap<PeerId, ReplicaId> = mutableMapOf()
 
@@ -670,7 +750,7 @@ public class Quilter<S : Quilted<S>>(
     private var outstandingRequest: OutstandingFullStateRequest? = null
 
     /**
-     * Consecutive mismatched digests per peer that [onRootDigest] has skipped because the peer had
+     * Consecutive mismatched digests per peer that [onVectorDigest] has skipped because the peer had
      * not acked our own deltas. Capped by [QuilterConfig.staleDigestSkipLimit]. Under [lock].
      */
     private val staleDigestSkips: MutableMap<PeerId, Int> = mutableMapOf()
@@ -693,7 +773,7 @@ public class Quilter<S : Quilted<S>>(
      * An entry means one coroutine is sending, and holds at most one message owed after it
      * ([sendNewest]). Under [lock].
      */
-    private val newestSlots: MutableMap<NewestKey, NewestSlot<S>> = mutableMapOf()
+    private val newestSlots: MutableMap<NewestKey, NewestSlot> = mutableMapOf()
 
     /**
      * When this replica last applied a local write, read from [clock] (#3617). It is what tells a
@@ -705,9 +785,9 @@ public class Quilter<S : Quilted<S>>(
     private var lastLocalWriteAt: Long = 0L
 
     /**
-     * Peers that have sent us a [QuiltMessage.RootDigest] since their current link came up (#3617).
-     * The first digest on a link is normally the peer's first-contact announcement
-     * ([announceDigestTo] on its side), which arms no grant. A request it prompts is therefore
+     * Peers that have sent us a [QuiltMessage.VectorDigest] since their current link came up (#3617).
+     * The first digest on a link is normally the peer's first-contact one
+     * ([onPeersChanged] on its side), which arms no grant. A request it prompts is therefore
      * dropped unanswered, and must not hold [outstandingRequest] until the timeout. Cleared by
      * [forgetLink]. Under [lock].
      */
@@ -721,6 +801,9 @@ public class Quilter<S : Quilted<S>>(
 
     /** Exposed internally so tests can observe known-peer state. */
     internal val knownPeersForTest: Set<PeerId> get() = knownPeers
+
+    /** Test-only view of the buffered out-of-order deltas: the seqs held for each author. */
+    internal val pendingInboundForTest: Map<ReplicaId, Set<Long>> get() = lock.section { pendingInbound.mapValues { it.value.keys.toSet() } }
 
     /** Exposed internally so tests can observe which peers hold a whole-state send slot. */
     internal val fullStateSlotsForTest: Set<PeerId> get() = lock.section { fullStateSlots.keys.toSet() }
@@ -758,13 +841,13 @@ public class Quilter<S : Quilted<S>>(
     /** Exposed internally so tests can verify [close] cancels every background job. */
     internal val backgroundJobsForTest: List<Job> get() = backgroundJobs
 
-    /** Sends one [QuiltMessage.RootDigest] to [peer], arming the solicited-request flag. Test-only. */
-    internal fun sendRootDigestForTest(peer: PeerId): Unit = lock.section { sendRootDigestTo(peer) }
+    /** Sends one [QuiltMessage.VectorDigest] to [peer], arming the solicited-request flag. Test-only. */
+    internal fun sendDigestForTest(peer: PeerId): Unit = lock.section { sendDigestTo(peer, armGrant = true) }
 
     /**
-     * The root an emitted [QuiltMessage.RootDigest] would carry right now, taken under [lock].
+     * The root an emitted [QuiltMessage.VectorDigest] would carry right now, taken under [lock].
      *
-     * Exposed so a test compares against the production framing rather than re-deriving it: three
+     * Exposed so a test compares against the production root rather than re-deriving it: three
      * independent hand-written mirrors of [stateRoot]'s expression existed before, and a mirror that
      * drifts pins itself, not this function. `QuilterStateRootGoldenVectorTest` keeps one
      * deliberately — that is its whole job — and asserts it against *this* value.
@@ -827,7 +910,10 @@ public class Quilter<S : Quilted<S>>(
             .launchIn(this.scope)
 
         val peersJob = seam.peers
-            .onEach { currentPeers -> onPeersChanged(currentPeers) }
+            .onEach { currentPeers ->
+                notePayloadLimit()
+                onPeersChanged(currentPeers)
+            }
             .launchIn(this.scope)
 
         val antiEntropyJob = this.scope.launch { runAntiEntropy() }
@@ -842,8 +928,8 @@ public class Quilter<S : Quilted<S>>(
     override fun onClose() {
         logger.debug { "[Quilter/$replica] close() — anti-entropy ran $antiEntropyCount iteration(s)" }
         lock.section {
-            pendingResendJobs.values.forEach { it.cancel() }
-            pendingResendJobs.clear()
+            pendingResends.values.forEach { it.retry.cancel() }
+            pendingResends.clear()
             pendingFullStateJobs.values.forEach { it.cancel() }
             pendingFullStateJobs.clear()
             // The senders in [fullStateSlots] and [newestSlots] are not touched here. They are
@@ -868,7 +954,9 @@ public class Quilter<S : Quilted<S>>(
      * Returning therefore says nothing about the frame: a [close] straight after this call cancels
      * it. Use [drainAndClose] to tear down without losing it.
      *
-     * @throws IllegalStateException if this replicator has been [close]d.
+     * @throws WriteTooLarge if the connection cannot carry this write. Nothing has changed then ([Quilter], *A write that is too large*).
+     * @throws IllegalStateException if this replicator has been [close]d, or if this is called from the transform of a
+     *   [mutate] or [mutateOrSkip] on this same replicator.
      */
     @OptIn(QuilterInternalApi::class)
     public fun apply(patch: Patch<S>): Unit =
@@ -882,14 +970,20 @@ public class Quilter<S : Quilted<S>>(
      * that asks first and then calls [apply] can still be refused in between. Here the question is
      * asked once, and a `true` means the patch is in [state]. As with [apply], a close that lands
      * during the call can still cancel the frame.
+     *
+     * @throws WriteTooLarge if the connection cannot carry this write. Nothing has changed then ([Quilter], *A write that is too large*).
+     * @throws IllegalStateException if this is called from the transform of a [mutate] or [mutateOrSkip] on this same
+     *   replicator.
      */
     @QuilterInternalApi
     public fun applyIfOpen(patch: Patch<S>): Boolean = lock.section {
+        refuseInTransform()
         if (closed) return@section false
+        val frame = encodeToFit(patch.delta)
         truth.state = truth.state.piece(patch)
         lastLocalWriteAt = clock.now()
         recomputeDeliveredLocal()
-        if (held.isNotEmpty() || outweighsState(waitingBytes)) hold(patch.delta) else sendDelta(patch.delta)
+        if (held.isNotEmpty() || outweighsState(waitingBytes)) keep(HeldDelta(patch.delta, frame.size.toLong())) else sendDelta(patch.delta, frame)
         // Last, after the broadcast: [deltaTargets] is the consumer's selector, and a throw from
         // it must not leave a write applied but never sent.
         collectIfUntargeted(deltaTargets(knownPeers))
@@ -906,16 +1000,40 @@ public class Quilter<S : Quilted<S>>(
      * same snapshot and max-joining each other's update away — the lost-update class that
      * bit same-replica counter increments. [transform] must be pure, fast, and
      * non-suspending: it runs inside the locked section (I/O stays outside, as everywhere).
+     * It runs once, so a value that it sets outside, such as the id of a new element, is of the change that was made.
+     *
+     * **[transform] must not write this replicator.** A write inside it would start from the same state as the patch that
+     * [transform] returns. Both would name what they add alike, and the merge would then drop both (#4819). So it throws. Make
+     * the second write once this call has returned. If the two have to land as one, make the second patch from the state
+     * with the first already in it, and return the two joined: `Patch(first.delta.piece(second.delta))`.
      *
      * ```kotlin
      * tally.mutate { it.increment(replica, 3L) }
      * ```
      *
      * @sample us.tractat.kuilt.quilter.sampleQuilterConvenience
-     * @throws IllegalStateException if this replicator has been [close]d.
+     * @throws WriteTooLarge if the connection cannot carry this write. Nothing has changed then ([Quilter], *A write that is too large*).
+     * @throws IllegalStateException if this replicator has been [close]d, or if this is called from the transform of
+     *   another [mutate] or [mutateOrSkip] on this same replicator.
      */
     public fun mutate(transform: (S) -> Patch<S>): Unit = lock.section {
-        apply(transform(truth.state))
+        apply(patchOf(transform))
+    }
+
+    /** What [transform] makes of the state as it is now. A write that [transform] makes itself is refused. Under [lock]. */
+    private inline fun <T> patchOf(transform: (S) -> T): T {
+        refuseInTransform()
+        transforming = true
+        try {
+            return transform(truth.state)
+        } finally {
+            transforming = false
+        }
+    }
+
+    private fun refuseInTransform() = check(!transforming) {
+        "Quilter($replica) was written from inside the transform of a mutate or mutateOrSkip on it. The two writes would delete " +
+            "each other. Write once that call has returned, or put both changes in the one patch that the transform returns."
     }
 
     /**
@@ -948,8 +1066,8 @@ public class Quilter<S : Quilted<S>>(
      * it published already holds it, in the branch that built the patch.
      *
      * Same contract as [mutate] otherwise: [transform] runs inside the locked section, so it must
-     * be pure, fast, and non-suspending, and it may run against a state newer than any the caller
-     * has read.
+     * be pure, fast, and non-suspending, it must not write this replicator, and it may run against a state newer than any
+     * the caller has read.
      *
      * **A closed replicator throws on *both* branches**, the declining one included, so `false`
      * never has two meanings. That is deliberate and it is reachable: a `Quilter` closes itself
@@ -962,12 +1080,14 @@ public class Quilter<S : Quilted<S>>(
      * @return `true` if [transform] returned a patch and it was applied and broadcast; `false` if
      *   [transform] declined, in which case nothing changed and no frame was sent.
      * @sample us.tractat.kuilt.quilter.sampleQuilterMutateOrSkip
+     * @throws WriteTooLarge if the connection cannot carry this write. Nothing has changed then ([Quilter], *A write that is too large*).
      * @throws IllegalStateException if this replicator has been [close]d — checked **before**
-     *   [transform] runs, so it fires on the declining path as well as the publishing one.
+     *   [transform] runs, so it fires on the declining path as well as the publishing one. Also if this is called from the
+     *   transform of another [mutate] or [mutateOrSkip] on this same replicator.
      */
     public fun mutateOrSkip(transform: (S) -> Patch<S>?): Boolean = lock.section {
         check(!closed) { "Quilter($replica) is closed" }
-        val patch = transform(truth.state) ?: return@section false
+        val patch = patchOf(transform) ?: return@section false
         apply(patch)
         true
     }
@@ -1069,9 +1189,8 @@ public class Quilter<S : Quilted<S>>(
     }
 
     /**
-     * Recomputes the stable cut `S`, the retained-frontier release (§4.4), and the
-     * frontier `F = max(F_live, retainedFrontier)`, then publishes both as one atomic
-     * [CutFrontier] (W1 of ADR §4.6 — no observable half-update). Called from every
+     * Recomputes the stable cut `S` and the frontier `F`, then publishes both as one
+     * [CutFrontier]. Called from every
      * site that mutates the matrix-clock state ([recomputeDeliveredLocal], [onDelivered],
      * [onPeersChanged], [evictStalePeers]); all hold [lock] (W2). It writes [truth], never a flow:
      * the cut is published with the rest of the view once the outermost section lets go, in one
@@ -1081,21 +1200,15 @@ public class Quilter<S : Quilted<S>>(
      *
      * `S = min over live peers ∪ self` (a known-but-not-yet-gossiped peer contributes
      * [VersionVector.EMPTY], conservatively flooring `S` to 0 until it gossips), kept
-     * monotonic. `F_live = max over live peers ∪ self`.
+     * monotonic. `F = max over live peers ∪ self`. An evicted peer's row counts in neither: it can
+     * name a write that no one else got, and `F` would then stay above what anybody can deliver (#4829).
      */
     private fun recomputeCut() {
         val self = truth.delivered
         val rows = knownPeers.map { frontiers[it] ?: VersionVector.EMPTY } + self
-        val fLive = rows.fold(VersionVector.EMPTY) { acc, vv -> acc.ceilWith(vv) }
+        val fMax = rows.fold(VersionVector.EMPTY) { acc, vv -> acc.ceilWith(vv) }
         val sMin = rows.reduce { acc, vv -> acc.floorWith(vv) } // rows always non-empty (self)
         monotonicStableCut = monotonicStableCut.ceilWith(sMin)
-        // Release rule §4.4: a retained entry survives only as the EXCESS over what self
-        // has delivered (R1) or any live peer witnesses (R2).
-        val selfOrLive = self.ceilWith(fLive)
-        retainedFrontier = VersionVector.of(
-            retainedFrontier.entries.filter { (author, seq) -> seq > selfOrLive[author] },
-        )
-        val fMax = fLive.ceilWith(retainedFrontier)
         truth.cut = CutFrontier(stableCut = monotonicStableCut, frontierMax = fMax)
     }
 
@@ -1105,15 +1218,23 @@ public class Quilter<S : Quilted<S>>(
      * separate from the delta/ack path. Skipped while the vector is empty (nothing yet
      * delivered, so no peer's matrix row gains information).
      *
-     * A recipient keeps only the last row it was sent, so behind a seam that waits, one is in
-     * flight and one is owed, the newest ([sendNewest]). A broadcast waits for its slowest peer, so
-     * while one peer is stalled the others hear the newest row when that send ends, and not before.
-     * Until then they hold an older row of ours, as they do when a frame is lost.
+     * The newest row says all that the ones before it said. So the next one waits until [Seam.flush] says that this one has gone
+     * to everybody, and only the newest is owed meanwhile ([sendNewest]). [Seam.broadcast] alone does not wait: over a
+     * seam with a queue it returns once the row is queued, and a peer that is behind would get every row (#4572).
+     *
+     * **A peer that never reads costs the others time.** The wait ends after [QuilterConfig.antiEntropyInterval], so they get one row for
+     * each interval, for as long as that peer is there. (A mesh lets a peer go that takes nothing for ten seconds.) The cut
+     * is the minimum over all peers, so it waits for that peer anyway. Nothing else waits: deltas, acks, resends and [close] go on.
+     *
+     * A seam that answers [FlushOutcome.Unsupported] does not hold the next row back.
      */
     private fun gossipDelivered() {
         val vector = truth.delivered
         if (vector.entries.isEmpty()) return
-        sendNewest(NewestKey.Delivered, QuiltMessage.Delivered(sender = replica, vector = vector)) { seam.broadcast(it) }
+        sendNewest(NewestKey.Delivered, QuiltMessage.Delivered(sender = replica, vector = vector)) {
+            seam.broadcast(it)
+            seam.flush(config.antiEntropyInterval)
+        }
     }
 
     /**
@@ -1124,14 +1245,14 @@ public class Quilter<S : Quilted<S>>(
      * As with [fullStateSlots], a send that hangs holds the slot for as long as it hangs. An ack's is
      * freed when its peer leaves ([forgetLink]).
      */
-    private fun sendNewest(key: NewestKey, message: QuiltMessage<S>, send: suspend (ByteArray) -> Unit) {
+    private fun sendNewest(key: NewestKey, message: QuiltMessage, send: suspend (ByteArray) -> Unit) {
         val busy = newestSlots[key]
         if (busy != null) {
             busy.owed = message
             return
         }
         // Started after release, so the slot is in the map before its coroutine looks itself up.
-        lateinit var slot: NewestSlot<S>
+        lateinit var slot: NewestSlot
         slot = NewestSlot(launchAfterRelease { runNewestSlot(key, slot, send) }, owed = message)
         newestSlots[key] = slot
     }
@@ -1145,7 +1266,7 @@ public class Quilter<S : Quilted<S>>(
      * cancellation the seam throws of its own accord, such as a time limit inside it, which is why
      * the guard asks whether *this* coroutine was cancelled.
      */
-    private suspend fun runNewestSlot(key: NewestKey, slot: NewestSlot<S>, send: suspend (ByteArray) -> Unit) {
+    private suspend fun runNewestSlot(key: NewestKey, slot: NewestSlot, send: suspend (ByteArray) -> Unit) {
         try {
             while (true) {
                 val bytes = lock.section {
@@ -1156,7 +1277,7 @@ public class Quilter<S : Quilted<S>>(
                         return
                     }
                     slot.owed = null
-                    encode(message)
+                    codec.encode(message)
                 }
                 try {
                     send(bytes)
@@ -1209,20 +1330,11 @@ public class Quilter<S : Quilted<S>>(
      * *selects* it, and converges without replaying the missing deltas. One peer is drawn per
      * tick, so that is a coupon-collector wait rather than the very next tick.
      *
-     * Sends a [QuiltMessage.RootDigest] — a hash of the state, not the state (#1955) — to a peer
-     * proven to be able to read one ([everSentUsDigest]; an unproven peer is also sent the state,
-     * which is the pre-#1955 cost, never worse). The peer
-     * replies with a [QuiltMessage.FullStateRequest] only if its own root differs, so a converged
-     * round costs two small frames instead of the whole CRDT: the digest out (~54–57 b) and the
-     * matched peer's [QuiltMessage.Ack] of `upThrough` back (~40–46 b), ~94–103 b in total.
-     * Measured: a converged 100k-entry `GSet` node drops from ~58 KB/s of steady-state egress to
-     * roughly 1.7 B/s — a ~34,000× reduction. Both frames are flat in state size, which is the
-     * claim that matters; the constant is not exact, because CBOR encodes `root`, `seq` and
-     * `upThrough` at minimal width, so a few bytes move with the values and with the replica id's
-     * length. The published pair is the **conservative** end of the measured range (94–103 b per
-     * round), so the real saving is this or better. These are encoded-frame bytes and exclude
-     * whatever the transport adds on top — WebSocket framing, TLS records, IP headers — but so is
-     * the "before" side, so the ratio holds.
+     * Sends a [QuiltMessage.VectorDigest] — a hash of the state, not the state (#1955). The peer
+     * asks for something only if its own root differs, so a converged round costs two small frames
+     * instead of the whole CRDT: the digest out and the matched peer's [QuiltMessage.Ack] back.
+     * Both are flat in the size of the state. The digest grows with the number of replicas it has
+     * seen, by an id and a number for each.
      *
      * The merge at the receiver is idempotent and order-independent (every delta-state CRDT
      * is a join-semilattice), so the same full state can be sent any number of times safely.
@@ -1239,7 +1351,7 @@ public class Quilter<S : Quilted<S>>(
      * [QuiltMessage.FullState] from a third peer. At 2⁻⁶⁴ per pair that is a risk to record, not to
      * engineer around — but the bound is "until something changes", not "one round".
      *
-     * The digest also carries `upThrough`, because on a *matched* round no state ships and nothing
+     * The digest also carries our own high-water, because on a *matched* round no state ships and nothing
      * else would resync the recipient's receive cursor (#1266). On a mismatch the requested
      * [QuiltMessage.FullState] carries its own, so the digest handler deliberately leaves the
      * cursor alone there rather than acking history it has not yet received.
@@ -1249,46 +1361,8 @@ public class Quilter<S : Quilted<S>>(
      */
     private fun reconcileWithRandomPeer() {
         if (knownPeers.isEmpty()) return
-        val peer = knownPeers.elementAt(random.nextInt(knownPeers.size))
-        // The digest goes to every peer, proven or not. It is the only probe that can ever set
-        // [everSentUsDigest] from this side's point of view, so withholding it from unproven peers
-        // — the shape #2006's discussion first reached for — would wedge every peer unproven
-        // forever and revert #1955 outright, in both directions at once.
-        sendDigestsTo(peer)
-        if (peer !in everSentUsDigest) sendUnprovenPeerFullState(peer)
+        sendDigestTo(knownPeers.elementAt(random.nextInt(knownPeers.size)), armGrant = true)
     }
-
-    /**
-     * Ships [peer] the digests the tick sends, each arming the grant: the vector digest, and the
-     * root digest beside it unless [peer] has proven it reads vector digests. Under [lock].
-     */
-    private fun sendDigestsTo(peer: PeerId) {
-        // The vector digest first, so a current peer has latched [everSentUsVector] for us before
-        // the root digest beside it arrives and can ignore that one. A peer that has never sent us
-        // a vector digest also gets the root digest, which an older build can read and answer.
-        sendVectorDigestTo(peer, armGrant = true)
-        if (peer in everSentUsVector) return
-        sendRootDigestTo(peer)
-    }
-
-    /**
-     * The #2006 fallback: ship the whole state to a peer that has never sent us a
-     * [QuiltMessage.RootDigest] and may therefore be unable to read one.
-     *
-     * A build predating #1955 hits the unknown-variant path and drops the digest with no error, no
-     * log and no negotiation, so anti-entropy from this side towards it stops dead. Convergence
-     * survives — the older peer's own full-state ticks continue and `onFullState`'s push-back heals
-     * both directions — but initiation becomes one-sided and the rate halves. This restores it.
-     *
-     * Goes straight to the send slot ([requestFullStateSend]) rather than through [sendFullStateTo], for the same reason
-     * [onFullStateRequest] does: that helper arms [scheduleFullStateRetry], which exists for the
-     * first-contact path, and re-arming it on a recurring tick would stack a second retry machine
-     * on a peer that already has one. No retry is needed here — the next round that draws this peer
-     * is the retry.
-     *
-     * Must be called under [lock]; the suspending send runs in the slot's coroutine, outside it.
-     */
-    private fun sendUnprovenPeerFullState(peer: PeerId) = requestFullStateSend(peer)
 
     /**
      * Asks for [peer] to be sent this replica's whole state as a plain [QuiltMessage.FullState],
@@ -1298,8 +1372,7 @@ public class Quilter<S : Quilted<S>>(
 
     /**
      * Asks for [peer] to be sent this replica's whole state as a [QuiltMessage.StateReply], the
-     * push-back on a [QuiltMessage.FullState] of its that landed behind (#3629). Only for a peer in
-     * [everSentUsVector]. Under [lock].
+     * push-back on a [QuiltMessage.FullState] of its that landed behind (#3629). Under [lock].
      */
     private fun requestStateReplySend(peer: PeerId) = requestWholeStateSend(peer, plain = false)
 
@@ -1362,7 +1435,8 @@ public class Quilter<S : Quilted<S>>(
                     encodeWholeState(plain)
                 }
                 runCatchingCancellable { seam.sendTo(peer, bytes) }
-                    .onFailure { logger.debug { "fullState to $peer failed: ${it.message}" } }
+                    .onSuccess { lock.section { warnedStateTooLarge.remove(peer) } }
+                    .onFailure { logWholeStateNotSent(peer, it) }
                 // The decision to stop and the freeing of the slot are one locked section (#3700).
                 // Split, a request landing between them would mark a slot about to vanish dirty,
                 // and the send it asked for would never be made.
@@ -1387,11 +1461,11 @@ public class Quilter<S : Quilted<S>>(
     private fun encodeWholeState(plain: Boolean): ByteArray {
         val state = truth.state
         val message = if (plain) {
-            QuiltMessage.FullState(sender = replica, state = state, upThrough = nextSeq)
+            codec.fullState(sender = replica, state = state, upThrough = nextSeq, collectedThrough = collectedThrough())
         } else {
-            QuiltMessage.StateReply(sender = replica, state = state, upThrough = nextSeq)
+            codec.stateReply(sender = replica, state = state, upThrough = nextSeq, collectedThrough = collectedThrough())
         }
-        return encode(message).also { truth.noteEncodedBytes(it.size) }
+        return codec.encode(message).also { truth.noteEncodedBytes(it.size) }
     }
 
     /**
@@ -1435,28 +1509,24 @@ public class Quilter<S : Quilted<S>>(
     }
 
     /**
-     * FNV-1a 64 over the state as it would appear on the wire. Must be called under [lock].
+     * FNV-1a 64 over the state's own bytes, the ones a [QuiltMessage.FullState] carries. Must be
+     * called under [lock]. Nothing around them is hashed, so a field added to a message leaves every
+     * root as it was.
      *
-     * There is no `KSerializer<S>` on this class — the primary constructor takes only
-     * [messageSerializer], and the top-level factory's `valueSerializer` is not retained — so the
-     * state is encoded inside a fixed synthetic [QuiltMessage.FullState]. [ReplicaId.Bottom] and
-     * `upThrough = 0L` are constants, so the *envelope* is identical on every peer.
-     *
-     * Equal states then yield equal roots **provided `S`'s serializer is encoding-canonical** —
+     * Equal states yield equal roots **provided `S`'s serializer is encoding-canonical** —
      * equal values must encode to identical bytes, which requires a deterministic order for any
      * set- or map-valued field. Every CRDT in the in-tree zoo satisfies this (they serialize
      * through sorted, canonical forms), but [Quilter] is generic over consumer state types: an `S`
      * carrying a plain unordered `Set`/`Map` can encode one value two ways on two peers. The
-     * failure mode is benign and self-limiting — the roots never match, so every round falls back
-     * to the [QuiltMessage.FullState] path that predates #1955 and the optimization simply never
-     * engages for that pair. It is never divergence.
+     * failure mode is benign and self-limiting — the roots never match, so whole states go on
+     * crossing between that pair at the anti-entropy cadence. It is never divergence.
      */
     private fun stateRoot(): Long {
         val state = truth.state
         rootCache?.let { (cachedFor, root) -> if (cachedFor === state) return root }
-        val framed = encode(QuiltMessage.FullState(sender = ReplicaId.Bottom, state = state, upThrough = 0L))
-        truth.estimateEncodedBytes(framed.size)
-        val root = fnv1a64(framed)
+        val bytes = codec.encodeState(state)
+        truth.estimateEncodedBytes(bytes.size)
+        val root = fnv1a64(bytes)
         rootCache = state to root
         if (root !in recentRoots) {
             if (recentRoots.size == RECENT_ROOTS) recentRoots.removeFirst()
@@ -1466,25 +1536,18 @@ public class Quilter<S : Quilted<S>>(
     }
 
     /**
-     * Ships a [QuiltMessage.RootDigest] to [peer]. Under [lock].
+     * Ships a [QuiltMessage.VectorDigest] to [peer]. Under [lock].
      *
-     * @param armGrant when `true` (the anti-entropy tick), arms the one-shot solicited-request
-     *   flag so the peer's [QuiltMessage.FullStateRequest] is answered. The first-contact
-     *   announcement passes `false`: see [announceDigestTo].
+     * @param armGrant when `true`, arms the one-shot solicited-request flag so the peer's
+     *   [QuiltMessage.FullStateRequest] is answered. The first-contact digest passes `false`: see
+     *   [onPeersChanged].
      */
-    private fun sendRootDigestTo(peer: PeerId, armGrant: Boolean = true) =
-        sendDigestTo(peer, QuiltMessage.RootDigest(sender = replica, root = stateRoot(), upThrough = nextSeq), armGrant)
-
-    /** Ships a [QuiltMessage.VectorDigest] to [peer]; [armGrant] as for [sendRootDigestTo]. Under [lock]. */
-    private fun sendVectorDigestTo(peer: PeerId, armGrant: Boolean) =
-        sendDigestTo(peer, QuiltMessage.VectorDigest(sender = replica, root = stateRoot(), seen = seenVector()), armGrant)
-
-    private fun sendDigestTo(peer: PeerId, digest: QuiltMessage<S>, armGrant: Boolean) {
-        val bytes = encode(digest)
+    private fun sendDigestTo(peer: PeerId, armGrant: Boolean) {
+        val bytes = codec.encode(QuiltMessage.VectorDigest(sender = replica, root = stateRoot(), seen = seenVector()))
         if (armGrant) digestOutstanding.add(peer)
         launchAfterRelease {
             runCatchingCancellable { seam.sendTo(peer, bytes) }
-                .onFailure { logger.debug { "${digest::class.simpleName} to $peer failed: ${it.message}" } }
+                .onFailure { logger.debug { "digest to $peer failed: ${it.message}" } }
         }
     }
 
@@ -1505,24 +1568,19 @@ public class Quilter<S : Quilted<S>>(
             .toSet()
         if (toEvict.isEmpty()) return
 
-        // W1 (ADR §4.6) — retain-capture-BEFORE-drop atomicity. Fold every evicting peer's
-        // last-gossiped row into `retainedFrontier` (retain rule §4.3) FIRST, then drop the
-        // live rows. Both halves run synchronously under the held [lock] (W2)
-        // and `cutFrontier` is republished exactly once, at the end — so a compactor can
-        // never observe an intermediate where `F_live` has fallen but `retainedFrontier`
-        // has not yet floored (that intermediate is precisely the #275 hole).
-        toEvict.forEach { peer ->
-            frontiers[peer]?.let { retainedFrontier = retainedFrontier.ceilWith(it) }
-        }
         toEvict.forEach { peer ->
             knownPeers.remove(peer)
             frontiers.remove(peer)
+            frontierWriters.remove(peer)
             ackedThrough.remove(peer)
             lastSeenAt.remove(peer)
             cancelFullStateRetry(peer)
             digestOutstanding.remove(peer)
-            everSentUsDigest.remove(peer)
-            everSentUsVector.remove(peer)
+            unreadableRoots.remove(peer)
+            warnedUnreadable.remove(peer)
+            warnedUnmergeable.remove(peer)
+            warnedStateTooLarge.remove(peer)
+            truth.peersAhead -= peer
             forgetReplicaOf(peer)
             forgetLink(peer)
         }
@@ -1531,22 +1589,84 @@ public class Quilter<S : Quilted<S>>(
     }
 
     /**
-     * Drops the receive cursor, inbound buffer and resend retry of the replica [peer] named as its
+     * Drops the receive cursor, inbound buffer and resend retry of the replica [peer] last named as its
      * own, unless another known peer still names it (a replica back under a new [PeerId]), so the
      * vector we send stops carrying it (#3622). Under [lock].
      *
      * Safe to forget: if that replica's deltas arrive again, the first one opens a gap from seq 1,
      * whose [QuiltMessage.Resend] the sender answers with a whole state once it has GC'd the
-     * range, and that state resyncs the cursor. A peer's later digest that still carries the pruned
-     * component reads as one showing something we lack, so it costs one capped whole-state
-     * request, and the next root match restores the component. That ends once every peer that
-     * linked to the replica has evicted it too. A replica we only ever heard of through a relay
-     * names no peer here, and is not pruned.
+     * range, and that state resyncs the cursor. A replica whose deltas only ever came through a relay
+     * names no peer here, and is not pruned. One that we only heard of has no cursor ([isForgotten]).
+     *
+     * Its place is remembered apart ([rememberedCursors]), for two uses. A peer's later digest that still
+     * carries the component shows nothing we lack, and does not bring it back into our vector: two peers
+     * that forget at different times would otherwise hand it to each other for good. And where that
+     * replica's whole states cannot be read, nothing else says which of its deltas we have had.
      */
     private fun forgetReplicaOf(peer: PeerId) {
         val gone = replicaOf.remove(peer) ?: return
         if (gone in replicaOf.values) return
+        expectedReceiveSeq[gone]?.let { cursor ->
+            rememberedCursors.remove(gone) // so that it goes to the end
+            rememberedCursors[gone] = RememberedCursor(heard = cursor, confirmed = null)
+            trimRemembered()
+        }
         forgetReceived(gone)
+    }
+
+    /**
+     * Whether [author] has sent us no delta or state of its own, or none since we forgot it. One that has,
+     * has a cursor or a stop. Under [lock].
+     */
+    private fun isForgotten(author: ReplicaId): Boolean =
+        author !in expectedReceiveSeq && author !in stoppedAt
+
+    /**
+     * Notes that a peer whose state equals ours has seen the forgotten [author] through [high]. So have we,
+     * then, in whatever numbering the author is now. The peer may have it from someone's whole state, and
+     * name less than we heard ourselves, so that number stays beside this one. Under [lock].
+     */
+    private fun confirmPlaceOf(author: ReplicaId, high: Long) {
+        val before = rememberedCursors[author]
+        rememberedCursors[author] = RememberedCursor(heard = before?.heard ?: 1L, confirmed = maxOf(before?.confirmed ?: 1L, seqAfter(high)))
+    }
+
+    /** Drops the oldest places over [REMEMBERED_CURSORS], but none in [named]: each digest would drop some that the next one brings back. Under [lock]. */
+    private fun trimRemembered(named: Set<ReplicaId> = emptySet()) {
+        val surplus = rememberedCursors.size - REMEMBERED_CURSORS
+        if (surplus > 0) rememberedCursors.keys.filter { it !in named }.take(surplus).forEach(rememberedCursors::remove)
+    }
+
+    /** Hears [author], which has sent something of its own, from its confirmed place if it was forgotten. Under [lock]. */
+    private fun takeUpPlaceOf(author: ReplicaId) {
+        val place = rememberedCursors[author]?.takeIf { isForgotten(author) } ?: return
+        expectedReceiveSeq[author] = place.confirmed ?: return
+        rememberedCursors[author] = RememberedCursor(heard = place.heard, confirmed = null)
+    }
+
+    /**
+     * What we have seen of the authors in [seen] that we forgot. Only of those, so that vectors equal but
+     * for them stay equal, and not of [sender], whose digest it is: it is back, and a
+     * [QuiltMessage.Resend] asks it for all that our cursor does not cover.
+     *
+     * An author that has started again under the same id counts as seen through its old place. Where only
+     * [sender] has heard it since, its new writes wait for the next digest that shows them once
+     * [QuilterConfig.dominatedDigestBackstop] has passed. Under [lock].
+     */
+    private fun forgottenOf(seen: VersionVector, sender: ReplicaId): VersionVector = VersionVector.of(
+        seen.entries.keys.filter { it != sender && isForgotten(it) }.associateWith { (rememberedCursors[it]?.next ?: 1L) - 1 },
+    )
+
+    /**
+     * Records that [peer] writes as [named], and forgets the replica it wrote as before
+     * ([forgetReplicaOf]). A peer that starts again writes under a new id ([freshReplicaId]), and may
+     * be back long before eviction, which would then find only the new one to forget. Under [lock].
+     */
+    private fun learnReplicaOf(peer: PeerId, named: ReplicaId) {
+        if (replicaOf[peer] == named) return
+        forgetReplicaOf(peer)
+        replicaOf[peer] = named
+        takeUpPlaceOf(named)
     }
 
     private fun isStale(peer: PeerId, nowMs: Long): Boolean {
@@ -1574,17 +1694,30 @@ public class Quilter<S : Quilted<S>>(
     }
 
     /**
-     * Numbers [delta] and sends it. Its frame counts in [waitingBytes] until [Seam.broadcast] has
-     * ended, however it ends, and what is held is looked at again then. Under [lock].
+     * The frame of a new local write, or [WriteTooLarge] when the seam does not promise to carry it. Before the write has changed
+     * anything, and with the highest seq it can get: each write held before it takes one at most. Under [lock].
      */
-    private fun sendDelta(delta: S) {
+    private fun encodeToFit(delta: S): ByteArray {
+        val frame = encodeDelta(nextSeq + held.size + 1, delta)
+        val limit = payloadLimit.value?.bytes ?: return frame
+        if (frame.size <= limit) return frame
+        // The limit may have risen with no peer coming or going. Then the next try is judged by the new one.
+        launchAfterRelease { notePayloadLimit() }
+        throw WriteTooLarge(frame.size, limit)
+    }
+
+    /**
+     * Numbers [delta] and sends it as [frame], which has the next seq in it. The frame counts in [waitingBytes] until
+     * [Seam.broadcast] has ended, however it ends, and what is held is looked at again then. Under [lock].
+     */
+    private fun sendDelta(delta: S, frame: ByteArray = encodeDelta(nextSeq + 1, delta)) {
         val seq = ++nextSeq
-        val frame = encodeDelta(seq, delta)
         pendingDeltas[seq] = PendingDelta(delta, encodedBytes = frame.size)
         waitingBytes += frame.size
         launchAfterRelease(writeSends) {
             try {
                 notePayloadLimit()
+                warnIfTooLarge(seq, frame.size)
                 broadcastOrLog(frame)
                 notePayloadLimit()
             } finally {
@@ -1597,12 +1730,42 @@ public class Quilter<S : Quilted<S>>(
     }
 
     /**
-     * Reads [payloadLimit]. A burst can be held before the first read, and is then kept write by write
-     * ([fitTogether]), so the first read joins it. A [hold] that saw no limit had [lock], so this waits
-     * for it and finds its write.
+     * Says so when the frame of write [seq] is over what the seam promises to carry. The limit has fallen since the write was
+     * accepted ([encodeToFit]). [Seam.broadcast] drops such a frame without a word. No [QuiltMessage.Resend] brings it back, and a
+     * whole state holds it, so that is too large as well. Every later write of this replica then waits behind it, at every peer (#3144).
+     */
+    private fun warnIfTooLarge(seq: Long, bytes: Int) {
+        val limit = payloadLimit.value?.bytes ?: return
+        if (bytes <= limit) return
+        logger.warn {
+            "[Quilter/$replica] write $seq is $bytes bytes, and the connection promises to carry $limit at most. A peer that does not get it gets none of this replica's later writes."
+        }
+    }
+
+    /** A warning once for each peer when its link refused the whole state for its size, since no later try goes better (#3144). */
+    private fun logWholeStateNotSent(peer: PeerId, failure: Throwable) {
+        if (failure !is PayloadTooLarge || !lock.section { warnedStateTooLarge.add(peer) }) {
+            logger.debug { "fullState to $peer failed: ${failure.message}" }
+            return
+        }
+        logger.warn {
+            "[Quilter/$replica] the whole state is ${failure.payloadBytes} bytes, and the connection to $peer takes ${failure.budgetBytes} at most. If $peer needs it to catch up, it stays behind."
+        }
+    }
+
+    /**
+     * Reads [payloadLimit]. A seam that says `null` changes no limit that was read before: most often its last
+     * link is gone, and the next one brings a limit again. Peers can be listed all the same, since a room keeps a member
+     * for its reconnect window. Nor is a `null` a first read while nobody is there.
+     *
+     * A burst can be held before the first read, and is then kept write by write ([fitTogether]), so the first
+     * read joins it. A [keep] that saw no limit had [lock], so this waits for it and finds its write.
      */
     private fun notePayloadLimit() {
-        if (payloadLimit.getAndSet(PayloadLimit(seam.maxPayloadBytes)) != null) return
+        val bytes = seam.maxPayloadBytes
+        if (bytes == null && seam.peers.value.none { it != seam.selfId }) return
+        val before = payloadLimit.getAndUpdate { known -> if (bytes == null && known?.bytes != null) known else PayloadLimit(bytes) }
+        if (before != null) return
         lock.section {
             val separate = held.toList()
             held.clear()
@@ -1611,19 +1774,14 @@ public class Quilter<S : Quilted<S>>(
     }
 
     /**
-     * Keeps a local write back while the sends already waiting outweigh the state (#4452), joined to
-     * the ones held before it where they fit one frame together.
+     * Keeps a local [write] back while the sends already waiting outweigh the state (#4452), joined to
+     * the last one held before it where they fit one frame together.
      *
      * It gets no seq, so no message can name it: a [QuiltMessage.FullState] or a digest sent
      * meanwhile carries [nextSeq], below the seq it will have, though the state in it has the write.
      * Naming a higher one would make the recipient drop the delta as a duplicate when it comes.
      * Under [lock].
      */
-    private fun hold(delta: S) {
-        keep(HeldDelta(delta, encodeDelta(nextSeq + 1, delta).size.toLong()))
-    }
-
-    /** Adds [write] to [held], in the last delta there if it fits. Under [lock]. */
     private fun keep(write: HeldDelta<S>) {
         val last = held.lastOrNull()
         if (last != null && fitTogether(last, write)) last.join(write) else held.addLast(write)
@@ -1671,7 +1829,7 @@ public class Quilter<S : Quilted<S>>(
     private fun newestWriteSeq(): Long = if (held.isEmpty()) nextSeq else nextSeq + 1
 
     private fun encodeDelta(seq: Long, delta: S): ByteArray =
-        encode(QuiltMessage.Delta(sender = replica, seq = seq, delta = delta))
+        codec.encode(codec.delta(sender = replica, seq = seq, delta = delta))
 
     private suspend fun broadcastOrLog(frame: ByteArray) {
         runCatchingCancellable { seam.broadcast(frame) }
@@ -1689,8 +1847,12 @@ public class Quilter<S : Quilted<S>>(
             knownPeers += currentPeers - seam.selfId
             newPeers.forEach { peer ->
                 sendFullStateTo(peer)
-                announceVectorDigestTo(peer)
-                announceDigestTo(peer)
+                // Grant-free, deliberately. Arming [digestOutstanding] here would hand every peer a
+                // one-shot full-state coupon from the moment it joined, and retire the guard against
+                // an unsolicited [QuiltMessage.FullStateRequest] that #1955 added. A peer whose root
+                // differs may then ask in vain, but the state it wants is already on its way in the
+                // [QuiltMessage.FullState] beside this digest, and the next tick's digest arms one.
+                sendDigestTo(peer, armGrant = false)
             }
             // A new peer that has not gossiped contributes EMPTY to `min over live` — but the
             // cut is monotonic, so it cannot lower `S`. Safe: the joiner is FullState-synced and
@@ -1699,43 +1861,13 @@ public class Quilter<S : Quilted<S>>(
         }
     }
 
-    /**
-     * A first-contact "I speak the digest exchange" beacon (#2006), sent alongside the
-     * first-contact [QuiltMessage.FullState].
-     *
-     * Without it, [everSentUsDigest] could only be set by the *peer's own* tick happening to draw
-     * us, which is a coupon-collector wait of `O(N log N)` rounds — about 70 minutes at N = 20 with
-     * the default one-minute interval. Throughout that window a mesh of entirely current peers
-     * would take the unproven-peer fallback on nearly every round, i.e. #1955's saving would be off
-     * for an hour after every join. One 50-odd-byte frame per new peer collapses that to a single
-     * round; the tick's own digest remains the retry if this one is lost.
-     *
-     * **Grant-free, deliberately.** Arming [digestOutstanding] here would hand every peer a
-     * redeemable one-shot full-state coupon from the moment it joined, retiring the
-     * unsolicited-[QuiltMessage.FullStateRequest] guard that is the amplification lever #1955
-     * closed. The cost of not arming it is that a peer whose root legitimately differs may answer
-     * with a request that is dropped and debug-logged; the state it wanted is already on its way in
-     * the first-contact [QuiltMessage.FullState] beside this frame, and the next tick re-drives the
-     * exchange with a grant.
-     *
-     * Must be called under [lock].
-     */
-    private fun announceDigestTo(peer: PeerId) = sendRootDigestTo(peer, armGrant = false)
-
-    /**
-     * The [QuiltMessage.VectorDigest] beside [announceDigestTo]'s root digest, grant-free for the
-     * same reason, and sent first so a current peer latches [everSentUsVector] for us before the
-     * root digest reaches it (#3622). An older build drops it. Under [lock].
-     */
-    private fun announceVectorDigestTo(peer: PeerId) = sendVectorDigestTo(peer, armGrant = false)
-
     private fun sendFullStateTo(peer: PeerId) {
         requestFullStateSend(peer)
         scheduleFullStateRetry(peer, config.fullStateRetryLimit)
     }
 
     /**
-     * [sendFullStateTo] for a push-back to a peer in [everSentUsVector]: the same whole state as a
+     * [sendFullStateTo] for a push-back: the same whole state as a
      * [QuiltMessage.StateReply] (#3629), with the same retries, which stay plain. A retry fires
      * only when [peer] has sent nothing for [QuilterConfig.fullStateRetryInterval], and a plain
      * [QuiltMessage.FullState] then is never wrong. Under [lock].
@@ -1770,10 +1902,9 @@ public class Quilter<S : Quilted<S>>(
 
     private fun dispatch(sender: PeerId, swatch: Swatch): Unit = lock.section {
         cancelFullStateRetry(sender)
-        // Log the drop. A peer running a build that predates #1955 cannot decode `rootDigest` or
-        // `fullStateRequest`, and silence is then the *only* symptom of a mixed-version rollout
-        // (#2006) — every send site in this file already logs its failure; so does this one.
-        val msg = runCatchingCancellable { swatch.decode(binaryFormat, messageSerializer) }
+        // Debug only: a kind of message that a newer build added lands here, and the rules for one
+        // are that the room goes on without it. A state that cannot be read is a warning ([readState]).
+        val msg = runCatchingCancellable { codec.decode(swatch) }
             .onFailure { failure -> logger.debug { "undecodable frame from $sender dropped: ${failure.describeForLog()}" } }
             .getOrNull() ?: return@section
         when (msg) {
@@ -1783,7 +1914,6 @@ public class Quilter<S : Quilted<S>>(
             is QuiltMessage.StateReply -> onStateReply(sender, msg)
             is QuiltMessage.Resend -> onResend(sender, msg)
             is QuiltMessage.Delivered -> onDelivered(sender, msg)
-            is QuiltMessage.RootDigest -> onRootDigest(sender, msg)
             is QuiltMessage.FullStateRequest -> onFullStateRequest(sender, msg)
             is QuiltMessage.VectorDigest -> onVectorDigest(sender, msg)
         }
@@ -1802,15 +1932,28 @@ public class Quilter<S : Quilted<S>>(
      * cursor. Such a delta is acked, and that ack covers the new ones before it. If the link lost
      * one of those, it waits for the next delta that is noticed, or for anti-entropy. Under [lock].
      */
-    private fun onDelta(sender: PeerId, msg: QuiltMessage.Delta<S>) {
+    private fun onDelta(sender: PeerId, msg: QuiltMessage.Delta) {
         val senderReplica = msg.sender
-        if (isFromANewNumbering(msg)) forgetNumbering(sender, senderReplica)
+        takeUpPlaceOf(senderReplica)
+        val delta = readState(sender, msg.needs, msg.delta)
+        if (delta == null) {
+            stopAt(sender, senderReplica, msg.seq)
+            return
+        }
+        if (msg.seq < (expectedReceiveSeq[senderReplica] ?: 1L)) {
+            val merged = mergedWith(sender, delta) ?: return
+            if (merged != truth.state) forgetNumbering(sender, senderReplica)
+        }
+        // Past a delta we could not take, so this one can never be applied in its turn.
+        if (msg.seq > stopOf(senderReplica)) return
+        // The same seq, now readable: a new numbering has reached it.
+        if (msg.seq == stopOf(senderReplica)) stoppedAt.remove(senderReplica)
         val expected = expectedReceiveSeq.getOrPut(senderReplica) { 1L }
 
         when {
-            msg.seq == expected -> applyAndDrain(senderReplica, msg.seq, msg.delta, sender)
+            msg.seq == expected -> applyAndDrain(senderReplica, msg.seq, delta, sender)
             msg.seq > expected -> {
-                bufferInbound(senderReplica, msg.seq, msg.delta)
+                bufferInbound(senderReplica, msg.seq, delta)
                 requestResend(sender, senderReplica, fromSeq = expected, toSeq = msg.seq - 1)
             }
             else -> {
@@ -1820,11 +1963,70 @@ public class Quilter<S : Quilted<S>>(
         }
     }
 
-    /** Whether [msg] is numbered as one already received, yet holds something the state lacks. Under [lock]. */
-    private fun isFromANewNumbering(msg: QuiltMessage.Delta<S>): Boolean {
-        val expected = expectedReceiveSeq[msg.sender] ?: return false
-        return msg.seq < expected && truth.state.piece(msg.delta) != truth.state
+    /**
+     * The state in a frame from [sender], or `null` when this build cannot read it: it [needs] more
+     * than this build knows, or the app's serializer refuses [bytes]. The caller then neither applies
+     * nor acks it. Under [lock].
+     *
+     * [needs] is asked first, and decides alone. An app's format that skips unknown fields would
+     * otherwise read a newer state without the part that this build is too old for.
+     */
+    private fun readState(sender: PeerId, needs: Int, bytes: ByteArray): S? {
+        if (needs > KNOWN_NEEDS) {
+            if (sender !in truth.peersAhead) {
+                truth.peersAhead += sender
+                logger.warn {
+                    "[Quilter/$replica] $sender runs a newer kuilt: its state needs $needs and this build knows " +
+                        "$KNOWN_NEEDS. What it writes is dropped until this app is updated."
+                }
+            }
+            return null
+        }
+        return runCatchingCancellable { codec.decodeState(bytes) }
+            .onFailure { failure ->
+                val line = { "[Quilter/$replica] unreadable state from $sender dropped: ${failure.describeForLog()}" }
+                if (warnedUnreadable.add(sender)) logger.warn(line) else logger.debug(line)
+            }
+            .getOrNull()
     }
+
+    /**
+     * Our state with [theirs] merged into it, or `null` when [Quilted.piece] throws. What a peer sent
+     * must not end this replica, so [theirs] then counts as a state that could not be read. An
+     * [Error] and a cancellation go through. Changes nothing. Under [lock].
+     */
+    private fun mergedWith(sender: PeerId, theirs: S): S? =
+        try {
+            truth.state.piece(theirs)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            if (warnedUnmergeable.add(sender)) {
+                logger.warn(failure) { "[Quilter/$replica] a state from $sender cannot be merged into ours, and is dropped" }
+            } else {
+                logger.debug { "[Quilter/$replica] a state from $sender cannot be merged into ours: ${failure.describeForLog()}" }
+            }
+            null
+        }
+
+    /**
+     * Notes that [author]'s delta [seq] could not be taken ([stoppedAt]). The ones before it are still
+     * asked for. A [seq] below the cursor is one we already have, or a new numbering's, which only a
+     * delta that can be read shows ([onDelta]). Under [lock].
+     */
+    private fun stopAt(sender: PeerId, author: ReplicaId, seq: Long) {
+        val expected = expectedReceiveSeq[author] ?: 1L
+        if (seq < expected || seq >= stopOf(author)) return
+        stoppedAt[author] = seq
+        pendingInbound[author]?.let { buffer ->
+            buffer.keys.removeAll { it > seq }
+            if (buffer.isEmpty()) pendingInbound.remove(author)
+        }
+        if (seq == expected) cancelResendRetry(author) else requestResend(sender, author, fromSeq = expected, toSeq = seq - 1)
+    }
+
+    /** The seq [author]'s deltas stop at ([stoppedAt]), or [Long.MAX_VALUE]. Under [lock]. */
+    private fun stopOf(author: ReplicaId): Long = stoppedAt[author] ?: Long.MAX_VALUE
 
     /**
      * Drops what is held against [author]'s earlier numbering: its cursor, its buffered deltas, its
@@ -1834,21 +2036,20 @@ public class Quilter<S : Quilted<S>>(
     private fun forgetNumbering(ackTarget: PeerId, author: ReplicaId) {
         logger.debug { "$author numbers its deltas from 1 again" }
         forgetReceived(author)
+        rememberedCursors.remove(author)
         newestSlots[NewestKey.Ack(ackTarget, author)]?.owed = null
     }
 
-    /** Drops [author]'s receive cursor, inbound buffer and resend retry. Under [lock]. */
+    /** Drops [author]'s receive cursor, where it stopped, inbound buffer and resend retry. Under [lock]. */
     private fun forgetReceived(author: ReplicaId) {
         expectedReceiveSeq.remove(author)
+        stoppedAt.remove(author)
         pendingInbound.remove(author)
         cancelResendRetry(author)
     }
 
     private fun applyAndDrain(senderReplica: ReplicaId, seq: Long, delta: S, ackTarget: PeerId) {
-        truth.state = truth.state.piece(delta)
-        expectedReceiveSeq[senderReplica] = seq + 1
-        recomputeDeliveredLocal()
-        sendAck(to = ackTarget, originalSender = senderReplica, seq = seq)
+        if (!applyInTurn(senderReplica, seq, delta, ackTarget)) return
         drainPendingInbound(senderReplica, ackTarget)
         // Cancel the Resend retry only when the gap has fully closed — the
         // [QuilterConfig.resendRetryInterval] contract. After a *partial* drain (the drain
@@ -1859,9 +2060,25 @@ public class Quilter<S : Quilted<S>>(
         if (remaining == null) {
             cancelResendRetry(senderReplica)
         } else {
-            val stillExpected = expectedReceiveSeq[senderReplica] ?: 1L
-            scheduleResendRetry(ackTarget, senderReplica, stillExpected, remaining.keys.max())
+            scheduleResendRetry(ackTarget, senderReplica, remaining.keys.max())
         }
+    }
+
+    /**
+     * Applies [author]'s delta [seq], the next one of its, and acks it. One that cannot be merged
+     * stops the author there ([stopAt]). Returns whether it was applied. Under [lock].
+     */
+    private fun applyInTurn(author: ReplicaId, seq: Long, delta: S, ackTarget: PeerId): Boolean {
+        val merged = mergedWith(ackTarget, delta)
+        if (merged == null) {
+            stopAt(ackTarget, author, seq)
+            return false
+        }
+        truth.state = merged
+        expectedReceiveSeq[author] = seq + 1
+        recomputeDeliveredLocal()
+        sendAck(to = ackTarget, originalSender = author, seq = seq)
+        return true
     }
 
     private fun drainPendingInbound(senderReplica: ReplicaId, ackTarget: PeerId) {
@@ -1869,10 +2086,7 @@ public class Quilter<S : Quilted<S>>(
         var next = expectedReceiveSeq[senderReplica] ?: 1L
         while (true) {
             val delta = buffer.remove(next) ?: break
-            truth.state = truth.state.piece(delta)
-            expectedReceiveSeq[senderReplica] = next + 1
-            recomputeDeliveredLocal()
-            sendAck(to = ackTarget, originalSender = senderReplica, seq = next)
+            if (!applyInTurn(senderReplica, next, delta, ackTarget)) break
             next++
         }
         if (buffer.isEmpty()) pendingInbound.remove(senderReplica)
@@ -1882,44 +2096,69 @@ public class Quilter<S : Quilted<S>>(
         pendingInbound.getOrPut(senderReplica) { mutableMapOf() }[seq] = delta
     }
 
+    /**
+     * Asks [to] for [sender]'s deltas in this range, now and until they come.
+     *
+     * Each delta that arrives behind a gap comes here, with the whole gap. A sender whose whole state
+     * we cannot read answers with deltas only, so asking for all of it each time would have the whole
+     * gap replayed to the room each time. While a retry is open there, only what it does not ask for
+     * yet is asked for now, and the retry covers that too. It keeps its time, or steady losses would
+     * put it off for ever.
+     */
     private fun requestResend(to: PeerId, sender: ReplicaId, fromSeq: Long, toSeq: Long) {
-        sendResend(to, sender, fromSeq, toSeq)
-        scheduleResendRetry(to, sender, fromSeq, toSeq)
+        val open = pendingResends[sender]
+        if (open == null || to !in unreadableRoots) {
+            sendResend(to, sender, fromSeq, toSeq)
+            scheduleResendRetry(to, sender, toSeq)
+            return
+        }
+        val buffered = pendingInbound[sender].orEmpty()
+        val notAskedFor = (maxOf(fromSeq, open.toSeq + 1)..toSeq).firstOrNull { it !in buffered }
+        if (notAskedFor != null) sendResend(to, sender, notAskedFor, toSeq)
+        open.to = to
+        open.toSeq = maxOf(open.toSeq, toSeq)
     }
 
     private fun sendResend(to: PeerId, sender: ReplicaId, fromSeq: Long, toSeq: Long) {
-        val msg = QuiltMessage.Resend<S>(
+        val msg = QuiltMessage.Resend(
             requester = replica,
             sender = sender,
             fromSeq = fromSeq,
             toSeq = toSeq,
+            deltasOnly = to in unreadableRoots,
         )
-        val bytes = encode(msg)
+        val bytes = codec.encode(msg)
         launchAfterRelease {
             runCatchingCancellable { seam.sendTo(to, bytes) }
                 .onFailure { logger.debug { "sendResend to $to failed: ${it.message}" } }
         }
     }
 
-    private fun scheduleResendRetry(to: PeerId, sender: ReplicaId, fromSeq: Long, toSeq: Long) {
-        pendingResendJobs[sender]?.cancel()
-        pendingResendJobs[sender] = launchAfterRelease {
+    /** Asks again for what is missing up to [toSeq], once [QuilterConfig.resendRetryInterval] has passed. Under [lock]. */
+    private fun scheduleResendRetry(to: PeerId, sender: ReplicaId, toSeq: Long) {
+        cancelResendRetry(sender)
+        val retry = launchAfterRelease {
             delay(config.resendRetryInterval)
             // Lock the state re-check + reschedule, NOT the preceding delay. `sendResend` only
             // creates the send, which starts once the lock is let go.
             lock.section {
+                val open = pendingResends[sender] ?: return@section
                 // Re-check that the gap is still open before retrying.
                 val stillExpecting = expectedReceiveSeq[sender] ?: 1L
-                if (stillExpecting <= toSeq) {
-                    sendResend(to, sender, stillExpecting, toSeq)
-                    scheduleResendRetry(to, sender, stillExpecting, toSeq)
+                if (stillExpecting <= open.toSeq) {
+                    val buffered = pendingInbound[sender].orEmpty()
+                    var lastMissing = open.toSeq
+                    while (lastMissing in buffered) lastMissing--
+                    sendResend(open.to, sender, stillExpecting, lastMissing)
+                    scheduleResendRetry(open.to, sender, open.toSeq)
                 }
             }
         }
+        pendingResends[sender] = OpenResend(to, toSeq, retry)
     }
 
     private fun cancelResendRetry(sender: ReplicaId) {
-        pendingResendJobs.remove(sender)?.cancel()
+        pendingResends.remove(sender)?.retry?.cancel()
     }
 
     /**
@@ -1945,7 +2184,7 @@ public class Quilter<S : Quilted<S>>(
      * An ack above [nextSeq] names a delta we never minted. It was meant for an earlier [Quilter]
      * under this id (#3692), and counting it would collect our own deltas before anyone has them.
      */
-    private fun onAck(acker: PeerId, msg: QuiltMessage.Ack<S>) {
+    private fun onAck(acker: PeerId, msg: QuiltMessage.Ack) {
         if (msg.sender != replica || msg.seq > nextSeq) return
         val current = ackedThrough[acker] ?: 0L
         if (msg.seq > current) ackedThrough[acker] = msg.seq
@@ -1978,6 +2217,9 @@ public class Quilter<S : Quilted<S>>(
         pendingDeltas.keys.removeAll { it <= universalAck }
     }
 
+    /** The last of our own deltas that we no longer have, and so can no longer replay. They go in order. Under [lock]. */
+    private fun collectedThrough(): Long = (pendingDeltas.keys.minOrNull() ?: (nextSeq + 1)) - 1
+
     /**
      * With no delta target, drops every buffered delta and returns `true` (#4108). Under [lock].
      *
@@ -1999,7 +2241,7 @@ public class Quilter<S : Quilted<S>>(
      *
      * Three cases:
      * - **Incoming advances our state** (`merged != current`): merge, recompute delivered.
-     * - **Incoming is strictly behind** (`merged == current && msg.state != current`): the
+     * - **Incoming is strictly behind** (`merged == current && state != current`): the
      *   sender is lagging, and what goes back depends on whether we asked for the state.
      *   - **Unasked**: push our whole state back at once, so the sender heals without waiting
      *     for anti-entropy. This is the fix for the reconnect timing gap (#828): the
@@ -2008,21 +2250,14 @@ public class Quilter<S : Quilted<S>>(
      *     FullState is guaranteed to reach the hub; the hub sees an empty/lagging state and
      *     pushes its full history back in response. Prompt, not anti-entropy-cadence.
      *
-     *     To a peer in [everSentUsVector] the push-back is a [QuiltMessage.StateReply] (#3629),
-     *     which carries the same whole state, so #828's heal is unchanged. What changes is the
-     *     next hop: a [QuiltMessage.StateReply] that lands behind *its* receiver draws digests
+     *     The push-back is a [QuiltMessage.StateReply] (#3629), which carries the same whole
+     *     state. What differs is the next hop: one that lands behind *its* receiver draws a digest
      *     ([onStateReply]), never a whole state. Two lagged peers that both write would otherwise
      *     bounce whole states for as long as the writes outpace the link, each push-back landing
      *     behind the other's newest write, and no request starts that chain, so not answering
-     *     requested states with whole states does not end it. Any other peer may run a build
-     *     that drops the variant, and gets the plain [QuiltMessage.FullState] it always did. So
-     *     on a FIFO link, once each side's announcement has landed, a chain between current
-     *     peers is at most three whole states: an unasked one, a plain push-back if it landed
-     *     before the receiver had latched [everSentUsVector] for us, and a
-     *     [QuiltMessage.StateReply]. On a fabric that reorders, or with an announcement lost,
-     *     peers not yet latched bounce plain states as they did before #3629 until a digest
-     *     lands, which is never worse than that.
-     *   - **Asked for** (our [outstandingRequest] names the sender): send the sender our digests
+     *     requested states with whole states does not end it. So a chain is at most two whole
+     *     states: an unasked one and a [QuiltMessage.StateReply].
+     *   - **Asked for** (our [outstandingRequest] names the sender): send the sender our digest
      *     with the grant armed, as the tick does, and not our whole state (#3629). On a lagged
      *     link under churn, a requested state usually lands behind only because our newest
      *     writes are still crossing to the sender, and our whole state would land behind it in
@@ -2031,6 +2266,12 @@ public class Quilter<S : Quilted<S>>(
      *     exactly what it lacks: nothing, a [QuiltMessage.Resend], or, through the armed grant,
      *     our whole state. The receive cursor is resynced first, so the digest's vector
      *     carries the sender's own seq.
+     *
+     *     The same state from the same peer, while ours has not changed either, draws no second
+     *     digest ([answeredByDigest]), unless our vector shows a write the peer had not seen when we
+     *     asked. If two replicas merge the same writes to different results, each sees the other
+     *     behind for ever, and each digest makes the other ask again. The pair would send whole
+     *     states without a pause (#4572). It now sends one for each digest from the tick.
      *
      *     How long the heal takes depends on what the digest shows. When it shows the gap the
      *     heal is one hop longer than a push-back: the sender's request, then our state. When
@@ -2048,7 +2289,7 @@ public class Quilter<S : Quilted<S>>(
      *   inside [QuilterConfig.fullStateRequestTimeout], and the departure never reaches
      *   [onPeersChanged], as when [Seam.peers] conflates a leave and a rejoin. It still heals,
      *   through the digest's armed grant, on the bound above.
-     * - **Incoming equals our state exactly** (`msg.state == current`): steady-state tick,
+     * - **Incoming equals our state exactly** (`state == current`): steady-state tick,
      *   no-op. No push-back here — avoids a FullState storm when all peers are already equal.
      *
      * Both answers are called under [lock] and leave their suspending sends to
@@ -2060,17 +2301,50 @@ public class Quilter<S : Quilted<S>>(
      * [QuiltMessage.FullState.upThrough] is absorbed, so the receive cursor, inbound buffer,
      * and the sender's ack bookkeeping must all reflect it.
      */
-    private fun onFullState(sender: PeerId, msg: QuiltMessage.FullState<S>) {
-        val solicited = outstandingRequest?.peer == sender
-        if (solicited) clearOutstandingRequest()
-        if (!absorbWholeState(sender, msg.sender, msg.state, msg.upThrough)) return
-        // A state we asked for gets our digests, and the sender asks for our whole state only if
-        // they show it lacks something (#3629); one we did not ask for, such as a first contact,
-        // gets our whole state at once (#828), as a state reply where the sender can read one.
+    private fun onFullState(sender: PeerId, msg: QuiltMessage.FullState) {
+        val request = outstandingRequest?.takeIf { it.peer == sender }
+        // Also when it cannot be taken: it is the answer, and no other is coming.
+        if (request != null) clearOutstandingRequest()
+        if (!absorbWholeState(sender, msg.sender, msg.needs, msg.state, msg.upThrough, msg.collectedThrough)) return
+        // A state we asked for gets our digest, and the sender asks for our whole state only if
+        // it shows the sender lacks something (#3629); one we did not ask for, such as a first
+        // contact, gets our whole state at once (#828).
+        if (request == null) return pushStateReplyTo(sender)
+        // One that shows nothing goes once for each pair of states, or two states that never agree
+        // would cross without a pause.
+        val showsALack = seenVector().entries.any { (author, high) -> author != msg.sender && high > request.seen[author] }
+        val states = StatePair(theirs = fnv1a64(msg.state), ours = stateRoot())
+        val isRepeat = answeredByDigest.put(sender, states) == states
+        if (showsALack || !isRepeat) sendDigestTo(sender, armGrant = true)
+    }
+
+    /**
+     * Notes that a whole state from [sender], in [bytes], could not be read or merged, so that the next
+     * digest offering the same bytes asks for nothing ([unreadableRoots]), and that a
+     * [QuiltMessage.Resend] to it asks for deltas only.
+     *
+     * Such a state may hold something unreadable of *another* author, while [author]'s own deltas can
+     * all be read. So it stops [author] only where the delta we need next is gone, which the state
+     * says ([collectedThrough]). Otherwise each later delta would ask for that one, and get a whole
+     * state, again. A delta that [author] still has is asked for until it comes.
+     *
+     * An author that we evicted comes back with its old deltas gone, which may all have been heard
+     * ([rememberedCursors]). Then it goes on from there. Not if it has written fewer since than we had
+     * heard: it has started numbering again.
+     *
+     * A state from before the gap we ask about, as when [author] has started numbering again, ends
+     * the retry. If the gap is real, the next digest shows it. Under [lock].
+     */
+    private fun refuseWholeState(sender: PeerId, author: ReplicaId, bytes: ByteArray, upThrough: Long, collectedThrough: Long) {
+        unreadableRoots[sender] = fnv1a64(bytes)
+        if ((expectedReceiveSeq[author] ?: 1L) <= collectedThrough) {
+            val heardThrough = (rememberedCursors.remove(author)?.heard ?: 1L) - 1
+            if (heardThrough <= upThrough) resyncReceiveCursor(sender, author, heardThrough)
+        }
+        val next = expectedReceiveSeq[author] ?: 1L
         when {
-            solicited -> sendDigestsTo(sender)
-            sender in everSentUsVector -> pushStateReplyTo(sender)
-            else -> sendFullStateTo(sender)
+            next <= collectedThrough -> stopAt(sender, author, next)
+            next > upThrough -> cancelResendRetry(author)
         }
     }
 
@@ -2078,28 +2352,42 @@ public class Quilter<S : Quilted<S>>(
      * An inbound [QuiltMessage.StateReply]: [sender]'s push-back on a [QuiltMessage.FullState] of
      * ours that landed behind it (#3629). Absorbed as a [QuiltMessage.FullState] is, merge and
      * cursor resync alike. When it lands strictly behind us in turn, as it does when we wrote while
-     * it crossed the link, it draws our digests with the grant armed, as a state we asked for does,
+     * it crossed the link, it draws our digest with the grant armed, as a state we asked for does,
      * and never our whole state: that is the hop that ends the chain. The sender then asks for our
-     * whole state only if the digests show it lacks something, and gets it as a plain
+     * whole state only if the digest shows it lacks something, and gets it as a plain
      * [QuiltMessage.FullState] answering that request.
      *
      * It never clears [outstandingRequest]. A request to [sender] is answered by a
      * [QuiltMessage.FullState]: [sender]'s send slot sends a plain one whenever a request is owed,
      * even beside a [QuiltMessage.StateReply].
      */
-    private fun onStateReply(sender: PeerId, msg: QuiltMessage.StateReply<S>) {
-        if (absorbWholeState(sender, msg.sender, msg.state, msg.upThrough)) sendDigestsTo(sender)
+    private fun onStateReply(sender: PeerId, msg: QuiltMessage.StateReply) {
+        if (absorbWholeState(sender, msg.sender, msg.needs, msg.state, msg.upThrough, msg.collectedThrough)) sendDigestTo(sender, armGrant = true)
     }
 
     /**
-     * Merges a whole state from [sender], whose replica is [senderReplica], and resyncs the receive
-     * cursor to [upThrough]. Returns whether the state was strictly behind ours, for the caller to
-     * answer. Under [lock].
+     * Merges the whole state in [bytes] from [sender], whose replica is [senderReplica], and resyncs
+     * the receive cursor to [upThrough]. Returns whether the state was strictly behind ours, for the
+     * caller to answer. One that cannot be read or merged changes nothing here, and gets no answer
+     * ([refuseWholeState]). Under [lock].
      */
-    private fun absorbWholeState(sender: PeerId, senderReplica: ReplicaId, state: S, upThrough: Long): Boolean {
-        replicaOf[sender] = senderReplica
+    private fun absorbWholeState(
+        sender: PeerId,
+        senderReplica: ReplicaId,
+        needs: Int,
+        bytes: ByteArray,
+        upThrough: Long,
+        collectedThrough: Long,
+    ): Boolean {
+        learnReplicaOf(sender, senderReplica)
         val current = truth.state
-        val merged = current.piece(state)
+        val state = readState(sender, needs, bytes)
+        val merged = state?.let { mergedWith(sender, it) }
+        if (merged == null) {
+            refuseWholeState(sender, senderReplica, bytes, upThrough, collectedThrough)
+            return false
+        }
+        unreadableRoots.remove(sender)
         // When state == current the sender is already up to date, and nothing goes back.
         val senderBehind = merged == current && state != current
         if (merged != current) {
@@ -2114,47 +2402,12 @@ public class Quilter<S : Quilted<S>>(
     }
 
     /**
-     * An inbound anti-entropy digest.
-     *
-     * On a **match** the roots agree, so the states agree, so resyncing the receive cursor and
-     * acking [QuiltMessage.RootDigest.upThrough] is honest — and it is the #1266 obligation this
-     * frame exists to carry, since no state ships.
-     *
-     * On a **mismatch** it deliberately does **not** resync. `resyncReceiveCursor` acks, and today
-     * that ack is only ever issued after the state was merged ([onFullState] merges, then resyncs).
-     * Acking here would claim absorption of history we have not received and drop buffered deltas
-     * covering it; if the request or its reply were then lost we would be stale *and* cut off from
-     * that history via the delta path. The requested [QuiltMessage.FullState] carries its own
-     * `upThrough` and resyncs exactly as it does today.
-     *
-     * Whichever branch runs, the arrival itself proves [sender] runs a build that can read a digest
-     * — the [everSentUsDigest] latch (#2006). It is latched on the frame being *sent to us*, not on
-     * the peer *answering* one of ours: an answer is ambiguous (a converged peer answers a matched
-     * root with silence) and a mismatch reply would only ever prove capability for peers that
-     * happen to disagree with us.
-     */
-    private fun onRootDigest(sender: PeerId, msg: QuiltMessage.RootDigest<S>) {
-        everSentUsDigest.add(sender)
-        replicaOf[sender] = msg.sender
-        // A peer that sends vector digests sends this one only beside one, which says more (#3622).
-        if (sender in everSentUsVector) return
-        val firstOnThisLink = digestSeenThisLink.add(sender)
-        if (msg.root == stateRoot()) {
-            staleDigestSkips.remove(sender)
-            resyncReceiveCursor(sender, msg.sender, msg.upThrough)
-            return
-        }
-        if (!mayRequestFullStateFrom(sender)) return
-        sendFullStateRequest(sender, msg.sender, firstOnThisLink)
-    }
-
-    /**
-     * An inbound [QuiltMessage.VectorDigest] (#3622): a [QuiltMessage.RootDigest] that also says
-     * what its sender has seen, so a mismatch can be told apart from one that needs nothing.
+     * An inbound anti-entropy digest ([QuiltMessage.VectorDigest]).
      *
      * - **Roots match.** Every receive cursor rises to the sender's vector, since the states are
      *   equal and so hold the same history, and buffered deltas drain. Only the sender's own
-     *   component is acked: a third party's ack is for that third party to collect.
+     *   component is acked: a third party's ack is for that third party to collect. This is the
+     *   #1266 obligation of a digest, since on a match no state ships.
      * - **The sender has seen no more than we have, of anyone.** Its digest is stale, or it is
      *   behind and will ask us. Nothing is asked for, until the run outlasts
      *   [QuilterConfig.dominatedDigestBackstop]. A digest whose root is one of our
@@ -2164,7 +2417,12 @@ public class Quilter<S : Quilted<S>>(
      *   state once it has GC'd the range or the range outweighs the state (#4452).
      * - **Anything else**: equal vectors with different roots, a third party's deltas we lack, or
      *   a gap of the sender's that a [QuiltMessage.Resend] is already open for. The whole state is
-     *   asked for, through the same bounds as a root-digest mismatch.
+     *   asked for, within the bounds of [mayRequestFullStateFrom]. So it is when the deltas we lack
+     *   start with one we cannot read ([stoppedAt]), unless that very state was unreadable too
+     *   ([unreadableRoots]).
+     *
+     * A mismatch never moves a cursor or acks. An ack would claim history we have not received and drop
+     * the buffered deltas covering it. The state that is asked for carries its own `upThrough`.
      *
      * The last of those is the backstop for the Resend. The sender replays deltas by **broadcast**,
      * so where the broadcast path to us is what lost the delta, the answer is lost the same way,
@@ -2172,14 +2430,9 @@ public class Quilter<S : Quilted<S>>(
      * falls back to the whole state rather than asking by Resend again. On a link that lags more
      * than the interval this can cost one whole state per lost delta, where the Resend alone
      * would have done.
-     *
-     * Latches [everSentUsVector], and [everSentUsDigest] with it, since a build that writes one
-     * reads both.
      */
-    private fun onVectorDigest(sender: PeerId, msg: QuiltMessage.VectorDigest<S>) {
-        everSentUsVector.add(sender)
-        everSentUsDigest.add(sender)
-        replicaOf[sender] = msg.sender
+    private fun onVectorDigest(sender: PeerId, msg: QuiltMessage.VectorDigest) {
+        learnReplicaOf(sender, msg.sender)
         val firstOnThisLink = digestSeenThisLink.add(sender)
         val seen = msg.seen
         if (msg.root == stateRoot()) {
@@ -2189,13 +2442,17 @@ public class Quilter<S : Quilted<S>>(
                 when (author) {
                     replica -> Unit
                     msg.sender -> resyncReceiveCursor(sender, author, high)
-                    else -> raiseReceiveCursor(sender, author, high)
+                    // Raising the cursor would put the author in our digest, for this peer to take back once it forgets it.
+                    else -> if (isForgotten(author)) confirmPlaceOf(author, high) else raiseReceiveCursor(sender, author, high)
                 }
             }
+            trimRemembered(named = seen.entries.keys)
             return
         }
         // Our held writes count as seen: a peer that lacks them is behind us, and has nothing for us.
-        val ours = seenVector(own = newestWriteSeq())
+        val ours = seenVector(own = newestWriteSeq()).ceilWith(forgottenOf(seen, msg.sender))
+        // The last delta of the sender's own that asking by Resend can still bring us.
+        val resendable = minOf(seen[msg.sender], stopOf(msg.sender) - 1)
         when {
             ours.dominates(seen) && ours != seen -> {
                 if (msg.root in recentRoots) {
@@ -2206,34 +2463,35 @@ public class Quilter<S : Quilted<S>>(
                 }
                 val since = dominatedSince.getOrPut(sender) { clock.now() }
                 if (clock.now() - since < config.dominatedDigestBackstop.inWholeMilliseconds) return
-                requestFullStateIfAllowed(sender, msg.sender, firstOnThisLink)
+                requestFullStateIfAllowed(sender, msg, firstOnThisLink)
             }
-            seen[msg.sender] > ours[msg.sender] && msg.sender !in pendingResendJobs -> {
+            resendable > ours[msg.sender] && msg.sender !in pendingResends -> {
                 dominatedSince.remove(sender)
                 val from = expectedReceiveSeq[msg.sender] ?: 1L
-                requestResend(sender, msg.sender, fromSeq = from, toSeq = seen[msg.sender])
+                requestResend(sender, msg.sender, fromSeq = from, toSeq = resendable)
             }
             else -> {
                 dominatedSince.remove(sender)
-                requestFullStateIfAllowed(sender, msg.sender, firstOnThisLink)
+                requestFullStateIfAllowed(sender, msg, firstOnThisLink)
             }
         }
     }
 
-    private fun requestFullStateIfAllowed(sender: PeerId, senderReplica: ReplicaId, firstOnThisLink: Boolean) {
+    private fun requestFullStateIfAllowed(sender: PeerId, digest: QuiltMessage.VectorDigest, firstOnThisLink: Boolean) {
+        if (unreadableRoots[sender] == digest.root) return // the very state we could not read
         if (!mayRequestFullStateFrom(sender)) return
         dominatedSince.remove(sender)
-        sendFullStateRequest(sender, senderReplica, firstOnThisLink)
+        sendFullStateRequest(sender, digest, firstOnThisLink)
     }
 
     /** Asks [sender] for its whole state, holding the one-in-flight bound unless [firstOnThisLink]. Under [lock]. */
-    private fun sendFullStateRequest(sender: PeerId, senderReplica: ReplicaId, firstOnThisLink: Boolean) {
-        // The first digest on a link is normally the peer's grant-free announcement, so the peer
+    private fun sendFullStateRequest(sender: PeerId, digest: QuiltMessage.VectorDigest, firstOnThisLink: Boolean) {
+        // The first digest on a link is normally the peer's grant-free first-contact one, so the peer
         // will drop this request as unsolicited and no reply is coming: holding the bound for it
         // would shut every request out until the timeout, once per join. If the announcement was
         // lost and this is a real tick, one reply ships outside the bound, once per link.
-        if (!firstOnThisLink) armOutstandingRequest(sender)
-        val bytes = encode(QuiltMessage.FullStateRequest<S>(requester = replica, sender = senderReplica))
+        if (!firstOnThisLink) armOutstandingRequest(sender, digest.seen)
+        val bytes = codec.encode(QuiltMessage.FullStateRequest(requester = replica, sender = digest.sender))
         launchAfterRelease {
             runCatchingCancellable { seam.sendTo(sender, bytes) }
                 .onFailure { logger.debug { "fullStateRequest to $sender failed: ${it.message}" } }
@@ -2270,15 +2528,15 @@ public class Quilter<S : Quilted<S>>(
         return true
     }
 
-    /** Records a request in flight to [peer], cleared by [onFullState] or after the timeout. Under [lock]. */
-    private fun armOutstandingRequest(peer: PeerId) {
+    /** Records a request in flight to [peer], prompted by a digest with [seen]. Cleared by [onFullState] or after the timeout. Under [lock]. */
+    private fun armOutstandingRequest(peer: PeerId, seen: VersionVector) {
         clearOutstandingRequest()
         lateinit var request: OutstandingFullStateRequest
         val expiry = launchAfterRelease {
             delay(config.fullStateRequestTimeout)
             lock.section { if (outstandingRequest === request) outstandingRequest = null }
         }
-        request = OutstandingFullStateRequest(peer, expiry)
+        request = OutstandingFullStateRequest(peer, seen, expiry)
         outstandingRequest = request
     }
 
@@ -2301,6 +2559,7 @@ public class Quilter<S : Quilted<S>>(
         if (outstandingRequest?.peer == peer) clearOutstandingRequest()
         staleDigestSkips.remove(peer)
         dominatedSince.remove(peer)
+        answeredByDigest.remove(peer)
         digestSeenThisLink.remove(peer)
         forgetFullStateSlot(peer)
         forgetAckSlots(peer)
@@ -2318,7 +2577,7 @@ public class Quilter<S : Quilted<S>>(
      * given peer is re-digested at rate 1/N, a coupon-collector wait rather than the next round.
      * That is the same tail every heal on this path already has, so it costs nothing extra here.
      */
-    private fun onFullStateRequest(sender: PeerId, msg: QuiltMessage.FullStateRequest<S>) {
+    private fun onFullStateRequest(sender: PeerId, msg: QuiltMessage.FullStateRequest) {
         if (msg.sender != replica) return // mirrors onResend's guard — not our state being asked for
         if (!digestOutstanding.remove(sender)) {
             logger.debug { "unsolicited fullStateRequest from $sender — ignored" }
@@ -2329,7 +2588,7 @@ public class Quilter<S : Quilted<S>>(
 
     /**
      * Fast-forwards the per-sender receive cursor past the history [upThrough] already covers
-     * (#1266). Called from both [onFullState] and [onRootDigest] — an anti-entropy round must
+     * (#1266). Called for a whole state and for a digest whose root matches — an anti-entropy round must
      * resync the cursor whether or not it ships state. Without this, a receiver whose gap
      * range outlives the sender's GC — the late-joiner case — livelocks: every subsequent
      * delta is buffered against a cursor that can never advance, each one costs a
@@ -2368,11 +2627,12 @@ public class Quilter<S : Quilted<S>>(
     private fun fastForwardReceiveCursor(author: ReplicaId, high: Long) {
         val expected = expectedReceiveSeq[author] ?: 1L
         if (high < expected) return
-        expectedReceiveSeq[author] = high + 1
+        expectedReceiveSeq[author] = seqAfter(high)
         pendingInbound[author]?.let { buffer ->
             buffer.keys.removeAll { it <= high }
             if (buffer.isEmpty()) pendingInbound.remove(author)
         }
+        if (stopOf(author) <= high) stoppedAt.remove(author)
     }
 
     /** Drains what is now contiguous for [author], acking to [ackTarget], and ends a closed gap's retry. */
@@ -2382,12 +2642,30 @@ public class Quilter<S : Quilted<S>>(
     }
 
     /**
-     * Absorbs a peer's gossiped delivered VV into the [frontiers] matrix clock and
-     * recomputes the cut/frontier (the inbound knowledge can raise `F_live` and, via the
-     * §4.4 release rule, discharge retained entries this peer now witnesses).
+     * Absorbs a peer's gossiped delivered VV into its row of the [frontiers] matrix clock and recomputes the cut and
+     * the frontier.
+     *
+     * **Within one run of a peer the row only grows.** A run never delivers less than it had. So a row that is lower is
+     * an older one that comes late, as it can when both ends of a mesh link dial again at one moment (#4855).
+     * Taken as the newest, it would hide a write that the peer has told of and that is still on its way here. A
+     * [us.tractat.kuilt.crdt.MovableTree] would then be cleaned up without that write, and a node could end somewhere else for good.
+     *
+     * **Another replica id is another run, and replaces the row.** A peer that started again may have less, since each start
+     * has a new id by default ([freshReplicaId]). Kept, the old row could name a write that died with the last run, and the clean-up would
+     * wait for it for ever (#4829).
+     *
+     * **If an app passes one id of its own at each start,** the old row stays, also where the peer came back with less.
+     * If what it lacks is its own, the clean-up waits until it has written as much again. If it is the write of a third peer that nobody
+     * else got, the wait lasts until the peer that came back is evicted, or starts under a new id. And a row that names more
+     * than the peer has can let a tree be cleaned up too early (#4863).
+     *
+     * **What is left:** a [QuiltMessage.Delivered] from before a restart that arrives after the first one of the new run. It has
+     * the old id, so it replaces the new row until the next one comes. If a write of the new run is late as well, a node can end somewhere
+     * else after all (#4863).
      */
-    private fun onDelivered(sender: PeerId, msg: QuiltMessage.Delivered<S>) {
-        frontiers[sender] = msg.vector
+    private fun onDelivered(sender: PeerId, msg: QuiltMessage.Delivered) {
+        val sameRun = frontierWriters.put(sender, msg.sender) == msg.sender
+        frontiers[sender] = frontiers[sender]?.takeIf { sameRun }?.ceilWith(msg.vector) ?: msg.vector
         recomputeCut()
     }
 
@@ -2398,6 +2676,9 @@ public class Quilter<S : Quilted<S>>(
      * snapshot is the shorter way to the same place. The state's `upThrough` moves the requester's
      * cursor past the range, drops the deltas it had buffered behind the gap, and ends its retry
      * ([resyncReceiveCursor]).
+     *
+     * With [QuiltMessage.Resend.deltasOnly] the weight does not count. A whole state that the requester
+     * cannot read then only goes out when a delta is gone, and says so ([refuseWholeState]).
      *
      * A whole state is addressed to [requester], the transport-level [PeerId] the Resend arrived
      * from, never a PeerId fabricated from the wire message's [ReplicaId]: with a custom replica
@@ -2411,13 +2692,13 @@ public class Quilter<S : Quilted<S>>(
      * A repeated Resend while one is being sent therefore marks the slot, and does not queue
      * another state.
      */
-    private fun onResend(requester: PeerId, msg: QuiltMessage.Resend<S>) {
+    private fun onResend(requester: PeerId, msg: QuiltMessage.Resend) {
         if (msg.sender != replica) return
         val range = msg.fromSeq..msg.toSeq
         val weight = bufferedWeight(range)
         when {
             weight == null -> requestFullStateSend(requester)
-            outweighsState(weight) -> sendFullStateOrReplay(requester, range)
+            !msg.deltasOnly && outweighsState(weight) -> sendFullStateOrReplay(requester, range)
             else -> replay(range)
         }
     }
@@ -2450,19 +2731,19 @@ public class Quilter<S : Quilted<S>>(
         return weight
     }
 
-    /** Re-broadcasts the deltas in [range] that are still buffered. Under [lock]. */
+    /** Re-broadcasts the deltas in [range] that are still buffered, but for those just replayed ([REPLAY_PAUSE]). Under [lock]. */
     private fun replay(range: LongRange) {
+        val now = clock.now()
+        val pause = minOf(REPLAY_PAUSE, config.resendRetryInterval / 2).inWholeMilliseconds
         for (seq in range) {
             val pending = pendingDeltas[seq] ?: continue
+            if (pending.replayedAt?.let { now - it < pause } == true) continue
+            pending.replayedAt = now
             val frame = encodeDelta(seq, pending.delta)
             // Not a child of [writeSends]: [drainAndClose] does not wait for what a peer asked for.
             launchAfterRelease { broadcastOrLog(frame) }
         }
     }
-
-    private fun encode(msg: QuiltMessage<S>): ByteArray =
-        binaryFormat.encodeToByteArray(messageSerializer, msg)
-
 }
 
 /**
@@ -2500,9 +2781,15 @@ internal fun contiguousFrontier(dots: Set<Dot>, floor: VersionVector): VersionVe
 /**
  * One of a [Quilter]'s own deltas, kept until every target has acked it. [encodedBytes] is the size
  * of the frame it was first broadcast in, and [delta] may be several writes joined, which a replay reproduces exactly, so a range can be
- * weighed without encoding it again (#4452).
+ * weighed without encoding it again (#4452). [replayedAt] is when it was last replayed, on the
+ * [Quilter]'s clock and under its lock, or `null`.
  */
-internal class PendingDelta<S>(val delta: S, val encodedBytes: Int)
+internal class PendingDelta<S>(val delta: S, val encodedBytes: Int) {
+    var replayedAt: Long? = null
+}
+
+/** A [QuiltMessage.Resend] to [to] through [toSeq] that has not closed its gap yet, and the [retry] that asks again. Mutated only under the owning [Quilter]'s lock. */
+private class OpenResend(var to: PeerId, var toSeq: Long, val retry: Job)
 
 /**
  * Local writes a [Quilter] holds back, joined into one [delta] that has no seq yet (#4452). [weight]
@@ -2542,7 +2829,7 @@ private sealed interface NewestKey {
  * send next, or `null` when nothing was asked for since the last was taken. Mutated only under the
  * owning [Quilter]'s lock.
  */
-private class NewestSlot<S>(val job: Job, var owed: QuiltMessage<S>?)
+private class NewestSlot(val job: Job, var owed: QuiltMessage?)
 
 /**
  * A [Quilter]'s truth: its state and the views derived from it, which it publishes as one [View]
@@ -2583,8 +2870,8 @@ private class Truth<S>(initial: S) {
     }
 
     /**
-     * Records [bytes] for [state] as it is now from a digest's encoding, whose framing leaves out
-     * the replica id and the high-water. That is short of a real frame by enough to matter beside
+     * Records [bytes] for [state] as it is now from a digest's encoding, which is the state alone
+     * without the message around it. That is short of a real frame by enough to matter beside
      * a small state, so it never replaces a measured size and never counts as one.
      */
     fun estimateEncodedBytes(bytes: Int) {
@@ -2615,11 +2902,20 @@ private class Truth<S>(initial: S) {
             }
         }
 
+    /** What [Quilter.peersAhead] publishes. */
+    var peersAhead: Set<PeerId> = emptySet()
+        set(value) {
+            if (value != field) {
+                field = value
+                changed = true
+            }
+        }
+
     /** The version of the last snapshot taken. */
     var version: Long = 0L
         private set
 
-    fun view(): View<S> = View(version, state, delivered, cut, universalAck)
+    fun view(): View<S> = View(version, state, delivered, cut, universalAck, peersAhead)
 
     private var last: View<S> = view()
 
@@ -2660,23 +2956,73 @@ internal fun <S : Quilted<S>> checkPublishIsTheJoin(old: View<S>, new: View<S>) 
 /** Whether [new] is the join of [old] and itself: the oracle's question, without the throw. */
 internal fun <S : Quilted<S>> isTheJoin(old: View<S>, new: View<S>): Boolean = old.state.piece(new.state) == new.state
 
-/**
- * The one [QuiltMessage.FullStateRequest] a [Quilter] has in flight: the [peer] it asked, and the
- * [expiry] timer that clears it after [QuilterConfig.fullStateRequestTimeout]. Compared by identity,
- * so an expiry that fires after a newer request replaced this one clears nothing.
- */
-private class OutstandingFullStateRequest(val peer: PeerId, val expiry: Job)
+/** The seq to expect next of a forgotten author: as we [heard] it ourselves, and as a peer with an equal state has named it since. */
+private class RememberedCursor(val heard: Long, val confirmed: Long?) {
+    val next: Long get() = confirmed ?: heard
+}
+
+/** The seq after [seq], which a peer sent and which may be any number. */
+private fun seqAfter(seq: Long): Long = if (seq == Long.MAX_VALUE) seq else seq + 1
+
+/** The roots of a peer's whole state and of our own at one moment. */
+private data class StatePair(val theirs: Long, val ours: Long)
 
 /**
- * Convenience factory for [Quilter] that derives the message serializer internally.
+ * The one [QuiltMessage.FullStateRequest] a [Quilter] has in flight: the [peer] it asked, what that
+ * peer's digest had [seen], and the [expiry] timer that clears it after [QuilterConfig.fullStateRequestTimeout]. Compared by identity,
+ * so an expiry that fires after a newer request replaced this one clears nothing.
+ */
+private class OutstandingFullStateRequest(val peer: PeerId, val seen: VersionVector, val expiry: Job)
+
+/**
+ * An id for one [Quilter] of [peer] to write under, a new one at each call: the peer's own id, a `#`, and 14 random letters and digits.
  *
- * The full constructor requires callers to wrap the value serializer manually via
- * `QuiltMessage.serializer(valueSerializer)`. This factory does that wrapping for you,
- * and defaults [replica] to `ReplicaId(seam.selfId.value)` — a safe default because each
- * `Seam` has a unique [us.tractat.kuilt.core.Seam.selfId], satisfying the one-instance-per-
- * `(replica, CRDT-type)` precondition as long as each peer creates exactly one replicator per
- * CRDT type. Override [replica] when you need a custom id (e.g. a stable persistent id that
- * survives reconnects with a different peer identity).
+ * It is new so that a peer that restarts with nothing stored does not name its first writes as it named the first ones of its
+ * last run. The merge takes two writes with one name for the same one, and drops both or counts one (#4821). The id of a peer
+ * is often the same in each run. One that acts as a persona always has the same.
+ *
+ * It starts with the peer's id so that a log can be read, and so that two peers that write at once are ordered by their own
+ * ids and not by chance. (Where one id is the start of the other, the character that follows is compared with the `#`.) The peer that wrote as an id is what stands before its last `#`. That is no proof, since a peer can
+ * write under any id. A peer id of more than 128 bytes is cut there, because a [us.tractat.kuilt.crdt.JsonCrdt] takes no
+ * replica id of more than 256. An app that has to match the two for sure sends the pair itself.
+ *
+ * Every id that has written stays in the data for good. A set, a counter or an [us.tractat.kuilt.crdt.Rga] keeps about the length
+ * of the id for each start that wrote. An [us.tractat.kuilt.crdt.ORMap] keeps far more: for each key, one whole value for each
+ * start that wrote it, where one id would have replaced its own last value. So where a peer starts often, or the data is a map,
+ * store the state, restore it before the first write, and pass one id of your own. [ReplicaId] says when that is safe.
+ */
+@OptIn(ExperimentalUuidApi::class)
+public fun freshReplicaId(peer: PeerId): ReplicaId {
+    // The low 16 bits of the first half hold the fixed version number.
+    val digits = Uuid.random().toULongs { high, low -> listOf(high shr 16, low) }
+        .joinToString("") { (it % FRESH_ID_LIMIT).toString(FRESH_ID_RADIX).padStart(FRESH_ID_DIGITS, '0') }
+    return ReplicaId("${peer.value.cutTo(FRESH_ID_PEER_BYTES)}#$digits")
+}
+
+/** As much of the front of this text as fits in [bytes] bytes of UTF-8, with no character cut in two. */
+private fun String.cutTo(bytes: Int): String {
+    if (length <= bytes && encodeToByteArray().size <= bytes) return this
+    // Of the first [bytes] characters none that stays can lie beyond [bytes] bytes, so a long text is not encoded whole.
+    val front = take(bytes).let { if (it.last().isHighSurrogate()) it.dropLast(1) else it }
+    val encoded = front.encodeToByteArray()
+    var end = minOf(bytes, encoded.size)
+    while (end in 1..<encoded.size && encoded[end].toInt() and 0xC0 == 0x80) end--
+    return encoded.decodeToString(0, end)
+}
+
+private const val FRESH_ID_PEER_BYTES = 128
+private const val FRESH_ID_RADIX = 36
+
+/** The random digits taken from each half of a UUID. The two halves give 72 bits together. */
+private const val FRESH_ID_DIGITS = 7
+private const val FRESH_ID_LIMIT = 78_364_164_096UL // 36^7
+
+/**
+ * Convenience factory for [Quilter] that gives it a new [replica] id ([freshReplicaId]).
+ *
+ * Read the id from [Quilter.replica] wherever a write asks for one. Pass a [replica] of your own if the app stores the state
+ * and restores it before it writes, or if something else has to know this peer's writes by its peer id, as a
+ * [BoundedCounterTransferCoordinator] does.
  *
  * ```kotlin
  * val tally = Quilter(seam, PNCounter.ZERO, PNCounter.serializer(), scope)
@@ -2685,9 +3031,9 @@ private class OutstandingFullStateRequest(val peer: PeerId, val expiry: Job)
  *
  * @param seam the [us.tractat.kuilt.core.Seam] to replicate over.
  * @param initial the starting CRDT state (typically the zero/empty value).
- * @param valueSerializer the [KSerializer] for [S]. The message serializer is derived automatically.
+ * @param valueSerializer the [KSerializer] for [S], the constructor's `stateSerializer`.
  * @param scope the [CoroutineScope] whose [Job] parents the replicator's owned child job.
- * @param replica this peer's [ReplicaId]; defaults to `ReplicaId(seam.selfId.value)`.
+ * @param replica this peer's [ReplicaId]; defaults to a new one, [freshReplicaId].
  *   **Prefer a new one for each `Quilter`.** Every new `Quilter` numbers its deltas from 1 again.
  *   A peer that still holds an earlier `Quilter`'s receive cursor for this id starts counting again
  *   when a new delta carries something it lacks, which costs at most a [QuiltMessage.Resend] round
@@ -2698,7 +3044,8 @@ private class OutstandingFullStateRequest(val peer: PeerId, val expiry: Job)
  * @param clock monotonic time source; defaults to [MonotonicMillis.System]. Under a
  *   `kotlinx.coroutines.test.TestDispatcher` construction throws while it is the default, so a test
  *   passes `MonotonicMillis { testScheduler.currentTime }`.
- * @param binaryFormat binary codec for wire frames; defaults to [kotlinx.serialization.cbor.Cbor].
+ * @param binaryFormat binary codec for the state in each frame; defaults to `Cbor { alwaysUseByteString = true }`. A
+ *   [Cbor] of your own needs that setting too, or every [ByteArray] in the state costs up to twice its size.
  * @param deltaTargets selects the delta-target set (peers GC'd against) from full membership;
  *   defaults to the identity (full membership). A sparse-mesh `GossipSeam` supplies the ~k
  *   active neighbours — the partial-mesh GC scaling unlock (#654).
@@ -2715,17 +3062,17 @@ public fun <S : Quilted<S>> Quilter(
     initial: S,
     valueSerializer: KSerializer<S>,
     scope: CoroutineScope,
-    replica: ReplicaId = ReplicaId(seam.selfId.value),
+    replica: ReplicaId = freshReplicaId(seam.selfId),
     config: QuilterConfig = QuilterConfig(),
     clock: MonotonicMillis = MonotonicMillis.System,
-    binaryFormat: BinaryFormat = Cbor,
+    binaryFormat: BinaryFormat = STATE_FORMAT,
     deltaTargets: (Set<PeerId>) -> Set<PeerId> = { it },
     random: Random = Random.Default,
 ): Quilter<S> = Quilter(
     replica = replica,
     seam = seam,
     initial = initial,
-    messageSerializer = QuiltMessage.serializer(valueSerializer),
+    stateSerializer = valueSerializer,
     scope = scope,
     config = config,
     clock = clock,

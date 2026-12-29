@@ -40,7 +40,7 @@ package us.tractat.kuilt.crdt
  * and compaction do not thread this state; the next local edit (or read)
  * rebuilds it once and resumes incremental maintenance.
  *
- * @property nodes every present id (plus [FugueId.HEAD]) to its tree node.
+ * @property nodes every id that has a place, compacted ones too, and [FugueId.HEAD], to its tree node.
  * @property visible the non-tombstoned ids in sequence order — the positional
  *   index [Fugue.insertAt]/[Fugue.removeAt] resolve against.
  */
@@ -79,10 +79,7 @@ internal class FugueSeqState(
             side = op.side,
             rightOrigin = op.rightOrigin?.let { nodes.getValue(it) },
         )
-        when (op.side) {
-            FugueSide.Left -> parent.leftChildren.add(node)
-            FugueSide.Right -> parent.rightChildren.add(node)
-        }
+        parent.addChild(node)
         node.next = leftOrigin.next
         leftOrigin.next = node
         nodes[op.id] = node
@@ -112,7 +109,7 @@ internal class FugueSeqState(
         fun from(
             nodes: MutableMap<FugueId, FugueNode>,
             traversal: List<FugueId>,
-            tombstones: Set<FugueId>,
+            isVisible: (FugueId) -> Boolean,
         ): FugueSeqState {
             var prev = nodes.getValue(FugueId.HEAD)
             val visible = ArrayList<FugueId>(traversal.size)
@@ -120,7 +117,7 @@ internal class FugueSeqState(
                 val node = nodes.getValue(id)
                 prev.next = node
                 prev = node
-                if (id !in tombstones) visible.add(id)
+                if (isVisible(id)) visible.add(id)
             }
             return FugueSeqState(nodes, visible)
         }

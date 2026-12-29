@@ -11,11 +11,12 @@ Rows pair `;`-separated groups in order.
 |a 4-byte length prefix, a reassembly loop over a socket|`framed()` → `greeted()`|`fabrics.md#your-own-transport`|
 |that, over plain TCP|`TcpLoom.host`/`.join`|`fabrics.md#plain-tcp-is-already-assembled`|
 |looping a frame back to yourself, a `peers.forEach { sendTo(it, …) }` fan-out|`broadcast`; `sendTo(selfId, …)` throws|`fabrics.md#sending-to-yourself`|
-|a hard-coded chunk size, a `FrameTooLargeException`|`Room`/`Seam.maxPayloadBytes`, then `PayloadTooLarge`|`fabrics.md#payload-limits`|
+|a hard-coded chunk size, a `FrameTooLargeException`|`Room`/`Seam.maxPayloadBytes`, then `PayloadTooLarge`/`WriteTooLarge`|`fabrics.md#payload-limits`|
 |a `try` inside `onEach { … }.launchIn(scope)`, a pump that dies silently|`Flow.pumpIn` (`PumpFailure.ITEM`/`UPSTREAM`, `PumpVerdict`)|`fabrics.md#long-lived-pumps`|
 |`collectLatest`, `mapLatest` before `pumpIn`, work the next item should cancel|`Flow.pumpLatestIn`|`fabrics.md#when-the-next-item-should-cancel-the-last-ones-work`|
 |a `MutableStateFlow<SeamState>` or a `closed` flag|`SeamStateGate`|`fabrics.md#a-seams-terminal-state`|
 |a `catch (IllegalStateException)` round a send that reads `state` to tell a tear from a bug|`SeamTorn`|`fabrics.md#a-send-that-a-torn-seam-refused`|
 |a `MutableStateFlow<Set<PeerId>>` for a seam's `peers`; a closed seam that still lists peers|`RosterGate` + `EmptyRoster`|`fabrics.md#who-a-seam-can-reach`|
-|a new `LinkMemory` for each dial, a hub that keeps the dead link and drops the new one|one `LinkMemory` per own id, kept by the loom (`LinkMemories`)|`fabrics.md#a-peer-that-comes-back`|
+|a drop counter or timestamp so that a hub drops the dead link and not the new one|a plain dial, which wins|`fabrics.md#a-peer-that-comes-back`|
+|a redial of a peer still in `peers`, since the app came back or the network changed; closing the old link first|`Mesh.addLink(conn, redialOf = peer)`, and its `AddedLink`|`fabrics.md#a-peer-that-comes-back`|
 |bytes outliving the process, an `fsync`-rename dance; wiping a browser store; which kuilt wrote them|`DurableStore` + `StoreKey` (`InMemoryDurableStore`, one per platform); `IndexedDbDurableStore.clear`, `.drop`; `KuiltVersion.VERSION` (`:kuilt-base`)|`fabrics.md#durable-storage`|
