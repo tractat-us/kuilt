@@ -141,11 +141,11 @@ internal object JsonCrdtSerializer : KSerializer<JsonCrdt> {
 }
 
 /**
- * A write named an element of a list that is not there, because somebody removed it or wrote an object in place of the list.
+ * A write named an element of a list that is not there, because somebody removed it or wrote something else in place of the list.
  * Nothing was changed.
  *
  * It can happen in an app without a fault: another person does that after the user saw the element, and before their tap
  * arrives. Tell the user, or let it go. A [JsonCrdt.remove] of such an element does nothing and does not throw.
  */
 public class ElementGoneException internal constructor(id: ElementId) :
-    IllegalStateException("the element $id is not there: somebody removed it, an object has taken the list's place, or it is of another list")
+    IllegalStateException("the element $id is not there: somebody removed it, something else has taken the list's place, or it is of another list")
