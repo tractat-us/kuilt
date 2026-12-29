@@ -458,7 +458,7 @@ class ReadIndexTest {
 
         leaderNode.awaitLeadership()
         // Promote f1 and f2 to voters — settles as Simple({l,f1,f2}).
-        leaderNode.changeMembership(ClusterConfig(voters = setOf(l, f1, f2)))
+        leaderNode.changeVoters(ClusterConfig(voters = setOf(l, f1, f2)))
 
         // Wait for no-op to commit (changeMembership appends config entries; no-op is index 1).
         delay(10)
@@ -641,7 +641,7 @@ class ReadIndexTest {
         leaderNode.awaitLeadership()
 
         // Promote v2 and v3 to voters — settles as Simple({v1,v2,v3}).
-        leaderNode.changeMembership(ClusterConfig(voters = setOf(v1, v2, v3)))
+        leaderNode.changeVoters(ClusterConfig(voters = setOf(v1, v2, v3)))
 
         // Isolate v2 and v3 BEFORE initiating the shrink, so old-majority (need 2/3) is unmet.
         network.dropLink(v1, v2); network.dropLink(v2, v1)
@@ -730,9 +730,10 @@ class ReadIndexTest {
         // Wait for v1 to become leader (guaranteed because it's the only voter).
         leaderNode.awaitLeadership()
 
-        // changeMembership({v1,v2}): promote v2 to voter. Suspends until Simple({v1,v2}) commits,
+        // Promote v2 to voter, with v3 and v4 as learners. Suspends until Simple({v1,v2}) commits,
         // so when it returns the membership is settled as Simple({v1,v2}) and commitIndex reflects it.
-        leaderNode.changeMembership(ClusterConfig(voters = setOf(v1, v2)))
+        leaderNode.changeVoters(ClusterConfig(voters = setOf(v1, v2), learners = setOf(v3, v4)))
+        delay(10) // v3 and v4 have answered, so they may become voters
 
         // Isolate v2 (both directions) BEFORE issuing the second changeMembership.
         // Isolate v2 (both directions) BEFORE issuing the second changeMembership.

@@ -4,11 +4,12 @@ import us.tractat.kuilt.raft.LeaderForTerm
 import us.tractat.kuilt.raft.NodeId
 
 /**
- * A leader that this node's own voter set does not name, and that a voter which it does name says it follows (#4899).
+ * The leader that a voter of this node's own set says it follows, whether or not that set names the leader too (#4899).
  *
  * A node that was away while the voters changed holds an old set. It refuses a leader that the old set does not name,
  * and only that leader can bring it the new one. So it asks the voters that it knows, and takes messages from the leader
- * that one of them names: from that leader alone, in that term alone, and until its own set names the leader too.
+ * that one of them names: from that leader alone, and for all of that term alone. The word does not end when a set names the
+ * leader. The node may get that leader's log in pieces, and the set in one piece can name it while the next does not.
  *
  * It is lost in a restart, and asking again costs one round.
  */
@@ -28,10 +29,5 @@ internal class VouchedLeader {
         if (before != null && before.term == claim.term) return before.leaderId == claim.leaderId
         named = claim
         return true
-    }
-
-    /** From now on [voters] decides, if it names the leader. */
-    fun yieldTo(voters: Set<NodeId>) {
-        if (named?.leaderId in voters) named = null
     }
 }

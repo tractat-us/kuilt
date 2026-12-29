@@ -21,6 +21,7 @@ import us.tractat.kuilt.raft.InMemoryRaftStorage
 import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.raft.RaftConfig
 import us.tractat.kuilt.raft.RaftStorage
+import us.tractat.kuilt.raft.changeMembershipWithRetry
 import us.tractat.kuilt.test.FaultySeam
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
@@ -62,12 +63,12 @@ class SeatTakenWhileAwayTest {
 
         suspend fun join(id: String, storage: RaftStorage = InMemoryRaftStorage()) = player(id) { link, n ->
             gameJoin(
-                link, storage = storage, raftConfig = raft(n),
+                link, storage = storage, raftConfig = raft(n), joinAdmissionTimeout = 30.seconds,
                 presenceClock = test.monotonic(), presenceRandom = Random(n), presenceWallClock = test.virtualWallClock(),
             )
         }
 
-        /** For a player that the app seats itself, with `changeMembership`. */
+        /** For a player that the app seats itself, with `changeMembershipWithRetry`. */
         suspend fun founder(id: String, voters: Set<String>) = player(id) { link, n ->
             gameNode(link, voterIds = voters.map(::NodeId).toSet(), storage = InMemoryRaftStorage(), raftConfig = raft(n))
         }
@@ -165,7 +166,7 @@ class SeatTakenWhileAwayTest {
         val all = ids.map(::NodeId).toSet()
         val now = node.membership.value.voters
         if ((all - now).isNotEmpty()) node.changeMembership(ClusterConfig(now, all - now))
-        node.changeMembership(ClusterConfig(all))
+        node.changeMembershipWithRetry(ClusterConfig(all))
     }
 
     @Test
@@ -173,6 +174,41 @@ class SeatTakenWhileAwayTest {
 
     @Test
     fun theHostComesBackWithItsStorage() = theHostComesBack(itRestarts = true)
+
+    /** Nobody can reach a when it takes its place at the table, and the host needs no word from it to go on (#4906). */
+    @Test
+    fun aPlayerThatIsAwayGetsItsSeatOnceItAnswers() = table {
+        val h = host("h", seats = 3)
+        val a = join("a").also { it.link.partition() }
+        test.advance(1.seconds)
+        val b = join("b")
+        test.advance(3.seconds)
+        assertAMoveReaches(by = h, on = listOf(h, b))
+        assertEquals(setOf("h", "b"), h.voters, "a has no vote while it is away")
+        a.link.heal()
+        test.advance(1.seconds)
+        assertAMoveReaches(by = a, on = listOf(h, a, b))
+        assertEquals(setOf("h", "a", "b"), h.voters)
+    }
+
+    /** a waits as a learner, and learners read the game. With the last seat gone it has nothing to wait for. */
+    @Test
+    fun aPlayerThatIsAwayUntilTheLastSeatIsGoneReadsNoGame() = table {
+        fun ids(vararg names: String) = names.map(::NodeId).toSet()
+        val h = host("h", seats = 3)
+        val b = join("b")
+        test.advance(1.seconds)
+        join("a").link.partition()
+        test.advance(1.seconds)
+        val waiting = h.node.membership.value
+        val c = join("c")
+        test.advance(3.seconds)
+        assertAMoveReaches(by = h, on = listOf(h, b, c))
+        assertAll(
+            { assertEquals(ClusterConfig(ids("h", "b"), ids("a")), waiting, "a waits for a seat") },
+            { assertEquals(ClusterConfig(ids("h", "b", "c")), h.node.membership.value) },
+        )
+    }
 
     private companion object {
         val LIVENESS = HeartbeatConfig(interval = 500.milliseconds, timeout = 2.seconds, reconnectWindow = 60.seconds)

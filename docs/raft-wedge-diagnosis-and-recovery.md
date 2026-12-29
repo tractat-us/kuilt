@@ -103,16 +103,20 @@ A device that comes back after the voting members changed holds an old list. If 
 leader is not on it, the device refuses that leader, and only the leader could give it
 the new list. One change of members is enough for that.
 
-So it asks the members that it does know: whom do you follow? If one of them names the
-leader, the device listens to that leader, in that term, until its own list names it
-([#4899](https://github.com/tractat-us/kuilt/issues/4899)). It asks only while it hears no leader. If two members name two different
+So it asks the voting members that it does know: whom do you follow? If one of them names the
+leader, the device listens to that leader until that leader's term ends
+([#4899](https://github.com/tractat-us/kuilt/issues/4899)). It asks only while it hears no leader. A member names only a leader
+that is on its own list, so a leader that was removed cannot live on by hearsay. If two members name two different
 leaders for one term, one of them lies. The device stays with the first and logs a warning.
 
 This is not the relaxation that is turned down at the end of this page. That one would
 have trusted a stranger because the device was stuck. This one trusts a member that the
 device trusted before, and that could have led it itself.
 
-What follows is for the device that this does not help: nobody that it knows is left.
+What follows is for the device that this does not help: none of the voting members that it knows follows the leader. They
+may be gone, or cut off themselves. Or they were replaced, and are up, and follow nobody any more. No crash is needed for that.
+A device that restarts, or that meets a new term, while it is half way through the leader's log can be in the same place: the
+list in that half may name only members who have left since.
 
 ## A jammed device must say so
 

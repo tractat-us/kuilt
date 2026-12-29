@@ -133,23 +133,23 @@ class MeshAfterOutagesTest {
     }
 
     /**
-     * Without any refusal it is 8 s to 10.1 s: what is left of the 10 s of a dial that began in the outage. The followers notice it only
+     * Without any refusal it is 8 s to 9.7 s: what is left of the 10 s of a dial that began in the outage. The followers notice it only
      * after 2 s, and so they dial just before its end.
      */
     private fun assertSoon(waits: List<Duration>, after: String) {
         assertEquals(emptyList(), waits.filter { it > 11.seconds }, "back after $waits, with $after")
     }
 
-    /** An app that reads all and says something ten times a second. */
+    /** An app that reads all and says something twice a second. */
     private fun TestScope.talk(mesh: Mesh): Job = backgroundScope.launch {
         launch { mesh.incoming.collect {} }
         while (true) {
             runCatchingCancellable { mesh.broadcast(ByteArray(50)) }
-            delay(100.milliseconds)
+            delay(SAYS_EVERY)
         }
     }
 
-    /** An app that answers its leader ten times a second, and turns to everybody once it has heard nothing for 2 s. */
+    /** An app that answers its leader twice a second, and turns to everybody once it has heard nothing for 2 s. */
     private fun TestScope.follow(mesh: Mesh, leader: PeerId): Job = backgroundScope.launch {
         var heardAt = testScheduler.currentTime
         launch { mesh.incoming.collect { heardAt = testScheduler.currentTime } }
@@ -157,7 +157,7 @@ class MeshAfterOutagesTest {
             runCatchingCancellable {
                 if (testScheduler.currentTime - heardAt < 2_000) mesh.sendTo(leader, ByteArray(50)) else mesh.broadcast(ByteArray(50))
             }
-            delay(100.milliseconds)
+            delay(SAYS_EVERY)
         }
     }
 
@@ -198,5 +198,11 @@ class MeshAfterOutagesTest {
 
     private companion object {
         val SEEDS = 1..5
+
+        /**
+         * Nearly all the work of a test here is frames while the network is good. Ten a second cost more than twice as much, and find
+         * the same faults with the same seeds. It has to stay well under the 2 s after which a follower thinks that its leader is gone.
+         */
+        val SAYS_EVERY = 500.milliseconds
     }
 }

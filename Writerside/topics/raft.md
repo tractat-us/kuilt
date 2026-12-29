@@ -52,7 +52,7 @@ transport.
 | Leader election + PreVote | PreVote prevents disruptive elections from partitioned nodes |
 | Log replication | Leader replicates entries; followers commit once quorum confirms |
 | Log compaction | Publish a snapshot into `node.snapshots`; Raft discards covered log entries and catches lagging peers up with chunked `InstallSnapshot` |
-| Dynamic membership | `changeMembership()` — add/remove voters via joint consensus (§6) or simple config for learner-set-only changes |
+| Dynamic membership | `changeMembership()` — add/remove voters via joint consensus (§6) or simple config for learner-set-only changes. A new voter is a learner first: the leader refuses one that has not answered it yet |
 | Linearizable reads | `readIndex()` confirms a voter quorum at current term before returning a safe read index (§3.6/§3.7); no log write required. Wait until you have applied through it — `awaitRead(applied)` does both |
 | Graceful leadership transfer | `transferLeadership(target)` sends `TimeoutNow` to the target so it wins the next election without waiting for a timeout (§3.10) |
 | Propose forwarding | Any peer can call `propose()` — non-leaders forward the proposal to the current leader and await commit, so callers need not track who the leader is |

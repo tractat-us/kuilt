@@ -76,7 +76,8 @@
  * ## Learners
  *
  * Nodes listed in [ClusterConfig.learners] are non-voting replicas. They receive
- * all log entries from the leader but never vote and never lead. [RaftNode.propose]
+ * all log entries from the leader, count toward no quorum and never lead. (One that was a
+ * voter until lately may stand for election: see [RaftRole].) [RaftNode.propose]
  * on a learner node forwards the command to the current leader (Raft §8) like any
  * non-leader; the committed entry replicates back through normal AppendEntries.
  *
@@ -110,8 +111,10 @@ public interface RaftNode {
      * The current [RaftRole] of this node — [RaftRole.Leader], [RaftRole.Follower],
      * [RaftRole.Candidate], or [RaftRole.Learner].
      *
-     * Collect this flow to react to leadership changes. The initial value is
-     * [RaftRole.Follower] for voters, [RaftRole.Learner] for learners.
+     * Collect this flow to react to leadership changes. The value is [RaftRole.Follower] on every
+     * node until it has read its storage. After that a voter starts as [RaftRole.Follower] and a
+     * learner as [RaftRole.Learner]. A learner that has been a voter, and still has that in its
+     * log, starts as [RaftRole.Follower] too: see [RaftRole].
      */
     public val role: StateFlow<RaftRole>
 
@@ -405,9 +408,21 @@ public interface RaftNode {
      * `Simple(C_new)` commits. If this leader is not a voter in C_new, it steps down once
      * C_new is durable.
      *
+     * ## A new voter is a learner first
+     *
+     * The leader makes a node a voter only once that node has accepted something from it in its current term. Only a
+     * member is sent anything, so add the node as a learner, then make it a voter in a second change. The sample below
+     * does it, with [changeMembershipWithRetry] to wait for the answer.
+     *
+     * A node that is away then costs nobody anything. As a voter it would count against the majority at once, and one
+     * that has never heard of the leader can refuse it when it comes back, which could stop the group for good. A voter
+     * that stays one is not asked, so a change that removes a dead voter goes through.
+     *
      * ## Failure modes
      *
      * - [NotLeaderException] — this node is not the leader, or a leadership transfer is in flight.
+     * - [VoterHasNotAnsweredException] — a new voter has not answered this leader yet. Nothing was appended. It names
+     *   the nodes.
      * - [MembershipChangeInProgressException] — a config entry is already uncommitted;
      *   only one change may be in flight at a time. Its
      *   [reason][MembershipChangeInProgressException.reason] names which guard refused, as a
@@ -420,6 +435,8 @@ public interface RaftNode {
      *   helps only if the transport's budget grows.
      * - [LeadershipLostException] — leadership was lost mid-transition; the change may
      *   or may not have committed on some nodes.
+     *
+     * @sample us.tractat.kuilt.raft.sampleAddAVoter
      */
     public suspend fun changeMembership(target: ClusterConfig): ClusterConfig {
         throw NotLeaderException("changeMembership: not the current leader")

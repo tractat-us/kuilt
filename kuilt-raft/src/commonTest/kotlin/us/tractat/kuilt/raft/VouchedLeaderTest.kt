@@ -46,8 +46,10 @@ class VouchedLeaderTest {
     }
 
     /** With [learner], a starts no election of its own, and says nothing unless it has a reason. */
-    private fun alone(learner: Boolean = false, body: suspend Alone.() -> Unit) = raftRunTest {
-        val known = if (learner) ClusterConfig(setOf(b, c), setOf(a)) else ClusterConfig(setOf(a, b, c))
+    private fun alone(learner: Boolean = false, body: suspend Alone.() -> Unit) =
+        alone(if (learner) ClusterConfig(setOf(b, c), setOf(a)) else ClusterConfig(setOf(a, b, c)), body)
+
+    private fun alone(known: ClusterConfig, body: suspend Alone.() -> Unit) = raftRunTest {
         val sim = RaftSimulation(listOf(a), this, backgroundScope) { _, transport, storage, scope ->
             scope.raftNode(known, transport, storage, RaftConfig(expectVirtualTime = true, random = Random(RAFT_TEST_SEED)))
         }
@@ -111,6 +113,29 @@ class VouchedLeaderTest {
         )
     }
 
+    /** a knows b as a voter, and that makes b's name no less one of two. */
+    @Test
+    fun aVoterThatTheNodeKnowsCountsAsTheSecondLeader() = alone {
+        saysItFollows(b, d, term = 5)
+        saysItFollows(c, b, term = 5)
+        leads(d, term = 5)
+        assertAll(
+            { assertEquals(d, node.leader.value) },
+            { assertEquals(listOf(c to RefusalGate.ForgedLeaderForTerm), refused.map { it.from to it.gate }) },
+        )
+    }
+
+    @Test
+    fun aVoterThatTheNodeKnowsCountsAsTheFirstLeader() = alone {
+        saysItFollows(c, b, term = 5)
+        saysItFollows(b, d, term = 5)
+        leads(d, term = 5)
+        assertAll(
+            { assertEquals(null, node.leader.value) },
+            { assertEquals(listOf(b to RefusalGate.ForgedLeaderForTerm, d to RefusalGate.LeaderAuthority), refused.map { it.from to it.gate }) },
+        )
+    }
+
     /** a follows c in term 5, and has that from c itself. So b's word for d is false, or c lied. */
     @Test
     fun aLeaderThatWasHeardIsNotReplacedByOneThatIsNamed() = alone {
@@ -152,18 +177,23 @@ class VouchedLeaderTest {
         )
     }
 
-    /** From then on its own set decides, so a later set can take the leader's right away, in the same term too. */
+    /**
+     * The term has one leader, whatever sets the node meets on its way through that leader's log. Were the word gone once a set
+     * names d, the next piece of the log could shut d out again, and nobody might be left who can vouch for it.
+     */
     @Test
-    fun theWordEndsWhenTheNodeHasTheNewSet() = alone {
+    fun theWordHoldsForTheWholeTermAndNoLonger() = alone {
         val withD = config(1, 5, setOf(a, b, c, d))
         val withoutD = config(2, 5, setOf(a, b, c))
         saysItFollows(b, d, term = 5)
         leads(d, term = 5, withD)
         leads(d, term = 5, withD, withoutD)
-        assertEquals(emptyList(), refused.map { it.gate }, "the rig: d's entries came in")
         leads(d, term = 5)
+        val inTheTerm = refused.map { it.gate }
+        leads(d, term = 6)
         assertAll(
-            { assertEquals(setOf(a, b, c), node.membership.value.voters) },
+            { assertEquals(setOf(a, b, c), node.membership.value.voters, "the rig: d's entries came in") },
+            { assertEquals(emptyList(), inTheTerm) },
             { assertEquals(listOf(d to RefusalGate.LeaderAuthority), refused.map { it.from to it.gate }) },
         )
     }
@@ -216,13 +246,30 @@ class VouchedLeaderTest {
         assertEquals(listOf(null, b, null), listOf(before, during, after))
     }
 
+    /**
+     * A leader that was removed could keep the whole group otherwise, if each node lets it in on the word of the next.
+     * So a node that itself follows d on somebody's word says nothing, until its own set has d.
+     */
     @Test
-    fun aNodeDoesNotPassOnWhatItWasTold() = alone(learner = true) {
+    fun aNodeVouchesOnlyForAVoterOfItsOwnSet() = alone(learner = true) {
         saysItFollows(b, d, term = 5)
         val told = askedByE()
         leads(d, term = 5)
         val heard = askedByE()
-        assertEquals(listOf(null, d), listOf(told, heard))
+        leads(d, term = 5, config(1, 5, setOf(b, c, d)))
+        val named = askedByE()
+        assertAll(
+            { assertEquals(d, node.leader.value, "the rig: a follows d") },
+            { assertEquals(listOf(null, null, d), listOf(told, heard, named)) },
+        )
+    }
+
+    /** It follows whoever leads it, and has nothing to go by. */
+    @Test
+    fun aNodeThatKnowsNoVotersVouchesForNobody() = alone(ClusterConfig(emptySet(), setOf(a))) {
+        leads(d, term = 5)
+        assertEquals(5, term(), "the rig: a takes d's messages")
+        assertEquals(null, askedByE())
     }
 
     @Test

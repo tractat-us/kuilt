@@ -13,10 +13,12 @@ import kotlinx.coroutines.sync.withLock
 import us.tractat.kuilt.core.PayloadTooLarge
 import us.tractat.kuilt.raft.ClusterConfig
 import us.tractat.kuilt.raft.LeadershipLostException
+import us.tractat.kuilt.raft.MembershipChangeInProgressException
 import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.raft.NotLeaderException
 import us.tractat.kuilt.raft.RaftNode
 import us.tractat.kuilt.raft.RaftRole
+import us.tractat.kuilt.raft.VoterHasNotAnsweredException
 import us.tractat.kuilt.raft.changeMembershipWithRetry
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -97,6 +99,10 @@ internal class HostMembership(private val node: RaftNode, self: NodeId) {
      * Admit [joiner] as a learner, then promote it to voter, unless all [seats] are taken by then. Every
      * other member is kept.
      *
+     * Returns `false` if the node will not promote it yet, because the joiner has not answered (#4906). It is a learner
+     * then, and the caller tries again. This does not wait for the answer: the lock would hold up every other change,
+     * and a joiner that is away may never give one.
+     *
      * A joiner who was a spectator gives his place in the gallery up for the seat, and keeps it if every seat is taken.
      * He is taken out of the config first: he comes back with an empty log, and what the node remembers of the old
      * one must not count for a voter.
@@ -107,19 +113,43 @@ internal class HostMembership(private val node: RaftNode, self: NodeId) {
      * date when this host leads. When it does not, the node's config may be undone, so this throws
      * [NotLeaderException], as the change itself would have.
      */
-    suspend fun admitVoter(joiner: NodeId, seats: Int): Unit = lock.withLock {
+    suspend fun admitVoter(joiner: NodeId, seats: Int): Boolean = lock.withLock {
         val seated = node.membership.value.voters
         if (joiner !in seated && seated.size >= seats) {
             if (node.role.value !is RaftRole.Leader) throw NotLeaderException()
             _voters.value = seated
-            return@withLock
+            return@withLock true
         }
         if (joiner !in seated) {
             if (joiner in _spectators.value) dismiss(joiner)
             commit { it.copy(learners = it.learners + joiner) }
-            commit { it.copy(voters = it.voters + joiner, learners = it.learners - joiner) }
+            if (!promote(joiner)) return@withLock false
         }
         _voters.update { it + joiner }
+        true
+    }
+
+    /** One attempt, and `false` if it is too early for it. */
+    private suspend fun promote(joiner: NodeId): Boolean {
+        val current = node.membership.value
+        return try {
+            node.changeMembership(current.copy(voters = current.voters + joiner, learners = current.learners - joiner))
+            true
+        } catch (e: VoterHasNotAnsweredException) {
+            logger.debug { "admission.waiting joiner=${joiner.value}: ${e.message}" }
+            false
+        } catch (e: MembershipChangeInProgressException) {
+            logger.debug { "admission.waiting joiner=${joiner.value}: ${e.message}" }
+            false
+        }
+    }
+
+    /**
+     * Take out every learner that is on its way to a seat. When the seats are taken it has nothing to wait for, and it
+     * would go on reading the game without having asked to watch.
+     */
+    suspend fun dismissJoiners(): Unit = lock.withLock {
+        commit { it.copy(learners = it.learners intersect _spectators.value) }
     }
 
     /**
