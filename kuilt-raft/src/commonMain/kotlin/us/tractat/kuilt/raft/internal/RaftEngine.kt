@@ -1569,8 +1569,14 @@ internal class RaftEngine(
         return entries
     }
 
-    /** Persist term+vote durably, THEN update in-memory — uniform crash-consistent ordering. */
+    /**
+     * Persist term+vote durably, THEN update in-memory — uniform crash-consistent ordering.
+     *
+     * Every new term comes through here, so here ends what the leader of the old one began to send: another leader can have
+     * other bytes for the same snapshot, and nothing in a chunk says so (#4893).
+     */
     private suspend fun persistTermAndVote(term: Long, vote: NodeId?) {
+        if (term != state.currentTerm) snapshotReceiver.reset()
         storage.saveTermAndVotedFor(term, vote)
         state.currentTerm = term
         state.votedFor = vote

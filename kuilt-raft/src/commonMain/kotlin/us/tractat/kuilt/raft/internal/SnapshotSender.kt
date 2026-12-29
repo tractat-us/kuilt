@@ -158,7 +158,7 @@ internal class SnapshotSender(
      * way, or the answer to it, is lost: then [nextChunk] gives that chunk again.
      *
      * Links keep order, so the answer to a chunk comes before the answer to any heartbeat sent after it. One that does not
-     * keep order can make this wrong, and then a chunk goes twice, which does no harm.
+     * keep order can make this wrong each time. Then a chunk goes several times, and [onAck] goes on with the first answer.
      */
     fun lost(peer: NodeId, echoedRound: Long): Boolean {
         val xfer = snapshotXfer[peer] ?: return false
@@ -234,8 +234,9 @@ internal class SnapshotSender(
      * an honest follower echoes the round it was sent (#364's BLOCKER 1a). A forged round is outside
      * the crash-fault model, like the forged offset above.
      *
-     * **So is an ack for an earlier copy of the chunk that is on its way (#4893)**, unless it ends the transfer. The later
-     * copy has an answer of its own, and to go by both would send the chunk after it twice.
+     * **So is an ack for an earlier copy of the chunk that is on its way (#4893)**, unless the follower has more than was
+     * known, or all. The later copy has an answer of its own, and to go by both would send a chunk twice. But if the first
+     * copy was only late, its answer has to count: where each chunk is overtaken by a heartbeat, no other comes in time.
      */
     fun onAck(peer: NodeId, nextOffset: Long, echoedRound: Long): AckOutcome {
         val xfer = snapshotXfer[peer] ?: return AckOutcome.NoTransfer
@@ -245,7 +246,7 @@ internal class SnapshotSender(
             snapshotXfer.remove(peer)
             return AckOutcome.Complete(xfer.meta.lastIncludedIndex)
         }
-        if (echoedRound < (xfer.onItsWay ?: 0L)) return AckOutcome.Stale
+        if (echoedRound < (xfer.onItsWay ?: 0L) && held <= xfer.nextOffset) return AckOutcome.Stale
         xfer.nextOffset = held
         xfer.onItsWay = null
         return AckOutcome.SendNext

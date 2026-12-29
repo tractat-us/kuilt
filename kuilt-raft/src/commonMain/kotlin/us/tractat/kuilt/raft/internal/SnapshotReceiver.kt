@@ -9,9 +9,10 @@ import us.tractat.kuilt.raft.SnapshotMeta
  * touches storage. The engine keeps every `send(...)`, `emitTrace(...)`, `debug { }`, and the entire
  * `finalizeInstalledSnapshot` storage/log/commit mutation at the call site.
  *
- * Invariants (unchanged from the pre-extraction engine): follower-only; at most one reassembly in
+ * Invariants: follower-only; at most one reassembly in
  * flight; `buffer.size` is always the next expected byte offset; `meta` is constant across a
- * reassembly. The buffer is discarded on a meta mismatch, a fresh offset-0 chunk (which restarts
+ * reassembly, and so is the term: the engine calls [reset] at each new one, since [SnapshotMeta] does not tell the
+ * snapshots of two leaders apart. One leader has only one snapshot for each place in the log. The buffer is discarded on a meta mismatch, a fresh offset-0 chunk (which restarts
  * reassembly from empty), or a chunk that would breach [totalCeiling]; on a **same-meta offset gap
  * the buffer is retained** and its size re-advertised, so the leader resumes sending from the held
  * offset.
@@ -124,7 +125,7 @@ internal class SnapshotReceiver(private val totalCeiling: Int) {
         }
     }
 
-    /** Clear the reassembly buffer — called after the engine finalizes an installed snapshot. */
+    /** Clear the reassembly buffer: a snapshot is installed, or a new term begins. */
     fun reset() {
         incoming = null
     }
