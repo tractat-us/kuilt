@@ -51,7 +51,8 @@ import kotlin.time.Instant
  *   evicted and re-admitted automatically. See [gameHost] for details.
  * @param random RNG for gossip jitter and overlay bookkeeping. Production uses [Random.Default];
  *   tests inject a seeded instance for deterministic virtual-time execution.
- * @param clock Clock for heartbeat measurements. **Required** — no wall-clock default (the same
+ * @param clock The time of day, for heartbeats and for the count on what this host declares to the lobby (see [gameHost]). It has to
+ *   move from one run to the next. **Required** — no wall-clock default (the same
  *   "optional ≠ tuning" convention `gameHost` and `clusterClient` follow). Fed unconditionally
  *   into the overlay [hostedOverlay] as well as [gameHost], so it is always live here. Production
  *   callers pass `{ kotlin.time.Clock.System.now() }`; tests inject a controllable clock.

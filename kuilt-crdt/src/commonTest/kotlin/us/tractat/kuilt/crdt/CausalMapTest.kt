@@ -183,6 +183,31 @@ class CausalMapTest {
 
     // ── The checks: each names a shape the #3126 bug takes. ────────────────────────────────────
 
+    /** The checks on a change that is made of many writes. Each row is the good change with one thing wrong. */
+    @Test
+    fun aChangeOfManyWritesIsCheckedAsAWhole() {
+        val (kept, other, first, second) = List(4) { Dot(a, it + 1L) }
+        fun holding(vararg dots: Dot) = DotFun(dots.associateWith { it.seq.toInt() })
+        val start = CausalMap.empty<String, DotFun<Int>>()
+            .let { it.piece(it.apply(a, "k", DotFun()) { slot -> CausalMap.Change(holding(slot.mint())) }) }
+            .let { it.piece(it.apply(a, "j", DotFun()) { slot -> CausalMap.Change(holding(slot.mint())) }) }
+        fun change(after: Map<String, DotFun<Int>?>, minted: Set<Dot>, retired: Set<Dot>) =
+            start.changeTo(after, minted, retired) { store -> DotFun(store.values.filterKeys { it in minted }) }
+
+        val good = change(mapOf("k" to holding(second), "j" to null), setOf(first, second), setOf(kept, other, first)).delta
+        assertAll(
+            { assertEquals(mapOf("k" to holding(second)), start.piece(good).let { all -> all.keys.associateWith { all[it] } }) },
+            { assertEquals(4L, start.piece(good).context.vv[a], "the first one was replaced at once, and is used all the same") },
+            { assertFailsWith<IllegalArgumentException>("keeps what it retires") { change(mapOf("k" to holding(kept, first)), setOf(first), setOf(kept)) } },
+            { assertFailsWith<IllegalArgumentException>("writes what it retires") { change(mapOf("k" to holding(first)), setOf(first), setOf(kept, first)) } },
+            { assertFailsWith<IllegalArgumentException>("drops what it does not retire") { change(mapOf("k" to holding(first)), setOf(first), emptySet()) } },
+            { assertFailsWith<IllegalArgumentException>("holds what it did not mint") { change(mapOf("k" to holding(kept, first)), emptySet(), emptySet()) } },
+            { assertFailsWith<IllegalArgumentException>("loses what it minted") { change(mapOf("k" to holding(first)), setOf(first, second), setOf(kept)) } },
+            { assertFailsWith<IllegalArgumentException>("retires under a key that it does not name") { change(mapOf("k" to holding(first)), setOf(first), setOf(kept, other)) } },
+            { assertFailsWith<IllegalArgumentException>("one dot at two keys") { change(mapOf("k" to holding(first), "l" to holding(first)), setOf(first), setOf(kept)) } },
+        )
+    }
+
     /** The old idiom: mint from an empty context, over a field that still holds `(A,1)`. */
     @Test
     fun aLiveDotReissuedWithANewPayloadIsRejected() {

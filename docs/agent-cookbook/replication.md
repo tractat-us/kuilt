@@ -190,21 +190,21 @@ check(settings["theme"] == "sepia")
 **Intent:** a shared **JSON document** — nested objects, arrays and scalars — edited concurrently by several peers and converging without a merge step.
 **Primitive:** `JsonCrdt` (`us.tractat.kuilt.crdt`).
 
-Write by path. `set`, `insert` and `remove` return a `Patch` that holds what was written and the way to it, so a new price in a list
-of a thousand venues sends that price. A list element is named by its `ElementId`, never by an index. Catch
+Write by path, in `edit(replica) { … }`. It returns one `Patch` for all that the block wrote, so a new price in a list of a thousand
+venues sends that price. Make each `edit` on the document that has the last one in it, as `quilter.mutate { it.edit(replica) { … } }` does. A list element is named by its `ElementId`, never by an index. Catch
 `ElementGoneException` around a `set` or `insert` through an element: somebody can remove it just before.
 
 <!-- verbatim from kuilt-crdt/src/commonSamples/kotlin/us/tractat/kuilt/crdt/CrdtSamples.kt#sampleJsonCrdt -->
 ```kotlin
 // Ann makes the list, and adds to its end. With null for `after`, a venue goes to the front.
-var byAnn = JsonCrdt.empty().piece { it.set(ann, venues, JsonContent.List(venue("Café", 25))) }
-byAnn = byAnn.piece { it.insert(ann, venues, after = it.elements(venues).lastOrNull(), venue("Park", 0)) }
+var byAnn = JsonCrdt.empty().piece { it.edit(ann) { set(venues, JsonContent.List(venue("Café", 25))) } }
+byAnn = byAnn.piece { it.edit(ann) { insert(venues, after = elements(venues).lastOrNull(), venue("Park", 0)) } }
 var byBob = byAnn
 
 // Bob changes one price. Only that price travels, however long the list is.
 val cafe = byBob.elements(venues).first()
 val price = venues / cafe / "price"
-val cheaper = byBob.set(bob, price, JsonContent.Value(20))
+val cheaper = byBob.edit(bob) { set(price, JsonContent.Value(20)) }
 ```
 
 **Intent:** a **nested** map where one peer removes a key and recreates it while another is still
@@ -247,7 +247,7 @@ internal fun sampleQuilterSetup() = runTest(
 
     val cfg = QuilterConfig(expectVirtualTime = true)
     val replicator = Quilter(
-        replica = ReplicaId(seam.selfId.value),
+        replica = freshReplicaId(seam.selfId),
         seam = seam,
         initial = GCounter.ZERO,
         stateSerializer = GCounter.serializer(),
@@ -265,6 +265,12 @@ internal fun sampleQuilterSetup() = runTest(
     assertEquals(1L, replicator.state.value.value)
 }
 ```
+
+Leave `replica` at its default, or pass `freshReplicaId(seam.selfId)`. `ReplicaId(seam.selfId.value)` is the trap: a peer
+can have the same id each time its app starts, and one that acts as a persona always does. If it comes back with nothing
+stored, its first writes carry the names of old ones, and the merge drops both or counts one, with no error. Pass a fixed id
+only if the state is stored and restored before the first write, or if peers look each other up by it, as
+`BoundedCounterTransferCoordinator` does.
 
 See [`crdt-quilter.md`](../../Writerside/topics/crdt-quilter.md) for `Quilter`'s wire protocol,
 late-joiner full-state sync, and [Scaling to many peers](#scaling-to-many-peers) below for the
@@ -342,7 +348,7 @@ A live room refuses raw payloads that match a reserved protocol prefix with `Res
 <!-- verbatim from kuilt-session/src/commonTest/kotlin/us/tractat/kuilt/session/StarQuilterConvergenceTest.kt#setReplicator -->
 ```kotlin
 private fun setReplicator(room: Room, scope: CoroutineScope, clock: MonotonicMillis, random: Random): Quilter<GSet<String>> = Quilter(
-    replica = ReplicaId(room.selfId.value),
+    replica = freshReplicaId(room.selfId),
     seam = room.channel("star-set"),
     initial = GSet.empty(),
     stateSerializer = GSet.serializer(String.serializer()),

@@ -8,7 +8,8 @@ and `:kuilt-crdt` (value types); `:kuilt-crdt` itself has no transport dependenc
 - **`Quilter<S>`** — runs any `Quilted<S>` CRDT live over a `Seam`. Collects
   `Seam.incoming`, merges inbound deltas, broadcasts outbound deltas on `apply()`.
   `state: StateFlow<S>` is always the current converged value. See `QuilterConfig`
-  for eviction, anti-entropy, and retry tuning.
+  for eviction, anti-entropy, and retry tuning. It writes under a new `ReplicaId` by
+  default (`freshReplicaId`), so a peer that restarts empty names no write twice.
 
 - **`QuiltMessage`** — sealed wire message hierarchy: `Delta`, `Ack`, `FullState`,
   `StateReply`, `Resend`, `Delivered`, `VectorDigest`, `FullStateRequest`.

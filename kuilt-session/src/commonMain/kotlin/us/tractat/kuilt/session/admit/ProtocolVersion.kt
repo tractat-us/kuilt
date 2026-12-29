@@ -423,13 +423,24 @@ import us.tractat.kuilt.identity.VersionRange
  * member reads the list and another does not, they stop sharing it. So [MIN_SUPPORTED] moves up to 29, and a v28 joiner is
  * refused with [RejectCode.ProtocolMismatch].
  *
+ * ## Version 30 — a relayed message is a byte string (#2747)
+ *
+ * Nothing in the handshake above changes. What changes are the two envelopes in which the servers of a `:kuilt-cluster` hand on what is
+ * for somebody else, a Raft message or a unicast: the message in it is a byte string, where it used to be a list of numbers.
+ *
+ * An older client joins a server's room, but neither reads what the other relays, so it would never get the log. So [MIN_SUPPORTED]
+ * moves up to 30, and a v29 joiner is refused with [RejectCode.ProtocolMismatch]. Between two servers there is no room and nothing
+ * checks this number, so the servers of a cluster upgrade together.
+ *
  * ## Version 32 — a room's heartbeats get through a gossip overlay (#4853)
  *
  * Nothing in the handshake above changes. What changes is a frame that goes to one member over a `GossipSeam` and starts like one of the
  * overlay's own, as a room's ping and pong do: it now has four bytes in front, and the far overlay takes them off.
  *
  * An older build hands such a frame to the app, bytes and all, and never answers the ping. And this one hears none of the older one's
- * pings. So in a quiet room each would lose the other after 75 s, and [MIN_SUPPORTED] moves up to 32.
+ * pings. So in a quiet room this one would lose the older after 75 s. The older one counts any frame as a sign of life, so it would
+ * lose this one only a minute or so after that. So [MIN_SUPPORTED] moves up to 32, and a v31 joiner is refused with
+ * [RejectCode.ProtocolMismatch].
  *
  * Every later change to what a joiner must send to be admitted, or must read to be admitted on the
  * terms its host meant, bumps this line again.

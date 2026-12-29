@@ -24,7 +24,6 @@ import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.crdt.Patch
 import us.tractat.kuilt.crdt.Rga
-import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.crdt.RgaId
 import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.identity.PersonaCache
@@ -32,6 +31,7 @@ import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.QuilterConfig
+import us.tractat.kuilt.quilter.freshReplicaId
 import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.raft.RaftConfig
 import us.tractat.kuilt.raft.RaftRole
@@ -44,6 +44,7 @@ import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.fabric.InMemoryRoomFabric
 import kotlin.random.Random
 import kotlin.test.assertEquals
+import kotlin.time.Clock
 import kotlin.time.Instant
 
 /**
@@ -85,9 +86,10 @@ internal fun sampleGameHostJoin() = runTest(StandardTestDispatcher(), timeout = 
             hostSeam,
             peerCount = 2,
             raftConfig = RaftConfig(expectVirtualTime = true),
-            // clock is required (no wall-clock default) and read only for heartbeat liveness,
-            // which this game leaves off. Production passes { Clock.System.now() }; a test never
-            // reads the real clock, so it passes a fixed or virtual instant.
+            // clock is the time of day, required with no default. Heartbeat liveness reads it, and so
+            // does presence, so that a restarted host replaces its old entry. Production passes
+            // { Clock.System.now() }; a test never reads the real clock, so it passes a fixed or virtual
+            // instant.
             clock = { Instant.fromEpochMilliseconds(0) },
             // Presence times eviction on a monotonic clock and draws its anti-entropy peer from a
             // random. Production leaves both defaults. Under runTest gameHost throws while either
@@ -103,6 +105,9 @@ internal fun sampleGameHostJoin() = runTest(StandardTestDispatcher(), timeout = 
             raftConfig = RaftConfig(expectVirtualTime = true),
             presenceClock = MonotonicMillis { testScheduler.currentTime },
             presenceRandom = Random(seed = 2),
+            presenceWallClock = object : Clock {
+                override fun now() = Instant.fromEpochMilliseconds(testScheduler.currentTime)
+            },
         )
     }
 
@@ -178,6 +183,9 @@ internal fun sampleGameHostQuorum() = runTest(StandardTestDispatcher(), timeout 
             raftConfig = RaftConfig(expectVirtualTime = true),
             presenceClock = MonotonicMillis { testScheduler.currentTime },
             presenceRandom = Random(seed = 2),
+            presenceWallClock = object : Clock {
+                override fun now() = Instant.fromEpochMilliseconds(testScheduler.currentTime)
+            },
         )
     }
 
@@ -437,7 +445,7 @@ internal fun sampleGameChat() = runTest(StandardTestDispatcher(), timeout = TEST
     // virtual time and a seeded random; production leaves both defaults.
     val chatSerializer = Rga.wireSerializer(serializer<String>())
     val aliceChat = Quilter(
-        replica = ReplicaId(seamAlice.selfId.value),
+        replica = freshReplicaId(seamAlice.selfId),
         seam = alice.appChannel("chat"),
         initial = Rga.empty(),
         stateSerializer = chatSerializer,
@@ -447,7 +455,7 @@ internal fun sampleGameChat() = runTest(StandardTestDispatcher(), timeout = TEST
         random = Random(seed = 1),
     )
     val bobChat = Quilter(
-        replica = ReplicaId(seamBob.selfId.value),
+        replica = freshReplicaId(seamBob.selfId),
         seam = bob.appChannel("chat"),
         initial = Rga.empty(),
         stateSerializer = chatSerializer,

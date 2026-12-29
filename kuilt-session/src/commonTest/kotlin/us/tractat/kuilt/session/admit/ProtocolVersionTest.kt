@@ -85,6 +85,8 @@ import kotlin.test.assertEquals
  *
  * v29 (#4750) changes how a list records what it threw away. An older member could join and lose every compacted list, so it is refused.
  *
+ * v30 (#2747) changes how the servers of a cluster hand on a message. An older client could join and never get the log, so it is refused.
+ *
  * v32 (#4853) changes how a room's heartbeats cross a gossip overlay. An older member could join and lose everybody in a quiet room, so it is refused.
  *
  * A version-less peer predates #1569 and stays locked out, as it has been since v2 (#1994).
