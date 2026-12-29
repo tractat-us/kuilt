@@ -150,13 +150,13 @@ class VoterCatchesUpFirstTest {
         assertEquals(setOf(a, b, c, d), awaitLeader().membership.value.voters)
     }
 
-    /** The entry that names the present voters is in a snapshot by now, and d has only what came before it. */
+    /** The entry that names the present voters is in a snapshot by now, and d has only what came before it, from the same leader. */
     @Test
     fun aNodeThatLacksTheSnapshotWithThePresentVotersIsBehind() = group {
         val voters = setOf(a, b, e)
+        val leader = lead(a)
         cutOff(d)
         change(ClusterConfig(voters, setOf(c, d)))
-        val leader = awaitLeader(among = voters)
         val through = leader.commitIndex.value
         leader.snapshots.value = Snapshot(through, byteArrayOf(1))
         awaitTrue("the leader has only the snapshot") { leader.compactionFloor.value == through }
