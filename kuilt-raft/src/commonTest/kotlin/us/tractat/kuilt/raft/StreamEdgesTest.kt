@@ -27,11 +27,15 @@ class StreamEdgesTest {
         val others = sim.nodeIds - leaderId
         sim.awaitCommit(1, within = 5.seconds)
         others.forEach { sim.network.setLinkPace(leaderId, it, 100 * KIB) }
+        val changes = mutableSetOf<Long>()
         var before = 0
         var after = 0
         sim.network.loses = { s ->
             if (s.from == leaderId && s.entries().isNotEmpty()) if (leader.role.value is RaftRole.Leader) before++ else after++
-            false
+            changes += s.entries().filter { it.config != null }.map { it.index }
+            // The entry that removes the leader is small, and the answer to it alone would make no room. So the one before is
+            // lost, and this one speaks for both.
+            (s.message as? RaftMessage.AppendEntriesResponse)?.let { it.matchIndex + 1 } in changes
         }
         val load = backgroundScope.launch {
             while (true) {
@@ -40,7 +44,7 @@ class StreamEdgesTest {
             }
         }
 
-        delay(1.seconds)   // four times what the links carry, so entries always wait
+        delay(300)   // four times what the links carry, so entries wait
         leader.changeMembership(ClusterConfig(voters = others.toSet()))
         delay(4.seconds)   // what is sent now waits for the 256 KiB that the link has taken
         load.cancel()
