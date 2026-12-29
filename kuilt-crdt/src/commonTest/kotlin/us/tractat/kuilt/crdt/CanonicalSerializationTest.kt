@@ -475,8 +475,7 @@ class CanonicalSerializationTest {
 
     /**
      * An [Rga] holding exactly one tombstoned element authored by [replica], inserted
-     * directly after [RgaId.HEAD] so no *other* insert names it as a predecessor —
-     * compaction's condition 4.
+     * directly after [RgaId.HEAD].
      */
     private fun tombstonedRga(replica: ReplicaId, value: String): Rga<String> {
         val (inserted, _) = Rga.empty<String>().insertAfter(replica, RgaId.HEAD, value)
@@ -500,11 +499,9 @@ class CanonicalSerializationTest {
      * Two sites are fixed and each is pinned by its own assertion below, because they are reached
      * by different callers and neither shadows the other:
      *
-     * - `RgaOpSerializer.positionsSerializer` — the **wire** path, via [Rga.wireSerializer].
-     *   Mutation-checked: reverting it to a plain `MapSerializer` fails the `Rga JSON`/`Rga CBOR`
-     *   assertions with the two `pos` entries transposed and every other byte identical, and
-     *   leaves the standalone-op assertion green.
-     * - the `@Serializable(with = CanonicalMapSerializer::class)` annotation on
+     * - `RgaOpSerializer` — the **wire** path, via [Rga.wireSerializer]. It writes the places with
+     *   [RgaPlacesSerializer], which sorts them.
+     * - the `@Serializable(with = RgaPlacesSerializer::class)` annotation on
      *   [RgaOp.Compact.positions] — the **compiler-generated** serializer, which is public API a
      *   consumer reaches through `RgaOp.Compact.serializer()` to ship one op on its own.
      *   Mutation-checked: dropping the annotation fails only the standalone-op assertion.
@@ -563,8 +560,7 @@ class CanonicalSerializationTest {
 
     /**
      * A [Fugue] holding exactly one tombstoned element authored by [replica]. Inserted into
-     * an empty sequence, so its tree parent is [FugueId.HEAD] and its `rightOrigin` is null —
-     * neither replica's id anchors the other, which is compaction's condition 4.
+     * an empty sequence, so its tree parent is [FugueId.HEAD] and its `rightOrigin` is null.
      */
     private fun tombstonedFugue(replica: ReplicaId, value: String): Fugue<String> {
         val (inserted, _) = Fugue.empty<String>().insertAt(replica, 0, value)
@@ -573,7 +569,7 @@ class CanonicalSerializationTest {
 
     /**
      * [Fugue] carries the same defect byte for byte — `FugueOp.Compact.positions` is a
-     * `Map<FugueId, FugueId>` built from a merge-ordered tombstone set and written by a plain
+     * `Map<FugueId, FuguePlace>` built from a merge-ordered tombstone set and written by a plain
      * `MapSerializer`. See [rgaCompactPositionsAreDeliveryOrderIndependent] for the full argument
      * and the two-site mutation matrix; mutation-checked the same way against `FugueOpSerializer`
      * and [FugueOp.Compact.positions]'s annotation.
@@ -633,26 +629,12 @@ class CanonicalSerializationTest {
     /**
      * Two replicas that each compacted **before** merging must serialize to identical bytes.
      *
-     * A second, independent mechanism from the one
-     * [fugueCompactPositionsAreDeliveryOrderIndependent] pins — that one canonicalises the map
-     * *within* one op, this is the ordering *between* ops. `Fugue.sortedOps` is
-     * `ops.sortedWith(compareBy { it.id })` and **every** [FugueOp.Compact] reports
-     * [FugueId.HEAD] as its id, so two `Compact` ops compare equal; `sortedWith` is stable, so
-     * their relative order falls back to the iteration order of `ops` — a `LinkedHashSet` in
-     * merge order. [Rga] has no such hole: `RgaSerializer.opComparator` keys on the op *type*
-     * before delegating `Compact`-vs-`Compact` to [compareCompactPositions].
-     *
-     * Reachable on the plain `piece` path with no adversary and no out-of-order delivery, and
-     * `FugueGcCoordinator.compactUntilStable` loops until `compact` returns null, so one replica
-     * mints several `Compact` ops per pass.
-     *
-     * Deliberately disjoint from the within-op probe: each map here holds a **single** entry, so
-     * a one-entry map has only one order and reverting the `positionsSerializer` fix cannot make
-     * this test fail. Conversely the within-op probe holds a single `Compact` op, so reverting
-     * this fix cannot make *it* fail. Neither can shadow the other.
+     * Two `Compact` ops would tie in `Fugue.sortedOps`, since every one of them reports [FugueId.HEAD] as its id, and
+     * then stand in the order they were merged in (#1978). So a log joins them into one, whose places
+     * [fugueCompactPositionsAreDeliveryOrderIndependent] pins (#4750).
      */
     @Test
-    fun fugueMultipleCompactOpsAreDeliveryOrderIndependent() {
+    fun fugueCompactedBeforeTheMergeIsDeliveryOrderIndependent() {
         val aliceCut = VersionVector.of(mapOf(a to 1L))
         val bobCut = VersionVector.of(mapOf(b to 1L))
         val (alice, _) = tombstonedFugue(a, "a1").compact(aliceCut, aliceCut, aliceCut)
@@ -667,14 +649,9 @@ class CanonicalSerializationTest {
         assertAll(
             {
                 assertEquals(
-                    2, aliceFirst.ops.filterIsInstance<FugueOp.Compact>().size,
-                    "the probe is vacuous unless the merged log holds two Compact ops: ${aliceFirst.ops}",
-                )
-            },
-            {
-                assertTrue(
-                    aliceFirst.ops.toList() != bobFirst.ops.toList(),
-                    "the probe is vacuous unless the two op-sets iterate in opposite orders",
+                    listOf(setOf(ReplicaId("A"), ReplicaId("B"))),
+                    aliceFirst.ops.filterIsInstance<FugueOp.Compact>().map { op -> op.positions.keys.map { it.replicaId }.toSet() },
+                    "a merged log holds one Compact op, with the places of both: ${aliceFirst.ops}",
                 )
             },
             { assertEquals(aliceFirst, bobFirst, "sanity: both replicas reached the same state") },
@@ -682,14 +659,14 @@ class CanonicalSerializationTest {
                 assertEquals(
                     json.encodeToString(ser, aliceFirst),
                     json.encodeToString(ser, bobFirst),
-                    "a Fugue holding two Compact ops must be delivery-order-independent",
+                    "a Fugue merged from two compacted ones must be delivery-order-independent",
                 )
             },
             {
                 assertEquals(
                     cbor.encodeToByteArray(ser, aliceFirst).toList(),
                     cbor.encodeToByteArray(ser, bobFirst).toList(),
-                    "a Fugue holding two Compact ops must be delivery-order-independent (CBOR)",
+                    "a Fugue merged from two compacted ones must be delivery-order-independent (CBOR)",
                 )
             },
         )

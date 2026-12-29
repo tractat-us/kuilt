@@ -339,7 +339,7 @@ change to Raft must also give every message a new tag, as #2160 did, and no fram
 - **A dump of every wire format is committed,** beside the ABI dumps: names, kinds, which fields are optional, enum values. Each type is marked as one that may
   grow or one that is fixed. A growing one may gain optional fields, a fixed one may not change, and both are compared with the dump at the floor's tag.
   Rig: a type that gains a required field.
-- **Three changes are carried through the rules on paper first:** a state sent in parts, a fix for #4750, and a new kind of Raft entry. The first shows that a sender
+- **Three changes are carried through the rules on paper first:** a state sent in parts, the fix of #4750, and a new kind of Raft entry. The first shows that a sender
   has to know what each peer reads. An optional number on `VectorDigest` can say so later, and absent it means the floor.
 
 **After the floor release, from its own jar:**
@@ -372,10 +372,11 @@ No test sees a rule of Raft that changed without a byte. That stays with review,
   @keddie ruled on 2026-12-28 to leave them out. All members of a room that use one of these run the same build. `usage.md` has to say so.
 - **`Quilter` and Raft without `needs`.** An older end could skip or drop, and never know that it is too old. A build that is out cannot learn it later. @keddie ruled it
   into the floor release on 2026-12-28.
-- **Two known faults under the floor.** Compacting a `Fugue` or an `Rga` can swap visible elements (#4750, [`list-compaction.md`](list-compaction.md)), and a key that is removed from a `JsonCrdt` and written again can
-  lose a write (#3126). Both fixes change what is written or how it merges, so the floor would keep the faults. @keddie ruled on 2026-12-28 that neither is covered until it is fixed.
-  `usage.md` has to say that all members of a room that use one of these three run one build.
-- **`ORMap` had the second fault and is in the floor now,** as neither its bytes nor its merge changed, and it asks for values that can safely start again
+- **A known fault under the floor.** A key that is removed from a `JsonCrdt` and written again can
+  lose a write (#3126). The fix changes what is written or how it merges, so the floor would keep the fault. @keddie ruled on 2026-12-28 that it is not covered until it is fixed.
+  `usage.md` has to say that all members of a room that use it run one build. The ruling named a second one, that compacting a list could swap visible elements (#4750). It
+  is fixed before the floor ([`list-compaction.md`](list-compaction.md)).
+- **`ORMap` had the fault of #3126 too and is in the floor now,** as neither its bytes nor its merge changed, and it asks for values that can safely start again
   ([`json-document.md`](json-document.md#ormap-keeps-only-values-that-can-safely-start-again)). A `GSet` is safe in it, and a register or an `LWWMap` is on the terms given there.
   An `ORMap` of `JsonNode`s compiles, but can lose a write, so it is outside the floor as `JsonCrdt` is. For a type that a consumer marks `Restartable`, the promise is the consumer's.
 - **A spare field in `LogEntry` for entries that an old node may ignore.** An old node could keep such an entry whole, but not act on it, and an entry that some nodes may ignore

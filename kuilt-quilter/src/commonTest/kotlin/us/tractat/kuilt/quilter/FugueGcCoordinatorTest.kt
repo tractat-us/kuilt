@@ -174,12 +174,12 @@ class FugueGcCoordinatorTest {
         assertEquals(0, sink.patches.size, "frontier-incomplete → GC refused (known-but-undelivered dot)")
     }
 
-    // ---- loop-until-stable: chain GC ----
+    // ---- chain GC ----
 
     @Test
-    fun loopsUntilStableForChainedTombstones() = runTest(UnconfinedTestDispatcher()) {
+    fun collectsAChainOfTombstonesInOnePass() = runTest(UnconfinedTestDispatcher()) {
         // Insert "a", "b" after "a" (b is tree-child of a), remove both.
-        // First pass GCs "b" (no surviving tree child of b), then second pass GCs "a".
+        // "a" goes although "b" hangs from it, so both go together.
         val (s0, opA) = Fugue.empty<String>().insertAt(alice, 0, "a")
         val (s1, opB) = s0.insertAt(alice, 1, "b")
         val (s2, _) = s1.removeAt(1)!!  // remove "b"
@@ -204,7 +204,7 @@ class FugueGcCoordinatorTest {
 
         val finalState = sink.stateFlow.value
         assertEquals(emptyList<String>(), finalState.toList())
-        assertTrue(sink.patches.size >= 1, "expected at least 1 compaction pass")
+        assertEquals(1, sink.patches.size, "one pass takes the whole chain")
     }
 
     // ---- compaction patch bridges correctly ----

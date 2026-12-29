@@ -24,10 +24,9 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.crdt.FugueGcCoordina
  *
  * ## Role
  *
- * The [Fugue] op-log grows without bound unless tombstones are periodically
- * garbage-collected, but a tombstoned `Insert(I, …)` cannot be purged while a
- * concurrent `Insert(J, parent=I)` minted by a different author may still exist
- * undelivered — purging `I` would leave `J`'s subtree unreachable. The sound
+ * The [Fugue] op-log keeps the value of every removed element unless tombstones are
+ * periodically garbage-collected. What is collected keeps its place, in a few bytes, so no
+ * visible element moves (#4750). A value goes once every live peer has had it: the
  * condition is **causal stability**, not a scalar watermark.
  *
  * [Quilter] publishes the two version-vector quantities the barrier needs:
@@ -87,8 +86,6 @@ public class FugueGcCoordinator<V>(
     /**
      * Runs [Fugue.compact] in a loop until it returns null. A callback that leaves [state]
      * unchanged fails the GC job rather than looping on the same compaction.
-     * Handles the two-pass chain-GC case: removing a tombstone may unblock a structural
-     * predecessor, making it eligible on the next pass.
      */
     private fun compactUntilStable(cut: CutFrontier, deliveredNow: VersionVector) {
         while (true) {

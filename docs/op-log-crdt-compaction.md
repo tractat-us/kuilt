@@ -50,7 +50,8 @@ A tombstoned `Insert(id)` is eligible to be dropped when ALL of:
 1. **Tombstoned** — a `Remove(id)` is in the log. Its `Insert` is held too: a `Remove` may arrive first, or name an `Insert` that never comes.
 2. **Causally stable** — `id.seq ≤ S[id.author]`.
 3. **Frontier-complete** — self has delivered every op below every known frontier (`delivered[x] ≥ F[x]` for all x). This rules out the existence of a concurrent `Insert(J, after=id)` anywhere in the system.
-4. **No surviving successor** — no live `Insert` has `after == id`. Dropping `id` while something points to it as its predecessor would orphan that successor.
+
+Others may stand after `id`. Its predecessor stays in the `Compact` record, so the order is still built from every element there ever was, and none that is left moves (#4750). Why the place has to stay, and what it costs, is in [`list-compaction.md`](architecture/list-compaction.md).
 
 The compacted ids are broadcast as a `RgaOp.Compact` delta so peers can trim their own logs. Compacted ids are re-emitted in `causalDots()` so the contiguous frontier does not develop holes after GC.
 
@@ -93,9 +94,8 @@ A `FugueOp.Insert(id, ...)` paired with a `FugueOp.Remove(id)` is a candidate on
 1. **Tombstoned** — `Remove(id)` is in the log. Its `Insert` is held too: a `Remove` may arrive first, or name an `Insert` that never comes.
 2. **Causally stable** — `id.seq ≤ S[id.replicaId]`.
 3. **Frontier-complete** — `delivered[x] ≥ F[x]` for all authors `x`. (Same as `Rga`: rules out a concurrent `Insert` anywhere in the system that references this node as its tree parent.)
-4. **No surviving tree anchor** — no live `Insert` has `parent == id` OR `rightOrigin == id`. Dropping a node while another node still references it as its tree parent would orphan that subtree; dropping a node that is still a `rightOrigin` would change the sibling-ordering comparator result for the right children of that parent, breaking non-interleaving.
 
-The `parent` field plays the same structural role in Fugue that `after` plays in Rga: it is the positional anchor. `rightOrigin` is a secondary anchor — it determines the ordering of concurrent right-children inserted at the same parent. Both must be guarded: `liveAnchors = { op.parent | op ∈ liveInserts } ∪ { op.rightOrigin | op ∈ liveInserts, op.rightOrigin ≠ null }`. When a node is GC'd, any surviving child whose parent is the compacted node needs to be re-rooted to the nearest surviving ancestor. `Rga` handles this with a `compactPositions` map; `Fugue.compact()` uses the same: a `Compact` op carrying `positions: Map<FugueId, FugueId>` (each compacted id mapped to its parent at GC time) so that `buildTree` can chain-walk to the nearest surviving ancestor.
+The `parent` field plays the same structural role in Fugue that `after` plays in Rga: it is the positional anchor. The side and the `rightOrigin` place an element among its siblings. So a `Compact` op carries `positions: Map<FugueId, FuguePlace>`, a place being all three, and `buildTree` builds from the inserts and the places alike. Other elements may still hang from the one that goes (#4750, [`list-compaction.md`](architecture/list-compaction.md)).
 
 ### `causalDots()` shape
 
@@ -116,7 +116,7 @@ The `Remove` exclusion matters for the same reason as in `Rga`: a `Remove(id)` r
 
 ### Broadcast mechanism
 
-A `FugueOp.Compact` op (analogous to `RgaOp.Compact`) carries the compacted positions map. It is retained in the log after application (GC keeps the Compact, drops the Insert + Remove). Peers that receive it apply it via `piece` or `apply`. A late-joining peer receives a `FullState` that already reflects the compaction; they cannot re-introduce the dropped ops.
+A `FugueOp.Compact` op (analogous to `RgaOp.Compact`) carries the places of the compacted elements. A log keeps one, and joins every new one to it. It is retained in the log after application (GC keeps the Compact, drops the Insert + Remove). Peers that receive it apply it via `piece` or `apply`. A late-joining peer receives a `FullState` that already reflects the compaction; they cannot re-introduce the dropped ops.
 
 ---
 

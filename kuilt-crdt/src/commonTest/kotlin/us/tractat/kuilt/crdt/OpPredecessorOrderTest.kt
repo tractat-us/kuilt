@@ -4,6 +4,7 @@ package us.tractat.kuilt.crdt
 
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.cbor.Cbor
+import kotlinx.serialization.json.Json
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -40,13 +41,14 @@ class OpPredecessorOrderTest {
         val old = FugueId(1, a, 1)
         val new = FugueId(2, b, 1)
         fun insert(id: FugueId, parent: FugueId) = FugueOp.Insert(id, "v", parent, FugueSide.Right, rightOrigin = null)
+        fun under(parent: FugueId) = FuguePlace(parent, FugueSide.Right, rightOrigin = null)
         assertAll(
             { assertRefused("later") { insert(old, parent = new) } },
             { assertRefused("itself") { insert(old, parent = old) } },
-            { assertRefused("each other") { FugueOp.Compact(mapOf(old to new, new to old)) } },
-            { assertRefused("itself") { FugueOp.Compact(mapOf(old to old)) } },
+            { assertRefused("each other") { FugueOp.Compact(mapOf(old to under(new), new to under(old))) } },
+            { assertRefused("itself") { FugueOp.Compact(mapOf(old to under(old))) } },
             { assertEquals(new, insert(new, parent = old).id, "an older one is fine") },
-            { assertEquals(2, FugueOp.Compact(mapOf(old to FugueId.HEAD, new to old)).positions.size, "so are older ones") },
+            { assertEquals(2, FugueOp.Compact(mapOf(old to under(FugueId.HEAD), new to under(old))).positions.size, "so are older ones") },
         )
     }
 
@@ -59,7 +61,8 @@ class OpPredecessorOrderTest {
             { assertRefused("rga insert") { Cbor.decodeFromByteArray(rga, RGA_INSERT.hexToByteArray()) } },
             { assertRefused("rga compact") { Cbor.decodeFromByteArray(rga, RGA_COMPACT.hexToByteArray()) } },
             { assertRefused("fugue insert") { Cbor.decodeFromByteArray(fugue, FUGUE_INSERT.hexToByteArray()) } },
-            { assertRefused("fugue compact") { Cbor.decodeFromByteArray(fugue, FUGUE_COMPACT.hexToByteArray()) } },
+            { assertRefused("rga compact, packed") { Json.decodeFromString(Rga.opSerializer(String.serializer()), PACKED_RGA) } },
+            { assertRefused("fugue compact, packed") { Json.decodeFromString(Fugue.opSerializer(String.serializer()), PACKED_FUGUE) } },
             { assertEquals(listOf("v"), Cbor.decodeFromByteArray(rga, RGA_GOOD_INSERT.hexToByteArray()).toList(), "rga control") },
             { assertEquals(listOf("v"), Cbor.decodeFromByteArray(fugue, FUGUE_GOOD_INSERT.hexToByteArray()).toList(), "fugue control") },
         )
@@ -97,10 +100,10 @@ class OpPredecessorOrderTest {
         const val RGA_GOOD_INSERT =
             "bf636f70739fbf617400626964bf676c616d706f727402697265706c696361496461626373657101ff617661766161bf676c" +
                 "616d706f727401697265706c696361496461616373657101ffffff6e636f6d70616374656442656c6f77bfffff"
-        const val FUGUE_COMPACT =
-            "bf636f70739fbf61740263706f73bfbf676c616d706f727401697265706c696361496461616373657101ffbf676c616d706f" +
-                "727402697265706c696361496461626373657101ffbf676c616d706f727402697265706c69636149646162637365" +
-                "7101ffbf676c616d706f727401697265706c696361496461616373657101ffffffffff"
+
+        /** `(1, a)` hangs from `(2, b)`: its Lamport time less that of its predecessor is -1. */
+        const val PACKED_RGA = """{"t":3,"pl":{"by":["a","b"],"at":[1, 1, 1, 1, 3, -1, 1, 0]}}"""
+        const val PACKED_FUGUE = """{"t":3,"pl":{"by":["a","b"],"at":[1, 1, 1, 3, 3, -1, 1, 0, 0]}}"""
         const val FUGUE_INSERT =
             "bf636f70739fbf617400626964bf676c616d706f727401697265706c696361496461616373657101ff617661766170bf676c" +
                 "616d706f727402697265706c696361496461626373657101ff6173655269676874ffffff"

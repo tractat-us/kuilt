@@ -24,7 +24,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 
 /**
- * [BoundedCbor] refuses a false length before the decoder underneath sees a byte, and changes nothing else.
+ * [BoundedCbor] refuses a false length, and text that is not UTF-8, before the decoder underneath sees a byte. It changes nothing else.
  *
  * The refusals are asserted through [DecoderCalls], which counts the decoder's calls. A truncated frame makes the plain
  * format throw too, and with a list claiming two billion items it may not get to throw at all.
@@ -92,6 +92,63 @@ class BoundedCborTest {
         { assertRefused("9c") }, // a reserved length encoding
         { assertRefused("5f6161ff") }, // a text chunk in a byte string
     )
+
+    @Test
+    fun refusesTextThatIsNotUtf8() = assertAll(
+        { assertRefused("63eda080") }, // half a surrogate pair
+        { assertRefused("63edbfbf") }, // the other half
+        { assertRefused("66eda081edb080") }, // both halves, each for itself
+        { assertRefused("61c3") }, // cut after the first of two bytes
+        { assertRefused("62e282") }, // of three
+        { assertRefused("63f09f98") }, // of four
+        { assertRefused("62c328") }, // the second byte is of something else
+        { assertRefused("63e28228") }, // the third is
+        { assertRefused("64f09f9828") }, // the fourth is
+        { assertRefused("62c0af") }, // a slash in two bytes
+        { assertRefused("62c1bf") },
+        { assertRefused("63e09fbf") }, // two bytes' worth in three
+        { assertRefused("64f08fbfbf") }, // three bytes' worth in four
+        { assertRefused("64f4908080") }, // U+110000
+        { assertRefused("64f5808080") },
+        { assertRefused("6180") }, // nothing before it to go on from
+        { assertRefused("61ff") },
+        { assertRefused("a1" + "61ff" + "01") }, // a map's key
+        { assertRefused("82" + "61c3" + "61a9") }, // a character over two texts
+        { assertRefused("7f" + "61c3" + "61a9" + "ff") }, // and over two chunks of one
+        { assertRefused("c1" + "61ff") }, // under a tag
+    )
+
+    @Test
+    fun handsOverEveryCharacterThatThereIs() {
+        val characters = (0..0x10FFFF).filter { it !in 0xD800..0xDFFF }
+        val text = buildString {
+            for (each in characters) {
+                if (each < 0x10000) append(each.toChar())
+                else append((0xD800 + (each - 0x10000 shr 10)).toChar()).append((0xDC00 + (each - 0x10000 and 0x3FF)).toChar())
+            }
+        }
+        val wire = Cbor.encodeToByteArray(String.serializer(), text)
+        assertEquals(text, BoundedCbor(Cbor).decodeFromByteArray(String.serializer(), wire))
+    }
+
+    @Test
+    fun handsOverTextInChunksAndBytesThatAreNoText() = assertAll(
+        { assertReaches("7f" + "62c3a9" + "60" + "6161" + "ff") },
+        { assertReaches("43eda080") },
+        { assertReaches("5f" + "41ff" + "ff") },
+    )
+
+    /** Each target writes something of its own for half a surrogate pair. A peer has to be able to read it. */
+    @Test
+    fun everyTextThatIsWrittenCanBeRead() {
+        val format = BoundedCbor(Cbor)
+        val half = listOf("\uD800", "\uDC00", "a\uD83D", "\uD83Da", "\uDE00\uD83D", "\uD83D\uD83D\uDE00", "\uD800\u00e9")
+        for (text in half) {
+            val read = format.decodeFromByteArray(String.serializer(), format.encodeToByteArray(String.serializer(), text))
+            // What is written for the half that is missing differs by target. What stands around it does not.
+            assertEquals(text.filter { !it.isSurrogate() }, read.filter { it == 'a' || it == '\u00e9' })
+        }
+    }
 
     @Test
     fun handsOverWhatIsWhole() = assertAll(

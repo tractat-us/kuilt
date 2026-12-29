@@ -413,6 +413,16 @@ import us.tractat.kuilt.identity.VersionRange
  * An older build reads none of the new messages, and this one reads none of the old, so two such members would share a room
  * and never share data. So [MIN_SUPPORTED] moves up to 28, and a v27 joiner is refused with [RejectCode.ProtocolMismatch].
  *
+ * ## Version 29 — a list keeps the place of what it threw away (#4750)
+ *
+ * Nothing in the handshake above changes. What changes is the record in which a `Fugue` or an `Rga` names the elements that it
+ * compacted: each keeps its whole place, in a packed form. The arrays of a `JsonCrdt` are such lists. The rules are
+ * `docs/architecture/list-compaction.md`.
+ *
+ * An older build cannot read a list that this one compacted, and this one refuses a `Fugue` that an older one compacted. Where one
+ * member reads the list and another does not, they stop sharing it. So [MIN_SUPPORTED] moves up to 29, and a v28 joiner is
+ * refused with [RejectCode.ProtocolMismatch].
+ *
  * Every later change to what a joiner must send to be admitted, or must read to be admitted on the
  * terms its host meant, bumps this line again.
  *
@@ -424,10 +434,10 @@ import us.tractat.kuilt.identity.VersionRange
  */
 public object ProtocolVersion {
     /** The newest version this build speaks. It goes up with each wire change. */
-    public const val CURRENT: Int = 28
+    public const val CURRENT: Int = 29
 
     /** The oldest version this build speaks. Raising it turns older builds away. */
-    public const val MIN_SUPPORTED: Int = 28
+    public const val MIN_SUPPORTED: Int = 29
 
     /**
      * The versions this build speaks, from [MIN_SUPPORTED] to [CURRENT]. A joiner states it in its Hello,
