@@ -985,8 +985,8 @@ public abstract interface class us/tractat/kuilt/core/fabric/ConnectionSource {
 }
 
 public final class us/tractat/kuilt/core/fabric/FabricMeshKt {
-	public static final fun fabricMesh-QPSjTlU (Ljava/lang/String;Lkotlinx/coroutines/flow/StateFlow;Lus/tractat/kuilt/core/EmptyRoster;Lkotlin/coroutines/CoroutineContext;Lkotlin/random/Random;Lus/tractat/kuilt/core/DeliveryPolicy;Lus/tractat/kuilt/core/fabric/LinkAdmission;Lus/tractat/kuilt/core/fabric/MeshLimits;Lkotlin/jvm/functions/Function1;)Lus/tractat/kuilt/core/fabric/Mesh;
-	public static synthetic fun fabricMesh-QPSjTlU$default (Ljava/lang/String;Lkotlinx/coroutines/flow/StateFlow;Lus/tractat/kuilt/core/EmptyRoster;Lkotlin/coroutines/CoroutineContext;Lkotlin/random/Random;Lus/tractat/kuilt/core/DeliveryPolicy;Lus/tractat/kuilt/core/fabric/LinkAdmission;Lus/tractat/kuilt/core/fabric/MeshLimits;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lus/tractat/kuilt/core/fabric/Mesh;
+	public static final fun fabricMesh-IYU3aU4 (Ljava/lang/String;Lkotlinx/coroutines/flow/StateFlow;Lus/tractat/kuilt/core/EmptyRoster;Lkotlin/coroutines/CoroutineContext;Lkotlin/random/Random;Lus/tractat/kuilt/core/DeliveryPolicy;Lus/tractat/kuilt/core/fabric/LinkAdmission;Lus/tractat/kuilt/core/fabric/MeshLimits;Ljava/lang/Integer;Lkotlin/jvm/functions/Function1;)Lus/tractat/kuilt/core/fabric/Mesh;
+	public static synthetic fun fabricMesh-IYU3aU4$default (Ljava/lang/String;Lkotlinx/coroutines/flow/StateFlow;Lus/tractat/kuilt/core/EmptyRoster;Lkotlin/coroutines/CoroutineContext;Lkotlin/random/Random;Lus/tractat/kuilt/core/DeliveryPolicy;Lus/tractat/kuilt/core/fabric/LinkAdmission;Lus/tractat/kuilt/core/fabric/MeshLimits;Ljava/lang/Integer;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lus/tractat/kuilt/core/fabric/Mesh;
 }
 
 public final class us/tractat/kuilt/core/fabric/FabricStanding {

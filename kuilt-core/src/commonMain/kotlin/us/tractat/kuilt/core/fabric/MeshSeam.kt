@@ -447,9 +447,10 @@ internal fun buildFabricMesh(
     policy: DeliveryPolicy,
     admission: LinkAdmission,
     limits: MeshLimits,
+    largestFrame: Int?,
     onEvent: (MeshEvent) -> Unit,
     time: TimeSource = linkTimeOf(dispatcher),
-): Mesh = MeshSeam(selfId, dispatcher, random, policy, admission, whenEmpty, fabric, limits, onEvent, time).also { it.followFabric() }
+): Mesh = MeshSeam(selfId, dispatcher, random, policy, admission, whenEmpty, fabric, limits, onEvent, time, largestFrame).also { it.followFabric() }
 
 @OptIn(CoreInternalApi::class)
 private fun linkTimeOf(dispatcher: CoroutineContext): TimeSource = dispatcher[LinkTime]?.source ?: TimeSource.Monotonic
@@ -565,6 +566,8 @@ private class MeshSeam(
     private val limits: MeshLimits,
     private val onEvent: (MeshEvent) -> Unit,
     time: TimeSource,
+    /** The largest frame that a link of the fabric carries, for a [fabricMesh] that has none yet. */
+    private val largestFrame: Int? = null,
 ) : Mesh {
     private val settings =
         LinkSettings(offers = MESH_FEATURES, needs = MESH_FEATURES, stallBound = limits.stallBound, pathBound = limits.pathBound).withTime(time)
@@ -675,8 +678,8 @@ private class MeshSeam(
      *
      * Links that cannot name a ceiling are skipped rather than collapsing the answer to `null`:
      * `null` means "unknown", so a mesh of one bounded and one unknown link is still bounded by
-     * what it does know. An empty (or wholly unknown) link set reports `null` — there is nothing to
-     * be bounded by yet, and a mesh's link set grows.
+     * what it does know. With no links, or only such ones, it is what the fabric said of its links
+     * ([largestFrame]), or `null` where it said nothing.
      *
      * So this value **tightens over a mesh's life**: a hub with no links yet, or a peer-mesh still
      * `Weaving`, reports "unknown", and the number appears — and may shrink again — as links
@@ -690,7 +693,7 @@ private class MeshSeam(
      */
     override val maxPayloadBytes: Int?
         get() = lock.withLock {
-            links.values.mapNotNull { it.conn.traits.sends.bytesOrNull }.minOrNull()
+            (links.values.mapNotNull { it.conn.traits.sends.bytesOrNull }.minOrNull() ?: largestFrame)
                 ?.let { (it - MeshWire.TYPE_BYTES).coerceAtLeast(0) }
         }
 
