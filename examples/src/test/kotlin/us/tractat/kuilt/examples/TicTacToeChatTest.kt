@@ -21,7 +21,6 @@ import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.crdt.Patch
 import us.tractat.kuilt.crdt.Rga
-import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.crdt.RgaId
 import us.tractat.kuilt.game.TurnEvent
 import us.tractat.kuilt.game.TurnSequencer
@@ -130,20 +129,18 @@ class TicTacToeChatTest {
             // Chat rides appChannel("chat") on the same fabric — no second connection needed.
             val virtualTime = MonotonicMillis { testScheduler.currentTime }
             val aliceChat = Quilter(
-                replica = ReplicaId(seamAlice.selfId.value),
                 seam = aliceSession.appChannel("chat"),
                 initial = Rga.empty(),
-                stateSerializer = chatSerializer,
+                valueSerializer = chatSerializer,
                 scope = backgroundScope,
                 config = chatCfg,
                 clock = virtualTime,
                 random = Random(seed = 1),
             )
             val bobChat = Quilter(
-                replica = ReplicaId(seamBob.selfId.value),
                 seam = bobSession.appChannel("chat"),
                 initial = Rga.empty(),
-                stateSerializer = chatSerializer,
+                valueSerializer = chatSerializer,
                 scope = backgroundScope,
                 config = chatCfg,
                 clock = virtualTime,

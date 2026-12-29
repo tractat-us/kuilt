@@ -2,12 +2,18 @@
 
 package us.tractat.kuilt.cluster
 
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.cbor.Cbor
+import kotlinx.serialization.decodeFromByteArray
+import kotlinx.serialization.encodeToByteArray
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
 
 /**
  * The committed bytes of what the servers of a cluster send each other (#2557): a relayed Raft
@@ -27,7 +33,7 @@ import kotlin.test.assertEquals
  */
 class ClusterWireGoldenVectorTest {
 
-    /** Both sides of the range CBOR writes in one byte. These codecs write a `ByteArray` as a list of numbers (#2747). */
+    /** Both sides of the range that CBOR writes in one byte. A list of numbers and a byte string differ most outside it. */
     private val payload = byteArrayOf(0x00, 0x17, 0x18, 0x7F, 0x80.toByte(), 0xFF.toByte())
 
     @Test
@@ -53,6 +59,45 @@ class ClusterWireGoldenVectorTest {
     }
 
     /**
+     * Before #2747 both envelopes wrote their bytes as a list of numbers. Every frame has such bytes, even if there are none in it, so
+     * none is read by halves: each build refuses all of the other's.
+     */
+    @Test
+    fun aBuildFromBeforeByteStringsAndThisOneRefuseEachOther() {
+        assertAll(
+            { assertTrue(payload.any { it in -24..23 } && payload.any { it !in -24..23 }, "rig: crosses the short range") },
+            { assertContentEquals(payload, listOfNumbers.decodeFromByteArray<RaftRelay>(OLD_RAFT_RELAY.hexToByteArray()).bytes, "rig") },
+            {
+                val old = listOfNumbers.decodeFromByteArray<RoutingEnvelope>(OLD_ROUTING_ENVELOPE.hexToByteArray())
+                assertContentEquals(payload, old.payload, "rig")
+            },
+            { assertRefused("the old relay") { RaftRelay.decode(OLD_RAFT_RELAY.hexToByteArray()) } },
+            { assertRefused("the old envelope") { RoutingEnvelope.decode(OLD_ROUTING_ENVELOPE.hexToByteArray()) } },
+            { assertRefused("the new relay") { listOfNumbers.decodeFromByteArray<RaftRelay>(RAFT_RELAY.hexToByteArray()) } },
+            { assertRefused("the new envelope") { listOfNumbers.decodeFromByteArray<RoutingEnvelope>(ROUTING_ENVELOPE.hexToByteArray()) } },
+        )
+    }
+
+    @Test
+    fun anEnvelopeWithNoBytesInItIsRefusedAcrossThatChangeToo() {
+        val relay = RaftRelay(NodeId("server-a"), NodeId("player-1"), ByteArray(0))
+        val envelope = RoutingEnvelope(PeerId("player-1"), ByteArray(0))
+        assertAll(
+            { assertRefused("the old relay") { RaftRelay.decode(listOfNumbers.encodeToByteArray(relay)) } },
+            { assertRefused("the old envelope") { RoutingEnvelope.decode(listOfNumbers.encodeToByteArray(envelope)) } },
+            { assertRefused("the new relay") { listOfNumbers.decodeFromByteArray<RaftRelay>(RaftRelay.encode(relay)) } },
+            { assertRefused("the new envelope") { listOfNumbers.decodeFromByteArray<RoutingEnvelope>(RoutingEnvelope.encode(envelope)) } },
+        )
+    }
+
+    private fun assertRefused(what: String, read: () -> Any) {
+        assertFailsWith<SerializationException>(what) { read() }
+    }
+
+    /** The codec of both envelopes before #2747. */
+    private val listOfNumbers = Cbor { ignoreUnknownKeys = true }
+
+    /**
      * A roster is written in the set's own order, so two equal ones can differ on the wire. A
      * receiver reads either as the same roster.
      */
@@ -73,11 +118,15 @@ class ClusterWireGoldenVectorTest {
     private companion object {
         // wire vectors: the frames of a cluster
         const val RAFT_RELAY =
-            "bf666f726967696e687365727665722d61646465737468706c617965722d316562797465739f00171818187f387f20ffff"
-        const val ROUTING_ENVELOPE = "bf69726563697069656e7468706c617965722d31677061796c6f61649f00171818187f387f20ffff"
+            "bf666f726967696e687365727665722d61646465737468706c617965722d31656279746573460017187f80ffff"
+        const val ROUTING_ENVELOPE = "bf69726563697069656e7468706c617965722d31677061796c6f6164460017187f80ffff"
         const val ROSTER = "9f68706c617965722d3268706c617965722d31ff"
         const val ROSTER_OTHER_ORDER = "9f68706c617965722d3168706c617965722d32ff"
         // end of wire vectors
+        // not wire vectors: from before the floor
+        const val OLD_RAFT_RELAY =
+            "bf666f726967696e687365727665722d61646465737468706c617965722d316562797465739f00171818187f387f20ffff"
+        const val OLD_ROUTING_ENVELOPE = "bf69726563697069656e7468706c617965722d31677061796c6f61649f00171818187f387f20ffff"
         const val EMPTY_ROSTER = "9fff"
     }
 }

@@ -60,7 +60,18 @@ internal class RaftRelay(
     override fun toString(): String = "RaftRelay(origin=$origin, dest=$dest, bytes=${bytes.size}B)"
 
     internal companion object {
-        private val cbor = BoundedCbor(Cbor { ignoreUnknownKeys = true })
+        /**
+         * `alwaysUseByteString`, or [bytes] would be written as a list of numbers, where every byte outside `-24..23` costs two. The
+         * envelope would then grow with what it carries, and no flat [RELAY_HEADER_BUDGET] could cover it (#2747).
+         *
+         * A build from before that reads none of these frames, and this one reads none of its.
+         */
+        internal val cbor = BoundedCbor(
+            Cbor {
+                ignoreUnknownKeys = true
+                alwaysUseByteString = true
+            },
+        )
 
         fun encode(relay: RaftRelay): ByteArray = cbor.encodeToByteArray(relay)
 

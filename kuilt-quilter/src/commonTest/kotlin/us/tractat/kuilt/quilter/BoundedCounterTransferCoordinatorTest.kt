@@ -25,6 +25,7 @@ import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
@@ -66,6 +67,16 @@ private fun wireCoordinator(
 }
 
 class BoundedCounterTransferCoordinatorTest {
+
+    /** Peers find each other's quota by peer id, so a coordinator under a `Quilter`'s default id would borrow for nobody. */
+    @Test
+    fun refusesAReplicaIdThatIsNotThePeersOwn() = runTest(UnconfinedTestDispatcher()) {
+        val seam = InMemoryLoom().host(Pattern("coord-id"))
+        val failure = assertFailsWith<IllegalArgumentException> {
+            wireCoordinator(seam, freshReplicaId(seam.selfId), BoundedCounter.ZERO, BoundedCounterTransferConfig(), backgroundScope)
+        }
+        assertTrue(seam.selfId.value in failure.message.orEmpty(), failure.message)
+    }
 
     // ---- 2-replica deterministic path ----
 
