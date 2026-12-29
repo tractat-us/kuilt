@@ -73,7 +73,7 @@ class BoundedCounterTransferCoordinatorTest {
     fun refusesAReplicaIdThatIsNotThePeersOwn() = runTest(UnconfinedTestDispatcher()) {
         val seam = InMemoryLoom().host(Pattern("coord-id"))
         val failure = assertFailsWith<IllegalArgumentException> {
-            wireCoordinator(seam, freshReplicaId(seam.selfId), BoundedCounter.ZERO, backgroundScope, BoundedCounterTransferConfig())
+            wireCoordinator(seam, freshReplicaId(seam.selfId), BoundedCounter.ZERO, BoundedCounterTransferConfig(), backgroundScope)
         }
         assertTrue(seam.selfId.value in failure.message.orEmpty(), failure.message)
     }
