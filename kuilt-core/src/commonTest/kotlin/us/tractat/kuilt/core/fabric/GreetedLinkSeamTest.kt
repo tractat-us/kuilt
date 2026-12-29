@@ -330,7 +330,7 @@ class GreetedLinkSeamTest {
     private suspend fun TestScope.letGo(body: suspend TestScope.(Seam, Connection) -> Unit): Pair<String?, LinkLoss?> {
         val (near, far) = steppedConnectionPair(64 * 1024)
         val wire = Wire(near, cutWith = null)
-        val greeted = async { greetedSeam(wire, PeerId("ann"), PACES, StandardTestDispatcher(testScheduler)) }
+        val greeted = async { greetedSeam(wire, PeerId("ann"), onTestTime(PACES), StandardTestDispatcher(testScheduler)) }
         listOf("6b75696c0100010003626f62", "110001000001000000").forEach { far.send(it.hexToByteArray()) }
         val seam = greeted.await()
         body(seam, far)
@@ -369,10 +369,13 @@ class GreetedLinkSeamTest {
             val a = Wire(near, cutWith)
             far = b
             val dispatcher = StandardTestDispatcher(testScheduler)
-            val ann = async { greetedSeam(a, PeerId("ann"), left, dispatcher) }
-            val bob = async { greetedSeam(b, PeerId("bob"), right, dispatcher) }
+            val ann = async { greetedSeam(a, PeerId("ann"), onTestTime(left), dispatcher) }
+            val bob = async { greetedSeam(b, PeerId("bob"), onTestTime(right), dispatcher) }
             val both = listOf(ann.await(), bob.await())
             body(both[0], both[1])
             both.forEach { it.close() }
         }
+
+    /** [settings] that read the test's clock. On the machine's, a pause of 100 ms on a busy runner makes a report due early. */
+    private fun TestScope.onTestTime(settings: LinkSettings): LinkSettings = settings.withTime(testScheduler.timeSource)
 }
