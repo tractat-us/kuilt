@@ -296,14 +296,17 @@ class DocumentSerializerTest {
 
     // ---- Other formats ----
 
+    /** What the last build before this wrote: an empty document, and one with a text and a list in an object. */
     @Test
     fun anOldJsonCrdtIsRefusedByName() {
-        val old = JsonCrdt.empty(ann).let { it.piece(it.set("poll", JsonNode.Leaf(MVRegister.empty<JsonValue>().let { r -> r.piece(r.set(ann, JsonValue.Str("x"))) }))) }
-        val bytes = Cbor.encodeToByteArray(JsonCrdt.serializer(), old)
         val lenient = Cbor { ignoreUnknownKeys = true }
         assertAll(
-            { assertTrue("JsonCrdt in the format before" in refusal(bytes), refusal(bytes)) },
-            { assertTrue("JsonCrdt in the format before" in assertFailsWith<IllegalArgumentException> { lenient.decodeFromByteArray(DocumentSerializer, bytes) }.message.orEmpty()) },
+            *listOf(OLD_EMPTY, OLD).map(String::hexToByteArray).flatMap { bytes ->
+                listOf(
+                    { assertTrue("JsonCrdt in the format before" in refusal(bytes), refusal(bytes)) },
+                    { assertTrue("JsonCrdt in the format before" in assertFailsWith<IllegalArgumentException> { lenient.decodeFromByteArray(DocumentSerializer, bytes) }.message.orEmpty()) },
+                )
+            }.toTypedArray(),
         )
     }
 
@@ -453,6 +456,19 @@ class DocumentSerializerTest {
 
     private companion object {
         // not wire vectors: a document is outside the floor until a release has it (#3126)
+        const val OLD_EMPTY = "bf6663617573616cbf6573746f7265bfff67636f6e74657874bf627676bfff65636c6f75649fffffffff"
+        const val OLD =
+            "bf6663617573616cbf6573746f7265bf646e616d65bfbf677265706c69636163616e6e6373657102ffbf617402616cbf6663" +
+                "617573616cbf6573746f7265bfbf677265706c69636163616e6e6373657101ff9f63737472bf6576616c75656644696e6e65" +
+                "72ffffff67636f6e74657874bf627676bf63616e6e01ff65636c6f75649fffffffffffff64706f6c6cbfbf677265706c6963" +
+                "6163616e6e6373657101ffbf617400616fbf6663617573616cbf6573746f7265bf65766f746573bfbf677265706c69636163" +
+                "616e6e6373657101ffbf6174016161bf636f70739fbf617400626964bf676c616d706f727401697265706c69636149646361" +
+                "6e6e6373657101ff6176bf617402616cbf6663617573616cbf6573746f7265bfbf677265706c69636163616e6e6373657101" +
+                "ff9f63737472bf6576616c7565645061726bffffff67636f6e74657874bf627676bf63616e6e01ff65636c6f75649fffffff" +
+                "ffff6161bf676c616d706f72743b7fffffffffffffff697265706c6963614964606373657100ffffff6e636f6d7061637465" +
+                "6442656c6f77bfffffffffff67636f6e74657874bf627676bf63616e6e01ff65636c6f75649fffffffffffffff67636f6e74" +
+                "657874bf627676bf63616e6e02ff65636c6f75649fffffffff"
+
         const val NUMBERS =
             "bf6166016262799f63416e6eff616e9f0900010009000908000101000127010000041b002000000000000000010100000101" +
                 "0000051b4340000000000001000101000001010000043b001fffffffffffff000101000001010000053b3cbffffffffffffe" +

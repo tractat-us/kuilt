@@ -138,30 +138,13 @@ fixed us.tractat.kuilt.crdt.HyperLogLog = fields
   registers: list<Byte>
   sparseIndex: Int (optional)
 
-// JsonCrdt is outside the floor until it is replaced (#3126).
-outside us.tractat.kuilt.crdt.JsonCrdtSerializer = fields
-  causal: us.tractat.kuilt.crdt.Causal{store: map<String, map<us.tractat.kuilt.crdt.Dot, us.tractat.kuilt.crdt.JsonNode{t: Int, o: us.tractat.kuilt.crdt.JsonNode.Data{} (optional), a: us.tractat.kuilt.crdt.JsonNode.Data{} (optional), l: us.tractat.kuilt.crdt.JsonNode.Data{} (optional)}>>, context: DotContext{vv: map<us.tractat.kuilt.crdt.ReplicaId, Long>, cloud: list<us.tractat.kuilt.crdt.Dot>}}
-
-// JsonCrdt is outside the floor until it is replaced (#3126).
-outside us.tractat.kuilt.crdt.JsonNodeSerializer = fields
-  t: Int
-  o: us.tractat.kuilt.crdt.JsonNode.Data{} (optional)
-  a: us.tractat.kuilt.crdt.JsonNode.Data{} (optional)
-  l: us.tractat.kuilt.crdt.JsonNode.Data{} (optional)
-
-// JsonCrdt is outside the floor until it is replaced (#3126).
-outside us.tractat.kuilt.crdt.JsonValue = one of
-  bool = fields
-    value: Boolean
-  newer = fields
-    kind: Long
-    numbers: list<Long>
-    texts: list<String>
-  null = fields
-  num = fields
-    value: Double
-  str = fields
-    value: String
+// A document is outside the floor until a release has it (#3126).
+outside us.tractat.kuilt.crdt.JsonCrdt = fields
+  f: Int
+  by: list<us.tractat.kuilt.crdt.ReplicaId>
+  n: list<Long>
+  s: list<String>
+  causal: Boolean (optional)
 
 fixed us.tractat.kuilt.crdt.LWWMap = fields
   cells: map<K, us.tractat.kuilt.crdt.LWWRegister{timestamp: Long, origin: us.tractat.kuilt.crdt.ReplicaId, value: V?}>

@@ -1,32 +1,20 @@
 package us.tractat.kuilt.crdt
 
-import kotlinx.serialization.SerialName
-import kotlinx.serialization.Serializable
-
 /**
- * A JSON scalar value held by a [JsonNode.Leaf].
+ * A plain value in a [JsonCrdt]: a text, a number, true or false, or `null`. Objects and lists are [JsonContent].
  *
- * Models the four primitive JSON types: null, boolean, number, and string.
- * Structured types (object, array) are represented as [JsonNode.Object] and
- * [JsonNode.Array] — not as [JsonValue] — so the type lattice stays clean.
+ * A later version may add another kind, so give a `when` over this an `else` if it has to go on compiling.
  */
-@Serializable
 public sealed class JsonValue {
-
-    @Serializable
-    @SerialName("null")
     public data object Null : JsonValue()
-
-    @Serializable
-    @SerialName("bool")
     public data class Bool(public val value: Boolean) : JsonValue()
 
-    @Serializable
-    @SerialName("num")
-    public data class Num(public val value: Double) : JsonValue()
-
-    @Serializable
-    @SerialName("str")
+    /** Every number is a [Double], as in JavaScript. So a whole number is exact up to 2^53. */
+    public data class Num(public val value: Double) : JsonValue() {
+        // There are many NaNs. A data class compares their bits on native, and on the JVM it takes them for one.
+        override fun equals(other: Any?): Boolean = other is Num && value.toBits() == other.value.toBits()
+        override fun hashCode(): Int = value.toBits().hashCode()
+    }
     public data class Str(public val value: String) : JsonValue()
 
     /**
@@ -37,8 +25,6 @@ public sealed class JsonValue {
      *
      * Nothing is lost meanwhile: this version keeps the value, merges it and passes it on, and a newer one can read it.
      */
-    @Serializable
-    @SerialName("newer")
     public class Newer internal constructor(
         internal val kind: Long,
         internal val numbers: List<Long>,
