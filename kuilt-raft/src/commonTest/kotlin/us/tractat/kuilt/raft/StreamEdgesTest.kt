@@ -40,13 +40,14 @@ class StreamEdgesTest {
             }
         }
 
+        delay(1.seconds)   // four times what the links carry, so entries always wait
         leader.changeMembership(ClusterConfig(voters = others.toSet()))
         delay(1.seconds)
         load.cancel()
 
         assertAll(
             { assertTrue(leader.role.value !is RaftRole.Leader, "rig: it removed itself") },
-            { assertTrue(before > 10, "rig: $before messages with entries before") },
+            { assertTrue(before > 100, "rig: $before messages with entries before") },
             { assertEquals(0, after, "messages with entries after it stepped down") },
         )
     }
