@@ -40,7 +40,7 @@ class QuilterPublishesUnlockedTest {
         replica = ReplicaId(seam.selfId.value),
         seam = seam,
         initial = Rga.empty(),
-        messageSerializer = PublicationRig.MESSAGES,
+        stateSerializer = PublicationRig.MESSAGES.stateSerializer,
         scope = scope,
         config = QuilterConfig(expectVirtualTime = true),
         clock = virtualClock(scope),

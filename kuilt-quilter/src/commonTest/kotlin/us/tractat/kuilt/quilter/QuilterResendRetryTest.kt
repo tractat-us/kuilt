@@ -36,7 +36,7 @@ import kotlin.time.Duration.Companion.milliseconds
  */
 class QuilterResendRetryTest {
 
-    private val gsetSer = QuiltMessage.serializer(
+    private val gsetSer = QuiltCodec(
         GSet.serializer(kotlinx.serialization.serializer<String>()),
     )
 
@@ -57,14 +57,14 @@ class QuilterResendRetryTest {
     private fun <S : us.tractat.kuilt.crdt.Quilted<S>> replicatorFor(
         seam: Seam,
         initial: S,
-        serializer: kotlinx.serialization.KSerializer<QuiltMessage<S>>,
+        serializer: QuiltCodec<S>,
         scope: CoroutineScope,
         config: QuilterConfig = QuilterConfig(),
     ) = Quilter(
         replica = ReplicaId(seam.selfId.value),
         seam = seam,
         initial = initial,
-        messageSerializer = serializer,
+        stateSerializer = serializer.stateSerializer,
         scope = scope,
         config = config,
         clock = virtualClock(scope),

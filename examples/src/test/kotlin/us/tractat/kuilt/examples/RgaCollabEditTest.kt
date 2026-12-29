@@ -18,7 +18,6 @@ import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.crdt.RgaId
 import us.tractat.kuilt.crdt.RgaOp
 import us.tractat.kuilt.quilter.MonotonicMillis
-import us.tractat.kuilt.quilter.QuiltMessage
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
@@ -53,14 +52,13 @@ import kotlin.test.assertEquals
  * The compiler-generated `Rga.serializer(...)` defaults to
  * `PolymorphicSerializer(Any::class)` for the element type [V] in
  * [RgaOp.Insert.value], which CBOR cannot encode. Use [Rga.wireSerializer]
- * (backed by [us.tractat.kuilt.crdt.RgaOpSerializer]) and pass the result to
- * `QuiltMessage.serializer(...)` to obtain the [messageSerializer] for
- * the full [Quilter] constructor.
+ * (backed by [us.tractat.kuilt.crdt.RgaOpSerializer]) and pass the result to [Quilter]
+ * as its `stateSerializer`.
  *
  * ## API surface exercised
  *
  * - [InMemoryLoom] + `host`/`join` for in-process transport
- * - [Quilter] full constructor with a custom [messageSerializer]
+ * - [Quilter] with a custom `stateSerializer`
  * - [Rga.insertAt] to insert at an arbitrary visible position
  * - [Rga.removeAt] to delete a character and broadcast the tombstone
  * - [Quilter.apply] with `Patch(Rga.empty<Char>().apply(op))` — the
@@ -70,7 +68,7 @@ import kotlin.test.assertEquals
 class RgaCollabEditTest {
 
     private val replicatorCfg = QuilterConfig(expectVirtualTime = true)
-    private val msgSerializer = QuiltMessage.serializer(Rga.wireSerializer(serializer<Char>()))
+    private val rgaSerializer = Rga.wireSerializer(serializer<Char>())
 
     private fun makeReplicator(
         seam: us.tractat.kuilt.core.Seam,
@@ -82,7 +80,7 @@ class RgaCollabEditTest {
             replica = ReplicaId(seam.selfId.value),
             seam = seam,
             initial = Rga.empty<Char>(),
-            messageSerializer = msgSerializer,
+            stateSerializer = rgaSerializer,
             scope = scope,
             config = replicatorCfg,
             clock = clock,

@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlin.concurrent.Volatile
+import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.crdt.VersionVector
 
 /**
@@ -29,6 +30,7 @@ internal class View<S>(
     val delivered: VersionVector,
     val cut: CutFrontier,
     val universalAck: Long,
+    val peersAhead: Set<PeerId>,
 )
 
 /**

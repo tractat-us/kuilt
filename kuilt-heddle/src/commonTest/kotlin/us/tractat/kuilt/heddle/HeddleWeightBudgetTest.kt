@@ -213,8 +213,8 @@ class HeddleWeightBudgetTest {
             advanceTimeBy(200L)
             runCurrent()
             val close = checkNotNull(governed.ledger.value.close(E1)) { "rig: E1 closes" }
-            val messages = QuiltMessage.serializer(EntitlementLedger.serializer())
-            val frame = Cbor.encodeToByteArray(messages, QuiltMessage.Delta(ReplicaId("ahead"), 1L, close.delta))
+            val delta = Cbor.encodeToByteArray(EntitlementLedger.serializer(), close.delta)
+            val frame = Cbor.encodeToByteArray(QuiltMessage.serializer(), QuiltMessage.Delta(ReplicaId("ahead"), 1L, delta))
             for (peer in ahead.peers.value - ahead.selfId) ledgerChannel.sendTo(peer, frame)
             advanceTimeBy(200L)
             runCurrent()

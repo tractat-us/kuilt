@@ -49,7 +49,6 @@ import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.liveness.HeartbeatPartitionDetector
 import us.tractat.kuilt.liveness.PartitionEvent
 import us.tractat.kuilt.quilter.MonotonicMillis
-import us.tractat.kuilt.quilter.QuiltMessage
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.checkReplicationTimeUnderTestDispatcher
@@ -333,9 +332,7 @@ public class WarpNode(
         replica = replica,
         seam = queueSeam,
         initial = ORMap.empty(),
-        messageSerializer = QuiltMessage.serializer(
-            ORMap.serializer(serializer<TaskId>(), LWWRegister.serializer(serializer<TaskDescriptor>()))
-        ),
+        stateSerializer = ORMap.serializer(serializer<TaskId>(), LWWRegister.serializer(serializer<TaskDescriptor>())),
         scope = scope,
         config = quilterConfig,
         clock = replicationClock,
@@ -347,9 +344,7 @@ public class WarpNode(
         replica = replica,
         seam = resultsSeam,
         initial = ORMap.empty(),
-        messageSerializer = QuiltMessage.serializer(
-            ORMap.serializer(serializer<TaskId>(), LWWRegister.serializer(serializer<OpResult>()))
-        ),
+        stateSerializer = ORMap.serializer(serializer<TaskId>(), LWWRegister.serializer(serializer<OpResult>())),
         scope = scope,
         config = quilterConfig,
         clock = replicationClock,
@@ -363,9 +358,7 @@ public class WarpNode(
         replica = replica,
         seam = intentSeam,
         initial = ORMap.empty(),
-        messageSerializer = QuiltMessage.serializer(
-            ORMap.serializer(serializer<TaskId>(), GSet.serializer(serializer<PeerId>()))
-        ),
+        stateSerializer = ORMap.serializer(serializer<TaskId>(), GSet.serializer(serializer<PeerId>())),
         scope = scope,
         config = quilterConfig,
         clock = replicationClock,
@@ -385,7 +378,7 @@ public class WarpNode(
         replica = replica,
         seam = coordQueueSeam,
         initial = ORSet.empty(),
-        messageSerializer = QuiltMessage.serializer(ORSet.serializer(serializer<TaskId>())),
+        stateSerializer = ORSet.serializer(serializer<TaskId>()),
         scope = scope,
         config = quilterConfig,
         clock = replicationClock,

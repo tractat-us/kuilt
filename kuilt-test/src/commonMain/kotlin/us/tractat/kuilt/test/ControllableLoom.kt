@@ -22,6 +22,7 @@ import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.latchingTo
 import kotlin.time.Duration
+import us.tractat.kuilt.core.SeamTorn
 
 /**
  * A drop-in replacement for [us.tractat.kuilt.core.InMemoryLoom] with
@@ -278,7 +279,7 @@ public class ControllableSeam internal constructor(
     }
 
     private fun checkNotClosed() {
-        check(_state.value !is SeamState.Torn) { "Seam for $selfId is closed" }
+        if (_state.value is SeamState.Torn) throw SeamTorn("Seam for $selfId is closed")
     }
 
     // The test decides when a frame is delivered, so none has left until it says so.

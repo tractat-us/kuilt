@@ -19,6 +19,8 @@ import us.tractat.kuilt.core.describeForLog
 import us.tractat.kuilt.core.runCatchingCancellable
 import kotlin.random.Random
 import kotlin.time.Clock
+import us.tractat.kuilt.core.SeamState
+import us.tractat.kuilt.core.SeamTorn
 
 private val logger = KotlinLogging.logger("us.tractat.kuilt.otel.tap.admit.TokenGatedSeam")
 
@@ -129,6 +131,7 @@ internal class TokenGatedSeam(
     }
 
     override suspend fun broadcast(payload: ByteArray) {
+        refuseIfTorn()
         when (role) {
             is GateRole.Prover -> inner.broadcast(payload)
             // Fan out only to verified peers — never a plain inner.broadcast, which would
@@ -142,6 +145,7 @@ internal class TokenGatedSeam(
     }
 
     override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
+        refuseIfTorn()
         // Ahead of the admission gate: `selfId` is never in `verified`, so the Verifier arm would
         // classify a self-send as an unadmitted peer and DROP it with a debug line — the refusal
         // the Seam contract owes the caller (#2428) never reaching the inner seam that carries it.
@@ -154,6 +158,11 @@ internal class TokenGatedSeam(
                 else logger.debug { "gated sendTo dropped: $peer is not admitted" }
             }
         }
+    }
+
+    /** Here, since the verifier has nobody admitted once [inner] is torn, and would drop the frame without a word. */
+    private fun refuseIfTorn() {
+        if (inner.state.value is SeamState.Torn) throw SeamTorn("the seam under the gate for $selfId is torn")
     }
 
     private suspend fun maybeChallenge(peer: PeerId) {

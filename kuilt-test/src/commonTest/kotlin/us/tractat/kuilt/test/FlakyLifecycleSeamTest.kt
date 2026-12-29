@@ -17,6 +17,7 @@ import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
+import us.tractat.kuilt.core.SeamTorn
 import us.tractat.kuilt.core.TransportRole
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -433,7 +434,7 @@ class FlakyLifecycleSeamTest {
             testScheduler.advanceUntilIdle()
 
             assertEquals(SeamState.Torn(CloseReason.Normal), seam.state.first { it == SeamState.Torn(CloseReason.Normal) })
-            assertFailsWith<IllegalStateException> { seam.broadcast(byteArrayOf(1)) }
+            assertFailsWith<SeamTorn> { seam.broadcast(byteArrayOf(1)) }
         }
 
     // ── Single-source invariant ───────────────────────────────────────────────

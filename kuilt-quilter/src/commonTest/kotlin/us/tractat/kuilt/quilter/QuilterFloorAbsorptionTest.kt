@@ -54,14 +54,14 @@ class QuilterFloorAbsorptionTest {
     private val a = ReplicaId("a")
     private val b = ReplicaId("b")
 
-    private val messageSerializer = QuiltMessage.serializer(Rga.wireSerializer(serializer<String>()))
+    private val stateSerializer = Rga.wireSerializer(serializer<String>())
 
     private fun replicatorFor(replica: ReplicaId, seam: Seam, scope: CoroutineScope): Quilter<Rga<String>> {
         val replicator = Quilter(
             replica = replica,
             seam = seam,
             initial = Rga.empty(),
-            messageSerializer = messageSerializer,
+            stateSerializer = stateSerializer,
             scope = scope,
             config = QuilterConfig(expectVirtualTime = true),
             clock = virtualClock(scope),

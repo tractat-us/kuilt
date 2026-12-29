@@ -86,7 +86,7 @@ internal class PublicationRig(private val held: (Quilter<*>) -> Boolean) {
     }
 
     companion object {
-        val MESSAGES = QuiltMessage.serializer(Rga.wireSerializer(serializer<String>()))
+        val MESSAGES = QuiltCodec(Rga.wireSerializer(serializer<String>()))
 
         /** One insert at HEAD by [quilter]'s replica, as a patch. */
         fun insert(quilter: Quilter<Rga<String>>, base: Rga<String>, value: String): Patch<Rga<String>> {

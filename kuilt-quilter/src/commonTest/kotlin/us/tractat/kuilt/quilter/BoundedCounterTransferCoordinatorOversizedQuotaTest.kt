@@ -45,7 +45,7 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 
 private val OVERSIZED_CFG = QuilterConfig(expectVirtualTime = true)
-private val bcSerOversized = QuiltMessage.serializer(BoundedCounter.serializer())
+private val bcSerOversized = QuiltCodec(BoundedCounter.serializer())
 
 private class Wired(val quilter: Quilter<BoundedCounter>, val coordinator: BoundedCounterTransferCoordinator)
 
@@ -62,7 +62,7 @@ private fun wire(
         replica = self,
         seam = mux.channel(0x00),
         initial = initial,
-        messageSerializer = bcSerOversized,
+        stateSerializer = bcSerOversized.stateSerializer,
         scope = scope,
         config = OVERSIZED_CFG,
         clock = virtualClock(scope),
