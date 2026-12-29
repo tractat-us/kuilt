@@ -25,6 +25,7 @@ import us.tractat.kuilt.core.PeerNotConnected
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
+import us.tractat.kuilt.core.SeamTorn
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.fabric.identified
 import us.tractat.kuilt.core.tieredSeam
@@ -41,7 +42,7 @@ import kotlin.test.assertTrue
  *
  * [RaftTransport.sendTo] promises it "may silently drop if peer is unreachable", and the engine calls
  * it unguarded, so anything a transport lets out fails the actor and with it the node's scope. A torn
- * seam refuses a send with a plain [IllegalStateException], which the [Seam] contract requires.
+ * seam refuses a send with a [SeamTorn], which the [Seam] contract requires.
  */
 class TornSeamRaftNodeTest {
     private val frames = 8

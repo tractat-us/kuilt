@@ -452,6 +452,9 @@ error, `LinkSeam`'s internal read loop catches the exception and calls
 `incoming` channel. You do not implement `Torn` yourself — just map transport
 close/error to a completed `incoming` flow.
 
+After the tear, `LinkSeam` refuses every send with `SeamTorn`. A `Seam` you write by
+hand must throw that type too: `SeamConformanceSuite.sendOnTornSeamThrows` asks for it.
+
 This is the single-transport picture: one `Connection` dying has nowhere to go
 but `Torn`. A multipath rollup (`CompositeSeam`, `TieredSeam`) built out of
 several such fabrics is different — losing every underlying ply at once is

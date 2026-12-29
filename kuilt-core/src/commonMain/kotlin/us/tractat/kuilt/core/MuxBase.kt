@@ -565,8 +565,8 @@ internal class MuxBase<K>(
          * caller the base's refusal while still reading `Woven`.
          *
          * A pump only mirrors the base once it is next scheduled. Until then a send passes [checkLive]
-         * and the base refuses it, and a caller reading [state] to tell a tear from a programming error
-         * would conclude the wrong one: `SeamRaftTransport` does exactly that, and the wrong answer
+         * and the base refuses it. [SeamTorn] says that it is a tear, but a base outside kuilt may still throw
+         * a plain [IllegalStateException]. Then `SeamRaftTransport` goes by [state], and the wrong answer
          * fails its whole node (#3022). A `finally` rather than a `catch`, because nothing about the
          * outcome changes this: if the base has torn, this view has too.
          */

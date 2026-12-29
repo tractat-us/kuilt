@@ -8,8 +8,8 @@ package us.tractat.kuilt.core
  * while the other still works, and a resumed channel that of its old link once it has a new one. So this type says why the
  * send failed. Whether your own seam is over is what [Seam.state] says.
  *
- * It has a type of its own so that a caller need not guess (#3048). A programming error is a plain [IllegalStateException],
- * and so is a cancellation on some platforms. An absent peer is [PeerNotConnected], which is not a [SeamTorn].
+ * It has a type of its own so that a caller need not guess (#3048). A programming error is an [IllegalStateException]
+ * too, and so is a cancellation. An absent peer is [PeerNotConnected], which is not a [SeamTorn].
  *
  * Every seam owes its caller this type, one written outside kuilt too. `SeamConformanceSuite.sendOnTornSeamThrows` asks for it.
  */
