@@ -119,6 +119,7 @@ abstract interface us.tractat.kuilt.conformance/DeadLinkPair { // us.tractat.kui
     abstract suspend fun dialAgain() // us.tractat.kuilt.conformance/DeadLinkPair.dialAgain|dialAgain(){}[0]
     abstract suspend fun die() // us.tractat.kuilt.conformance/DeadLinkPair.die|die(){}[0]
     abstract suspend fun dieUnnoticed() // us.tractat.kuilt.conformance/DeadLinkPair.dieUnnoticed|dieUnnoticed(){}[0]
+    abstract suspend fun redialFromBothEnds() // us.tractat.kuilt.conformance/DeadLinkPair.redialFromBothEnds|redialFromBothEnds(){}[0]
     abstract suspend fun redialInDoubt() // us.tractat.kuilt.conformance/DeadLinkPair.redialInDoubt|redialInDoubt(){}[0]
     abstract suspend fun release() // us.tractat.kuilt.conformance/DeadLinkPair.release|release(){}[0]
 }
@@ -1263,6 +1264,9 @@ abstract class us.tractat.kuilt.conformance/MeshConformanceSuite { // us.tractat
     abstract suspend fun newMeshOfSize(kotlin/Int): kotlin.collections/List<us.tractat.kuilt.core/Seam> // us.tractat.kuilt.conformance/MeshConformanceSuite.newMeshOfSize|newMeshOfSize(kotlin.Int){}[0]
 
     // Targets: [apple]
+    final fun aHealthyLinkThatIsDialledAgain() // us.tractat.kuilt.conformance/MeshConformanceSuite.aHealthyLinkThatIsDialledAgain|aHealthyLinkThatIsDialledAgain(){}[0]
+
+    // Targets: [apple]
     final fun aLinkThatNeitherEndKnowsIsDead() // us.tractat.kuilt.conformance/MeshConformanceSuite.aLinkThatNeitherEndKnowsIsDead|aLinkThatNeitherEndKnowsIsDead(){}[0]
 
     // Targets: [apple]
@@ -1294,6 +1298,9 @@ abstract class us.tractat.kuilt.conformance/MeshConformanceSuite { // us.tractat
 
     // Targets: [apple]
     final fun sendToRoutesToExactlyOnePeer() // us.tractat.kuilt.conformance/MeshConformanceSuite.sendToRoutesToExactlyOnePeer|sendToRoutesToExactlyOnePeer(){}[0]
+
+    // Targets: [wasmJs]
+    final fun aHealthyLinkThatIsDialledAgain(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/MeshConformanceSuite.aHealthyLinkThatIsDialledAgain|aHealthyLinkThatIsDialledAgain(){}[0]
 
     // Targets: [wasmJs]
     final fun aLinkThatNeitherEndKnowsIsDead(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/MeshConformanceSuite.aLinkThatNeitherEndKnowsIsDead|aLinkThatNeitherEndKnowsIsDead(){}[0]

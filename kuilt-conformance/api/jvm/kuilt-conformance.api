@@ -137,6 +137,7 @@ public abstract interface class us/tractat/kuilt/conformance/DeadLinkPair {
 	public abstract fun dieUnnoticed (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun getAsleep ()Lus/tractat/kuilt/core/Seam;
 	public abstract fun getAwake ()Lus/tractat/kuilt/core/Seam;
+	public abstract fun redialFromBothEnds (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun redialInDoubt (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun release (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
@@ -492,6 +493,7 @@ public final class us/tractat/kuilt/conformance/MediumFault$NoMediumToBreak : us
 
 public abstract class us/tractat/kuilt/conformance/MeshConformanceSuite {
 	public fun <init> ()V
+	public final fun aHealthyLinkThatIsDialledAgain ()V
 	public final fun aLinkThatNeitherEndKnowsIsDead ()V
 	public final fun aLinkThatOneEndKnowsIsDead ()V
 	public final fun aMemberThatStopsReading ()V
