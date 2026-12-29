@@ -37,7 +37,7 @@ self-contained JVM test (`@Test`), compiled from `examples/src/test/kotlin/`.
 | `GrowOnlyTagSetTest.kt` | `GSet` — additive tag set; join is set union, no tombstones |
 | `AddWinsTagSetTest.kt` | `ORSet` — add-wins label set; concurrent re-adds survive concurrent removes |
 | `TombstonedTagSetTest.kt` | `TwoPhaseSet` — permanently tombstoned label set; remove always wins |
-| `MemberRosterORMapTest.kt` | `ORMap<String, GCounter>` — member roster with nested CRDT values; add-wins on keys, per-member tallies |
+| `MemberRosterORMapTest.kt` | `ORMap<String, GSet<String>>` — member roster with nested CRDT values; add-wins on keys, a set of devices per member |
 | `CollabDocTest.kt` | `JsonCrdt` — concurrent edits to different fields of a shared JSON document merge without conflict |
 | `ConcurrentEditTest.kt` | `MVRegister` — multi-value register; surfaces concurrent writes so the app can resolve the conflict |
 | `RgaCollabEditTest.kt` | `Rga` + `Quilter` over a live seam — insert/delete at arbitrary positions, convergent collaborative text editing |

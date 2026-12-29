@@ -151,12 +151,16 @@ heard more, this end has started again, and its count moves past that.
 
 **A seam of two runs over what comes out.** `LinkSeam` takes a `FormedLink` and nothing else, and works out its whole
 `capability` from it. `identified` hands it one that nobody greeted, with no feature on. A link that `PACED` finds lost
-ends the seam at once, even while the app reads nothing: with `CloseReason.Error` where the far end stopped or broke
-the rules, and as any far end that went where the transport refused a piece. A far end that has merely left takes
+ends the seam at once, even while the app reads nothing, with `CloseReason.Error`. A far end that has merely left takes
 nothing away: the app still gets every frame that arrived. The seam ends once the inbox holds the last of them, with `CloseReason.Error` where the stream was cut.
 With more than the inbox holds, an app that has stopped reading would leave such a seam up for ever, `Woven` and with nobody there. So the seam also ends once
 the app has taken nothing for the stall bound, with `CloseReason.Error`, since frames are lost. And once the far end's stream has been read to
-its end, the seam sends nothing more: a send that fails would take the unread frames with it. `GreetedLinkSeamTest` runs the whole suite
+its end, the seam sends nothing more.
+
+**A failed send is not the end of the link** (#3111). It is often the first sign that the far end has said its last and
+closed, and that last may still be unread. So the seam stops sending and reads on, until the link ends. What the app sends
+meanwhile waits, and is not dropped behind its back. A link that has nothing to give for 1 s, or has not ended after 10 s, ends the seam with `CloseReason.Error`.
+That holds for a link with no feature on too, and for one that nobody greeted. `GreetedLinkSeamTest` runs the whole suite
 with `PACED` at both ends, at the host only and at the joiner only.
 
 **A fabric calls `greeted`.** It is public, and takes the `Connection`, this end's id, the dispatcher, and the roles that
@@ -186,8 +190,12 @@ channel up and calls `greeted`. These answer for a transport that is not a strea
 - **An older or foreign end is served as before.** Its Hello has no flag, so there is no `Open`, and each body is one message.
   `TcpWireV1PeerTest` is such a program, in plain bytes. Nothing limits how long that end may take nothing.
 - **There the end of the stream can hide.** With no feature on, the link reads ahead by a few hundred frames and then waits for the app. If the
-  app stops with more than that unread, nobody sees that the far end has left. If it sends then, the send fails and the
-  seam ends as `RemoteRequested`, with only the inbox left to read. That is older than this step.
+  app stops with more than that unread, nobody sees that the far end has left. If it sends then, the send fails, and it has
+  10 s to read the rest.
+- **A close ends the stream, and the socket goes later** (#3111). Closed at once, it answers whatever the far end still sends
+  with a reset. Ktor's read channel drops what its app has not read when a reset arrives, and a paced far end sends a report
+  for what it reads. That cost about 1 % of small one-way transfers their last frames. So `close` shuts the output down, and
+  a coroutine reads on and throws away until the far end closes too, for 10 s or 16 MiB at most. Our own last bytes get 60 s more to go out. An `abort` still cuts at once.
 - **The greeting runs on the IO dispatcher.** Its limit runs on the caller's clock, and a test's virtual clock would jump past it
   while the socket is still at work.
 - **A host's `weave` fails where it used to wait.** Somebody who connects and says nothing costs it 10 s, and then it throws

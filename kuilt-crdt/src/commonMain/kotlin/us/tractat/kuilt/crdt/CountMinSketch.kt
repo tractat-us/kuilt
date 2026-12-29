@@ -68,9 +68,8 @@ public data class CellDelta(val row: Int, val col: Int, val value: Long)
  * matrix is exactly `depth × width`, and every sparse cell lies inside it.
  *
  * A sparse delta is a readable state like any other: [estimate] and [add] read its cells, with
- * every cell it does not carry at zero. That matters because a delta reaches readers: an [ORMap]
- * key with one contribution hands that contribution back as its value, and a put of
- * `add(…).delta` stores the delta itself (#3414).
+ * every cell it does not carry at zero. That matters because a delta reaches readers: it is what
+ * [Patch.delta] holds (#3414).
  *
  * ## Use
  *

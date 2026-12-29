@@ -57,7 +57,7 @@ update is small. The message complexity across the zoo is summarised below.
 | GCounter / PNCounter | 1–2 mutations | Linear in N |
 | ORSet | 1 add | Linear in N |
 | LWWMap | 3 writes | Linear in N |
-| ORMap | 2 puts (nested GCounter) | Linear in N |
+| ORMap | 2 puts (nested GSet) | Linear in N |
 | RGA (ordered sequence) | 5 inserts + 2 removes | Linear in N |
 
 "Linear in N" means that doubling the number of peers roughly doubles the number of

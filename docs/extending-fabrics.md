@@ -288,10 +288,17 @@ so the seam's state loop is never stalled by a slow read.
 
 <!-- verbatim from kuilt-tcp/src/jvmAndAndroidMain/kotlin/us/tractat/kuilt/tcp/TcpConnection.kt#tcpConnection -->
 ```kotlin
-internal fun tcpConnection(socket: Socket, ioDispatcher: CoroutineDispatcher): Connection {
+internal fun tcpConnection(
+    socket: Socket,
+    ioDispatcher: CoroutineDispatcher,
+    lateness: Lateness = Lateness(),
+): Connection {
     val reading = socket.openReadChannel()
-    val writing = socket.openWriteChannel(autoFlush = true)
-    val source = reading.toInputStream().asSource().buffered()
+    val writing = ByteChannel(autoFlush = true)
+    val sending = socket.attachForWriting(writing)
+    val appReads = AppReads(reading)
+    val draining = AtomicBoolean(false)
+    val source = appReads.asSource().buffered()
     val sink = writing.toOutputStream().asSink().buffered()
     val framed = framed(source, sink)
     return object : Connection {
@@ -303,8 +310,8 @@ internal fun tcpConnection(socket: Socket, ioDispatcher: CoroutineDispatcher): C
         }
 
         // `framed`'s answer to a flush stops at the socket's write channel. That is enough for what a flush
-        // promises: `Socket.close` flushes that channel and lets the socket's writer finish it before
-        // it closes the socket, so an orderly close cannot lose what got this far.
+        // promises: a close ends that channel behind what is in it, and `Socket.close` lets the socket's writer
+        // finish before it closes the socket, so an orderly close cannot lose what got this far.
         override val traits: LinkTraits = framed.traits.copy(
             encrypted = Claim.No("a plain TCP socket encrypts nothing"),
             path = Path.No("a TCP socket is not told when the network under it goes"),
@@ -313,19 +320,54 @@ internal fun tcpConnection(socket: Socket, ioDispatcher: CoroutineDispatcher): C
         // Only the read side is re-dispatched.
         override val incoming: Flow<ByteArray> = framed.incoming.flowOn(ioDispatcher)
 
+        // Ends the write channel, on which Ktor shuts the socket's output once the last byte is out.
         override suspend fun close() {
-            framed.close()
-            socket.close()
+            try {
+                framed.close()
+            } finally {
+                closeOnceTheFarEndHas()
+            }
+        }
+
+        /**
+         * Takes the read side from the app and reads on. A child of the socket's own job, so that it ends with that.
+         * An [abort] fails [reading], which ends it too.
+         *
+         * Not on [ioDispatcher], where the readers of other links can hold every thread for as long as they are open.
+         * This would then never start, and neither would its limits. Nothing in it blocks, so it needs no thread of its own.
+         */
+        private fun closeOnceTheFarEndHas() {
+            if (!draining.compareAndSet(false, true)) return
+            CoroutineScope(socket.socketContext).launch(Dispatchers.Unconfined) {
+                appReads.stop()
+                withTimeoutOrNull(lateness.total) {
+                    // A reset ends the wait as well as the end of the stream does.
+                    runCatchingCancellable { reading.discardUntilSilent() }
+                }
+                socket.close()
+                if (withTimeoutOrNull(lateness.unsent) { sending.job.join() } == null) socket.cut()
+            }.invokeOnCompletion { socket.close() } // Not in the coroutine: with the socket's job cancelled, that never runs.
+        }
+
+        /** Until the stream ends, or nothing comes for [Lateness.silence], or [Lateness.bytes] have come. */
+        private suspend fun ByteReadChannel.discardUntilSilent() {
+            val scrap = ByteArray(SCRAP_BYTES)
+            var left = lateness.bytes
+            while (left > 0) {
+                val got = withTimeoutOrNull(lateness.silence) { readAvailable(scrap, 0, scrap.size) } ?: return
+                if (got < 0) return
+                left -= got
+            }
         }
 
         // Not [close]: that flushes, which waits for the peer to read. Failing the channels ends a stuck write
-        // and the reader, with an ordinary exception, where cancelling the socket's job would give them a
-        // cancellation nobody asked for.
+        // and the reader, with an ordinary exception, where cancelling the socket's job first would give them a
+        // cancellation nobody asked for. After a close the write channel has ended and cannot fail.
         override suspend fun abort() {
             val cause = IOException("the TCP link was aborted")
             writing.cancel(cause)
             reading.cancel(cause)
-            socket.close()
+            socket.cut()
         }
     }
 }
@@ -333,8 +375,16 @@ internal fun tcpConnection(socket: Socket, ioDispatcher: CoroutineDispatcher): C
 
 Bridge Ktor channels to `Source`/`Sink`, add length-prefix framing, and keep blocking
 work off the caller's thread: reads with `flowOn`, writes with a `launch`. The cold,
-single-collection `Connection` goes straight to `greeted()` — no pump. `close()` adds
-socket teardown. `abort()` cuts the link without waiting for the peer to read.
+single-collection `Connection` goes straight to `greeted()` — no pump. `abort()` cuts the
+link without waiting for the peer to read.
+
+`close()` ends this side's stream, and leaves the socket open until the peer closes too. **Do not close a socket while
+the peer may still send.** The peer's next write would reset the connection, and a reset can take away frames that the peer
+had received and not read yet. A paced peer writes a report for what it reads, so this happens to a peer whose app only reads.
+The drain runs in the background, so `close()` returns at once, and it has a limit in time and in bytes. Don't run it on
+the dispatcher that your blocking reads use. The readers of other links can hold every thread there, and then neither the
+drain nor its limits ever start.
+(`AppReads` is an `InputStream` over the Ktor channel that a close can stop, since a channel takes one reader at a time.)
 
 For the proprietary-socket case — a plain `java.net.Socket` with no Ktor —
 the bridge is even simpler, using the `kotlinx-io` JVM adapters directly:

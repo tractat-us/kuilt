@@ -26,6 +26,7 @@ import us.tractat.kuilt.core.MuxSeam
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.crdt.BoundedCounter
 import us.tractat.kuilt.crdt.GCounter
+import us.tractat.kuilt.crdt.GSet
 import us.tractat.kuilt.crdt.LWWMap
 import us.tractat.kuilt.crdt.ORMap
 import us.tractat.kuilt.crdt.ORSet
@@ -121,11 +122,11 @@ private fun orMapQuilter(
     scope: CoroutineScope,
     clock: MonotonicMillis,
     random: Random,
-): Quilter<ORMap<String, GCounter>> =
+): Quilter<ORMap<String, GSet<String>>> =
     Quilter(
         seam = seam,
         initial = ORMap.empty(),
-        valueSerializer = ORMap.serializer(serializer<String>(), GCounter.serializer()),
+        valueSerializer = ORMap.serializer(serializer<String>(), GSet.serializer(serializer<String>())),
         scope = scope,
         config = QUILTER_TEST_CFG,
         clock = clock,
@@ -425,7 +426,7 @@ class LWWMapScalingTest {
 class ORMapScalingTest {
 
     /**
-     * Each peer writes 2 unique keys backed by a GCounter value. After convergence
+     * Each peer writes 2 unique keys backed by a GSet value. After convergence
      * every peer sees all N×2 keys.
      *
      * ORMap exercises causal-context dot machinery on top of a nested CRDT value.
@@ -442,8 +443,7 @@ class ORMapScalingTest {
             quilters.forEachIndexed { i, q ->
                 repeat(2) { k ->
                     q.mutate { state ->
-                        val slice = GCounter.ZERO.inc(q.replica, (i + 1).toLong()).delta
-                        state.put(q.replica, key = "peer-$i-key-$k", value = slice)
+                        state.put(q.replica, key = "peer-$i-key-$k", value = GSet.of("peer-$i"))
                     }
                 }
             }

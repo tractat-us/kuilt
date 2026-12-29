@@ -1936,9 +1936,8 @@ public abstract class SeamConformanceSuite {
      * The burst outruns the outbox a `LinkSeam` keeps, so a tail is still queued when the last send
      * returns. That tail is what a close without a wait loses.
      *
-     * **This is the favourable case: a peer that keeps reading and sends nothing back.** It says the
-     * close cost the sender nothing. [hostBurstToASlowConsumerStillSendingIsAnInOrderPrefix] is the case
-     * this cannot promise.
+     * This is the easy case, a peer that keeps up and sends nothing back.
+     * [hostBurstToASlowConsumerStillSendingArrivesWhole] is the hard one.
      */
     @Test
     public fun hostBurstSurvivesFlushThenClose(): TestResult =
@@ -1958,38 +1957,31 @@ public abstract class SeamConformanceSuite {
         }
 
     /**
-     * The limit of what `Drained` promises: a slow consumer that is still sending can lose the tail of
-     * a burst its peer flushed before closing.
+     * [hostBurstSurvivesFlushThenClose] with a slow consumer that is still sending. Its send fails on the link that the
+     * close ended, and that has to cost it nothing of what came before (#3111).
      *
-     * Its send fails on the link the close ended, that tears its seam, and a torn seam stops reading what
-     * it had not got to yet. So this does **not** assert that every frame arrives. It asserts what
-     * survives: what does arrive is the start of what was sent, in order, and the flush still said
-     * `Drained`, because the flush was right about this end.
-     *
-     * **What this arm cannot show is the loss itself.** Everything here runs on `runTest`'s clock, so the
-     * consumer's pace is real only on a virtual-time harness, and on a real socket it is not slow at all.
-     * Over real sockets `WebSocketFlushPeerTrafficLimitTest` and `TcpFlushPeerTrafficLimitTest` report it
-     * without requiring it. `LinkSeamFlushTest.aSendThatFailsThrowsAwayWhatTheSeamHadNotDelivered` pins it
-     * on one clock, and reds when #3111 fixes the receiver, so that the promise gets widened.
+     * **A fabric that loses frames here may still pass over a real socket.** Everything here runs on `runTest`'s clock, so
+     * the consumer's pace is real only on a virtual-time harness. A fabric over real sockets needs a test of its own on a
+     * real clock.
      */
     @Test
-    public fun hostBurstToASlowConsumerStillSendingIsAnInOrderPrefix(): TestResult =
+    public fun hostBurstToASlowConsumerStillSendingArrivesWhole(): TestResult =
         runTest(timeout = TEST_WEDGE_BACKSTOP) {
             connectedPair { host, joiner ->
-                if (flushFixture().hostConfirmsADrain) assertBurstUnderPeerTrafficIsAnInOrderPrefix(host, joiner)
+                if (flushFixture().hostConfirmsADrain) assertBurstUnderPeerTrafficArrivesWhole(host, joiner)
             }
         }
 
-    /** [hostBurstToASlowConsumerStillSendingIsAnInOrderPrefix] from the other end. */
+    /** [hostBurstToASlowConsumerStillSendingArrivesWhole] from the other end. */
     @Test
-    public fun joinerBurstToASlowConsumerStillSendingIsAnInOrderPrefix(): TestResult =
+    public fun joinerBurstToASlowConsumerStillSendingArrivesWhole(): TestResult =
         runTest(timeout = TEST_WEDGE_BACKSTOP) {
             connectedPair { host, joiner ->
-                if (flushFixture().joinerConfirmsADrain) assertBurstUnderPeerTrafficIsAnInOrderPrefix(joiner, host)
+                if (flushFixture().joinerConfirmsADrain) assertBurstUnderPeerTrafficArrivesWhole(joiner, host)
             }
         }
 
-    private suspend fun CoroutineScope.assertBurstUnderPeerTrafficIsAnInOrderPrefix(sender: Seam, receiver: Seam) {
+    private suspend fun CoroutineScope.assertBurstUnderPeerTrafficArrivesWhole(sender: Seam, receiver: Seam) {
         var peerFramesSent = 0
         // The sender reads what the peer sends, so a bounded link cannot wedge this into a false red.
         val senderReads = launch { sender.incoming.collect {} }
@@ -2019,8 +2011,8 @@ public abstract class SeamConformanceSuite {
         val arrived = received.await()
         senderReads.cancelAndJoin()
         assertAll(
-            { assertTrue(peerFramesSent > 0, "rig: the peer never sent, so this was the favourable case") },
-            { assertEquals(sent.take(arrived.size), arrived, "what arrives is the start of what was sent, in order") },
+            { assertTrue(peerFramesSent > 0, "rig: the peer never sent, so this was the easy case") },
+            { assertEquals(sent, arrived, "the close after a flush costs no frame, though the peer was slow and still sending") },
         )
     }
 
@@ -2035,7 +2027,7 @@ public abstract class SeamConformanceSuite {
         assertEquals(
             sent,
             received.await(),
-            "with a peer keeping up and sending nothing back, the close after a flush costs no frame",
+            "the close after a flush costs no frame",
         )
     }
 
