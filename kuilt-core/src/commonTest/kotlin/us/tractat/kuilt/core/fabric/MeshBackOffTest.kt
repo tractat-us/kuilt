@@ -66,7 +66,7 @@ class MeshBackOffTest {
         val hub = hub()
         repeat(2) { hub.stall(a) }
         val (mine, theirs) = connectionPair()
-        val far = async { runCatchingCancellable { peerMesh(LinkMemory(a), listOf(theirs), dispatcher()) }.exceptionOrNull() }
+        val far = async { runCatchingCancellable { peerMesh(a, listOf(theirs), dispatcher()) }.exceptionOrNull() }
         hub.mesh.addLink(mine)
         runCurrent()
         assertTrue(far.isCompleted, "it is told at once, and does not wait out the greeting")

@@ -260,7 +260,7 @@ private class Link(private val formed: FormedLink, replaceable: BothEnds, scope:
  *
  * **Dynamic join:** admit a link that arrives later via [Mesh.addLink].
  *
- * @param memory This peer's id. See [LinkMemory].
+ * @param selfId this peer's id.
  * @param connections Raw [Connection]s to each prospective peer. These must be fresh and unread. Each is
  *   wrapped with [singleCollection] before reading, so the greeting and the per-link read
  *   loop share ONE collection of [Connection.incoming] — a cold, single-collection connection (a stream
@@ -300,11 +300,11 @@ private class Link(private val formed: FormedLink, replaceable: BothEnds, scope:
         "empty between joiners wants hubMesh (the byte-identical successor to this behaviour). " +
         "Pre-1.0: no reason to carry three names for two behaviours. The mechanical replacement is " +
         "hubMesh (behaviour-preserving); switch to peerMesh where the site is a genuine spoke.",
-    replaceWith = ReplaceWith("hubMesh(memory, connections, dispatcher, random, policy, admission)"),
+    replaceWith = ReplaceWith("hubMesh(selfId, connections, dispatcher, random, policy, admission)"),
     level = DeprecationLevel.WARNING,
 )
 public suspend fun meshSeam(
-    memory: LinkMemory,
+    selfId: PeerId,
     connections: List<Connection>,
     dispatcher: CoroutineContext,
     random: Random = Random.Default,
@@ -314,7 +314,7 @@ public suspend fun meshSeam(
     orderingHoldCapacity: Int = DEFAULT_MESH_ORDERING_HOLD_CAPACITY,
     onDisplacement: (MeshDisplacement) -> Unit = {},
 ): Mesh = buildMesh(
-    memory, connections, dispatcher, random, policy, admission,
+    selfId, connections, dispatcher, random, policy, admission,
     latchTornWhenDrained = false, drainBound, orderingHoldCapacity, onDisplacement, DEFAULT_MESH_STALL_BOUND, onLinkNotOpened = { _, _ -> },
 )
 
@@ -364,9 +364,10 @@ public suspend fun meshSeam(
  *   and the reason. `kuilt-core` has no logger, and a mesh that goes on without a peer throws nothing. So **write a log
  *   line here** if you pass several. A link that [admission] turned away is not told, since that was your own choice. It
  *   must not throw.
+ * @sample us.tractat.kuilt.core.fabric.sampleDialAgain
  */
 public suspend fun peerMesh(
-    memory: LinkMemory,
+    selfId: PeerId,
     connections: List<Connection>,
     dispatcher: CoroutineContext,
     random: Random = Random.Default,
@@ -379,7 +380,7 @@ public suspend fun peerMesh(
     @IntroducedAt("0.7.10") maxQueuedBytes: Int = DEFAULT_MESH_MAX_QUEUED_BYTES,
     @IntroducedAt("0.7.10") onLinkNotOpened: (link: Connection, why: Exception) -> Unit = { _, _ -> },
 ): Mesh = buildMesh(
-    memory, connections, dispatcher, random, policy, admission,
+    selfId, connections, dispatcher, random, policy, admission,
     latchTornWhenDrained = true, drainBound, orderingHoldCapacity, onDisplacement, stallBound, onLinkNotOpened,
     maxQueuedBytes = maxQueuedBytes,
 )
@@ -400,7 +401,7 @@ public suspend fun peerMesh(
  * @param onLinkNotOpened as on [peerMesh].
  */
 public suspend fun hubMesh(
-    memory: LinkMemory,
+    selfId: PeerId,
     connections: List<Connection>,
     dispatcher: CoroutineContext,
     random: Random = Random.Default,
@@ -413,7 +414,7 @@ public suspend fun hubMesh(
     @IntroducedAt("0.7.10") maxQueuedBytes: Int = DEFAULT_MESH_MAX_QUEUED_BYTES,
     @IntroducedAt("0.7.10") onLinkNotOpened: (link: Connection, why: Exception) -> Unit = { _, _ -> },
 ): Mesh = buildMesh(
-    memory, connections, dispatcher, random, policy, admission,
+    selfId, connections, dispatcher, random, policy, admission,
     latchTornWhenDrained = false, drainBound, orderingHoldCapacity, onDisplacement, stallBound, onLinkNotOpened,
     maxQueuedBytes = maxQueuedBytes,
 )
@@ -485,7 +486,7 @@ private const val EXTRAS_PER_STALL_BOUND = 3
  * @param time what the links read the time from ([LinkSettings.time]). Only a test names one, here or as a [LinkTime].
  */
 internal suspend fun buildMesh(
-    memory: LinkMemory,
+    selfId: PeerId,
     connections: List<Connection>,
     dispatcher: CoroutineContext,
     random: Random,
@@ -512,7 +513,7 @@ internal suspend fun buildMesh(
     require(maxQueuedBytes > 0) { "maxQueuedBytes must be positive (got $maxQueuedBytes)" }
     val settings = LinkSettings(offers = MESH_FEATURES, needs = MESH_FEATURES, stallBound = stallBound).withTime(time)
     return MeshSeam(
-        memory.selfId, dispatcher, random, policy, admission, latchTornWhenDrained,
+        selfId, dispatcher, random, policy, admission, latchTornWhenDrained,
         drainBound, orderingHoldCapacity, onDisplacement, settings, maxQueuedBytes,
     ).also { it.takeAll(connections, onLinkNotOpened) }
 }

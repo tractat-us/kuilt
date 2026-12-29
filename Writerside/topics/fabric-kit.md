@@ -85,10 +85,10 @@ peers that dial each other at the same moment end up on the same single link wit
 coordination.
 
 ```kotlin
-val mesh: Mesh = meshSeam(LinkMemory(me), connections = listOf(connectionToB, connectionToC), dispatcher)
+val mesh: Mesh = meshSeam(me, connections = listOf(connectionToB, connectionToC), dispatcher)
 ```
 
-`LinkMemory` holds this peer's id. Say your phone's link dies and you dial again. The other end may still
+Say your phone's link dies and you dial again. The other end may still
 hold the old link. Your new one says that you have no other, so both ends take it. You keep nothing from one dial to the next.
 
 `meshSeam()` suspends until every greeting completes, then returns a `Mesh` (a

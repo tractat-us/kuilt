@@ -10,7 +10,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.fabric.steppedConnectionPair
@@ -39,7 +38,7 @@ class ArrivedFromLocksConcurrencyTest {
     @Test
     fun aMeshAnswersACollectorOfItsPeers() {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val hub = runBlocking { hubMesh(LinkMemory(PeerId("hub")), emptyList(), Dispatchers.Default, Random(1)) }
+        val hub = runBlocking { hubMesh(PeerId("hub"), emptyList(), Dispatchers.Default, Random(1)) }
         val inPlace = AtomicInteger()
         val stop = AtomicBoolean()
         scope.launch(Dispatchers.Unconfined) {
@@ -53,7 +52,7 @@ class ArrivedFromLocksConcurrencyTest {
             runBlocking {
                 repeat(ROUNDS) { round ->
                     val (near, far) = steppedConnectionPair(64 * 1024)
-                    val dialled = scope.async { hubMesh(LinkMemory(bob), listOf(far), Dispatchers.Default, Random(round)) }
+                    val dialled = scope.async { hubMesh(bob, listOf(far), Dispatchers.Default, Random(round)) }
                     hub.addLink(near)
                     hub.peers.first { bob in it }
                     dialled.await().close()

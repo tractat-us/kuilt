@@ -20,7 +20,6 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PeerNotConnected
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
-import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.fabric.connectionPair
@@ -334,8 +333,8 @@ public abstract class SingleSeamConformanceSuite {
         val (nearLink, farLink) = connectionPair(maxFrameBytes = FRAME_BYTES, enforcesFrameCeiling = true)
         val (underNear, underFar) = coroutineScope {
             // Each waits for the other's handshake.
-            val near = async { hubMesh(LinkMemory(PeerId("near")), listOf(nearLink), dispatcher, Random(1)) }
-            val far = async { hubMesh(LinkMemory(PeerId("far")), listOf(farLink), dispatcher, Random(2)) }
+            val near = async { hubMesh(PeerId("near"), listOf(nearLink), dispatcher, Random(1)) }
+            val far = async { hubMesh(PeerId("far"), listOf(farLink), dispatcher, Random(2)) }
             near.await() to far.await()
         }
         val (near, far) = wrapBoth(underNear, underFar, this)

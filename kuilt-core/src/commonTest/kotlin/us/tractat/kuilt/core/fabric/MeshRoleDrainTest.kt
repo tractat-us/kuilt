@@ -35,7 +35,7 @@ class MeshRoleDrainTest {
         val remote = PeerId("peer-1")
 
         val (mine, theirs) = connectionPair()
-        val meshDeferred = async { peerMesh(LinkMemory(self), listOf(mine), dispatcher, Random(0)) }
+        val meshDeferred = async { peerMesh(self, listOf(mine), dispatcher, Random(0)) }
         val handshake = async { handshakeRemote(theirs, remote) }
         val mesh = meshDeferred.await()
         handshake.await()
@@ -64,7 +64,7 @@ class MeshRoleDrainTest {
         val remote = PeerId("joiner")
 
         val (mine, theirs) = connectionPair()
-        val meshDeferred = async { hubMesh(LinkMemory(self), listOf(mine), dispatcher, Random(0)) }
+        val meshDeferred = async { hubMesh(self, listOf(mine), dispatcher, Random(0)) }
         val handshake = async { handshakeRemote(theirs, remote) }
         val mesh = meshDeferred.await()
         handshake.await()
@@ -84,7 +84,7 @@ class MeshRoleDrainTest {
     fun hubMeshStartsEmptyAndWoven() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val self = PeerId("hub")
-        val mesh = hubMesh(LinkMemory(self), emptyList(), dispatcher, Random(0))
+        val mesh = hubMesh(self, emptyList(), dispatcher, Random(0))
         assertIs<SeamState.Woven>(mesh.state.value, "an empty hub is Woven, awaiting joiners")
         assertEquals(setOf(self), mesh.peers.value)
     }
@@ -98,7 +98,7 @@ class MeshRoleDrainTest {
     fun peerMeshStartsEmptyAndWoven() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val self = PeerId("solo")
-        val mesh = peerMesh(LinkMemory(self), emptyList(), dispatcher, Random(0))
+        val mesh = peerMesh(self, emptyList(), dispatcher, Random(0))
         assertIs<SeamState.Woven>(mesh.state.value, "an empty peer-mesh is Woven, awaiting its first addLink")
         assertEquals(setOf(self), mesh.peers.value)
     }
@@ -115,7 +115,7 @@ class MeshRoleDrainTest {
         val self = PeerId("peer-0")
         val remote = PeerId("peer-1")
 
-        val mesh = peerMesh(LinkMemory(self), emptyList(), dispatcher, Random(0))
+        val mesh = peerMesh(self, emptyList(), dispatcher, Random(0))
         assertIs<SeamState.Woven>(mesh.state.value, "empty peer-mesh starts Woven")
 
         // Grow via addLink: the mesh handshakes on `mine`; the far end responds on `theirs`.
@@ -153,7 +153,7 @@ class MeshRoleDrainTest {
         val rejectAll = LinkAdmission { _, _ -> false }
 
         val (mine, theirs) = connectionPair()
-        val meshDeferred = async { peerMesh(LinkMemory(self), listOf(mine), dispatcher, Random(0), admission = rejectAll) }
+        val meshDeferred = async { peerMesh(self, listOf(mine), dispatcher, Random(0), admission = rejectAll) }
         val handshake = async { handshakeRemote(theirs, remote) }
         val mesh = meshDeferred.await()
         handshake.await()

@@ -354,7 +354,7 @@ class MeshDisplacementDrainTest {
         val drained = mutableListOf<MeshDisplacement.Drained>()
         val overflows = mutableListOf<MeshDisplacement.OrderingHoldOverflowed>()
         val mesh = hubMesh(
-            LinkMemory(SELF),
+            SELF,
             emptyList(),
             StandardTestDispatcher(testScheduler),
             Random(0),

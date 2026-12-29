@@ -21,7 +21,6 @@ import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.fabric.Connection
-import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.LinkTime
 import us.tractat.kuilt.core.fabric.LinkTraits
 import us.tractat.kuilt.core.fabric.Path
@@ -212,9 +211,9 @@ class HeartbeatPartitionDetectorSlowLinkTest {
     fun aLargeFrameForAnotherPeerExcusesNobody() = slowTest {
         val (near, nearTarget) = Net(bytesPerSecond = 10 * MIB).link(this)
         val (slow, nearThird) = Net(bytesPerSecond = 40 * KIB).link(this)
-        val opening = async { hubMesh(LinkMemory(self), listOf(near, slow), time(), Random(1)) }
+        val opening = async { hubMesh(self, listOf(near, slow), time(), Random(1)) }
         for ((id, conn) in listOf(target to nearTarget, third to nearThird)) {
-            val far = async { hubMesh(LinkMemory(id), listOf(conn), time(), Random(2)) }
+            val far = async { hubMesh(id, listOf(conn), time(), Random(2)) }
             backgroundScope.launch { far.await().incoming.collect { } }
         }
         val hub = opening.await()
@@ -446,8 +445,8 @@ class HeartbeatPartitionDetectorSlowLinkTest {
         suspend fun mesh(test: TestScope): Pair<Seam, Seam> {
             val (left, right) = link(test)
             val dispatcher = test.time()
-            val near = test.async { hubMesh(LinkMemory(PeerId("self")), listOf(OnPath(left, path)), dispatcher, Random(1)) }
-            val far = test.async { hubMesh(LinkMemory(PeerId("target")), listOf(right), dispatcher, Random(2)) }
+            val near = test.async { hubMesh(PeerId("self"), listOf(OnPath(left, path)), dispatcher, Random(1)) }
+            val far = test.async { hubMesh(PeerId("target"), listOf(right), dispatcher, Random(2)) }
             return near.await() to far.await()
         }
 

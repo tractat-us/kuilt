@@ -18,7 +18,6 @@ import org.slf4j.LoggerFactory
 import us.tractat.kuilt.core.CoreInternalApi
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
-import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.LinkNotOpenedException
 import us.tractat.kuilt.core.fabric.LinkTime
 import us.tractat.kuilt.core.fabric.peerMesh
@@ -97,7 +96,7 @@ class HostedMeshKeptOutLogTest {
             val (hubEnd, spokeEnd) = connectionPair()
             testScope.backgroundScope.launch {
                 try {
-                    peerMesh(LinkMemory(SPOKE), listOf(spokeEnd), StandardTestDispatcher(testScope.testScheduler))
+                    peerMesh(SPOKE, listOf(spokeEnd), StandardTestDispatcher(testScope.testScheduler))
                 } catch (_: LinkNotOpenedException) {
                     // It was not let in.
                 }

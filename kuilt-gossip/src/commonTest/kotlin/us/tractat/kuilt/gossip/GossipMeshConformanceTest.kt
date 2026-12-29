@@ -23,7 +23,6 @@ import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.fabric.Connection
 import us.tractat.kuilt.core.fabric.DEFAULT_MESH_DRAIN_BOUND
 import us.tractat.kuilt.core.fabric.DEFAULT_MESH_STALL_BOUND
-import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.Mesh
 import us.tractat.kuilt.core.fabric.peerMesh
 import us.tractat.kuilt.test.fabric.HoldableConnection
@@ -55,7 +54,7 @@ class GossipMeshConformanceTest : MeshConformanceSuite() {
             links[i] += held
             links[j] += atJ
         }
-        val bases = links.mapIndexed { i, ends -> async { peerMesh(LinkMemory(PeerId("peer-$i")), ends, dispatcher, Random(i)) } }.awaitAll()
+        val bases = links.mapIndexed { i, ends -> async { peerMesh(PeerId("peer-$i"), ends, dispatcher, Random(i)) } }.awaitAll()
         val seams = bases.mapIndexed { i, base ->
             val overlay = SupervisorJob().also { overlays += it }
             GossipSeam(base, Random(i), { Instant.fromEpochMilliseconds(0) }, jitter = Duration.ZERO..Duration.ZERO)

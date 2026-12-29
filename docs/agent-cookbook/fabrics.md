@@ -919,10 +919,10 @@ now has two links to one phone and has to keep one. A nonce would decide by luck
 So each end says, as a link opens, whether it has a link to the other that it trusts. If one of them has none, both take the new one. That holds for an app
 that has just started again, too, and nothing has to be kept from one session to the next.
 
-<!-- verbatim from kuilt-core/src/commonSamples/kotlin/us/tractat/kuilt/core/fabric/LinkMemorySamples.kt#HubDialer -->
+<!-- verbatim from kuilt-core/src/commonSamples/kotlin/us/tractat/kuilt/core/fabric/RedialSamples.kt#HubDialer -->
 ```kotlin
 internal class HubDialer(private val dial: suspend () -> Connection, private val dispatcher: CoroutineContext) {
-    suspend fun join(selfId: PeerId): Mesh = peerMesh(LinkMemory(selfId), listOf(dial()), dispatcher)
+    suspend fun join(selfId: PeerId): Mesh = peerMesh(selfId, listOf(dial()), dispatcher)
 }
 ```
 

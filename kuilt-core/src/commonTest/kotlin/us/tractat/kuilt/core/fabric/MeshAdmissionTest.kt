@@ -48,7 +48,7 @@ class MeshAdmissionTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val hub = PeerId("hub")
         val good = PeerId("good")
-        val mesh = hubMesh(LinkMemory(hub), emptyList(), dispatcher, Random(0), admission = LinkAdmission.RequireAttested)
+        val mesh = hubMesh(hub, emptyList(), dispatcher, Random(0), admission = LinkAdmission.RequireAttested)
 
         // A legitimate attested joiner is admitted and stays admitted.
         val (goodHubEnd, goodFarEnd) = connectionPair()
@@ -86,7 +86,7 @@ class MeshAdmissionTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val hub = PeerId("hub")
         val joiner = PeerId("joiner")
-        val mesh = hubMesh(LinkMemory(hub), emptyList(), dispatcher, Random(0), admission = LinkAdmission.RequireAttested)
+        val mesh = hubMesh(hub, emptyList(), dispatcher, Random(0), admission = LinkAdmission.RequireAttested)
 
         val (hubEnd, farEnd) = connectionPair()
         val far = launch { handshakeRemote(farEnd, joiner, nonce = meshNonce(1)) }
@@ -112,7 +112,7 @@ class MeshAdmissionTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val hub = PeerId("hub")
         val victim = PeerId("victim")
-        val mesh = hubMesh(LinkMemory(hub), emptyList(), dispatcher, Random(0), admission = binding)
+        val mesh = hubMesh(hub, emptyList(), dispatcher, Random(0), admission = binding)
 
         // The victim's legitimate, attested link.
         val (victimHubEnd, victimFarEnd) = connectionPair()
@@ -159,7 +159,7 @@ class MeshAdmissionTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val hub = PeerId("hub")
         val victim = PeerId("victim")
-        val mesh = hubMesh(LinkMemory(hub), emptyList(), dispatcher, Random(0))
+        val mesh = hubMesh(hub, emptyList(), dispatcher, Random(0))
 
         val (victimHubEnd, victimFarEnd) = connectionPair()
         val victimHandshake = launch { handshakeRemote(victimFarEnd, victim, nonce = meshNonce(-1)) }
@@ -200,7 +200,7 @@ class MeshAdmissionTest {
 
         // Mixed batch: the good link is attested, the bad one is not. Construction must not throw.
         val mesh = hubMesh(
-            LinkMemory(hub),
+            hub,
             listOf(goodMine.withPrincipal(Principal("user-good")), badMine),
             dispatcher,
             Random(0),
@@ -257,7 +257,7 @@ class MeshAdmissionTest {
         val plainHandshake = launch { handshakeRemote(plainTheirs, victim, nonce = ByteArray(ReplaceableSettings.NONCE_BYTES)) }
 
         val mesh = hubMesh(
-            LinkMemory(hub),
+            hub,
             listOf(attestedMine.withPrincipal(Principal("victim")), plainMine),
             dispatcher,
             Random(0),
@@ -300,7 +300,7 @@ class MeshAdmissionTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val hub = PeerId("hub")
         val good = PeerId("good")
-        val mesh = hubMesh(LinkMemory(hub), emptyList(), dispatcher, Random(0))
+        val mesh = hubMesh(hub, emptyList(), dispatcher, Random(0))
 
         // A legitimate peer first, so we can prove the self-dial leaves it undisturbed.
         val (goodHubEnd, goodFarEnd) = connectionPair()
@@ -341,7 +341,7 @@ class MeshAdmissionTest {
     fun peerMeshSelfDialDoesNotSpuriouslyTearViaDrain() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val self = PeerId("self")
-        val mesh = peerMesh(LinkMemory(self), emptyList(), dispatcher, Random(0))
+        val mesh = peerMesh(self, emptyList(), dispatcher, Random(0))
 
         val (selfHubEnd, selfFarEnd) = connectionPair()
         val selfHandshake = launch { handshakeRemote(selfFarEnd, self, nonce = meshNonce(1)) }
@@ -373,7 +373,7 @@ class MeshAdmissionTest {
         val (aliceHubEnd, aliceFarEnd) = connectionPair()
         val aliceHandshake = launch { handshakeRemote(aliceFarEnd, alice, nonce = meshNonce(1)) }
         val mesh = hubMesh(
-            LinkMemory(hub),
+            hub,
             listOf(aliceHubEnd.withPrincipal(Principal("user-alice"))),
             dispatcher,
             Random(0),
@@ -407,7 +407,7 @@ class MeshAdmissionTest {
         val alice = PeerId("alice")
         val (aliceHubEnd, aliceFarEnd) = connectionPair()
         val aliceHandshake = launch { handshakeRemote(aliceFarEnd, alice, nonce = meshNonce(1)) }
-        val mesh = hubMesh(LinkMemory(hub), emptyList(), dispatcher, Random(0))
+        val mesh = hubMesh(hub, emptyList(), dispatcher, Random(0))
         val add = launch { mesh.addLink(aliceHubEnd.withPrincipal(Principal("user-alice"))) }
         aliceHandshake.join()
         add.join()

@@ -30,7 +30,7 @@ class MeshAdmissionOwnershipTest {
     fun cancellingAdmissionClosesTheUnownedWrapper() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
         val entered = CompletableDeferred<Unit>()
         val mesh = hubMesh(
-            LinkMemory(PeerId("hub")), emptyList(), StandardTestDispatcher(testScheduler), Random(7),
+            PeerId("hub"), emptyList(), StandardTestDispatcher(testScheduler), Random(7),
             admission = LinkAdmission { _, _ -> entered.complete(Unit); awaitCancellation() },
         )
         val (raw, remote) = connectionPair()
@@ -72,7 +72,7 @@ class MeshAdmissionOwnershipTest {
         val drained = mutableListOf<MeshDisplacement.Drained>()
         // The hold fills up while the drain is open, so its callback runs as the new link's first frames are read.
         val mesh = hubMesh(
-            LinkMemory(PeerId("hub")), emptyList(), StandardTestDispatcher(testScheduler), Random(0),
+            PeerId("hub"), emptyList(), StandardTestDispatcher(testScheduler), Random(0),
             orderingHoldCapacity = 1, drainBound = 1.hours,
             onDisplacement = {
                 when (it) {
@@ -147,7 +147,7 @@ class MeshAdmissionOwnershipTest {
         val drained = mutableListOf<MeshDisplacement.Drained>()
         // The app reads nothing yet: one frame is in its inbox, and the reader of the first link waits with the next.
         val mesh = hubMesh(
-            LinkMemory(PeerId("hub")), emptyList(), dispatcher, Random(0), policy = DeliveryPolicy(capacity = 1),
+            PeerId("hub"), emptyList(), dispatcher, Random(0), policy = DeliveryPolicy(capacity = 1),
             drainBound = 1.hours,
             onDisplacement = { if (it is MeshDisplacement.Drained) drained += it },
         )

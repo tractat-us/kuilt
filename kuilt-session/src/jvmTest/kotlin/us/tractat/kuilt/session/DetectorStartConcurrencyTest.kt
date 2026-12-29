@@ -13,7 +13,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.CoreInternalApi
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
-import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.Mesh
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.core.fabric.peerMesh
@@ -52,7 +51,7 @@ class DetectorStartConcurrencyTest {
     fun peersJoinAndLeaveARoomOnAnUnconfinedScopeWithoutADeadlock() {
         val all = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val unconfined = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
-        val hub = runBlocking { hubMesh(LinkMemory(PeerId("hub")), emptyList(), Dispatchers.Default, Random(1)) }
+        val hub = runBlocking { hubMesh(PeerId("hub"), emptyList(), Dispatchers.Default, Random(1)) }
         runBlocking { room(hub, SessionRole.Host, unconfined, key = 0) }
         val stop = AtomicBoolean()
         val joined = AtomicInteger()
@@ -81,7 +80,7 @@ class DetectorStartConcurrencyTest {
     private suspend fun joinAndLeave(hub: Mesh, id: PeerId, all: CoroutineScope, key: Int, joined: AtomicInteger) {
         val (left, right) = steppedConnectionPair(256 * 1024)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val far = all.async { peerMesh(LinkMemory(id), listOf(right), Dispatchers.Default, Random(key)) }
+        val far = all.async { peerMesh(id, listOf(right), Dispatchers.Default, Random(key)) }
         val added = all.async { hub.addLink(left) }
         withTimeoutOrNull(3.seconds) {
             val seam = far.await()

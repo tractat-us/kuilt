@@ -31,7 +31,6 @@ import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.fabric.AddedLink
 import us.tractat.kuilt.core.fabric.Connection
-import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.LinkTraits
 import us.tractat.kuilt.core.fabric.Mesh
 import us.tractat.kuilt.core.fabric.hubMesh
@@ -361,7 +360,7 @@ class VoterReconnectionSupervisorTest {
             val dispatcher = StandardTestDispatcher(testScheduler)
             // A real, start-empty mesh: `p` is absent from t0, so the supervisor redials immediately and
             // then suspends inside the real greeting.
-            val mesh = hubMesh(LinkMemory(self), emptyList(), dispatcher, Random(7))
+            val mesh = hubMesh(self, emptyList(), dispatcher, Random(7))
             val (mine, theirs) = connectionPair()
             val dialed = CloseRecordingConnection(mine)
 

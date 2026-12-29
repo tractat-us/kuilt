@@ -760,7 +760,7 @@ read loops, it is not a mutex:
 <!-- condensed from kuilt-core/src/commonMain/kotlin/us/tractat/kuilt/core/fabric/MeshSeam.kt#meshSeam -->
 ```kotlin
 public suspend fun meshSeam(
-    memory: LinkMemory,
+    selfId: PeerId,
     connections: List<Connection>,
     dispatcher: CoroutineContext,
     random: Random = Random.Default,
@@ -768,7 +768,7 @@ public suspend fun meshSeam(
 ): Mesh
 ```
 
-**`LinkMemory` is this peer's id.** It remembers nothing, so you may make a new one for each dial. A dial after your link died takes over from the dead
+**Keep nothing from one dial to the next.** A dial after your link died takes over from the dead
 link that the far end may still hold, since your new link says that you have no other.
 
 Each `Connection` is wrapped with `singleCollection` before the greeting, so the
@@ -882,7 +882,7 @@ per-sender attribution:
   via `tcpConnection`
   (`kuilt-tcp/src/jvmTest/kotlin/us/tractat/kuilt/tcp/TcpClusterExampleTest.kt`,
   `tcpConnectionPair`).
-- A hub peer A weaves `meshSeam(LinkMemory(a), listOf(connectionToB), Dispatchers.IO)`; B weaves its
+- A hub peer A weaves `meshSeam(a, listOf(connectionToB), Dispatchers.IO)`; B weaves its
   own single-link `meshSeam` to A. Both run concurrently so the greetings cross.
 - A late joiner C dials in and A admits it with `hub.addLink(connectionToC)`
   (`TcpClusterExampleTest.kt`); C weaves its own `meshSeam` to A.

@@ -3,7 +3,7 @@ package us.tractat.kuilt.core
 import kotlinx.coroutines.test.TestResult
 import us.tractat.kuilt.core.discovery.sampleDiscoveryRoster
 import us.tractat.kuilt.core.discovery.sampleDiscoveryRosterSourceFailure
-import us.tractat.kuilt.core.fabric.sampleLinkMemory
+import us.tractat.kuilt.core.fabric.sampleDialAgain
 import us.tractat.kuilt.core.fabric.sampleRedial
 import kotlin.test.Test
 
@@ -97,7 +97,7 @@ class CoreSamplesRunTest {
     fun rosterGateHolds() = sampleRosterGate()
 
     @Test
-    fun linkMemoryHolds(): TestResult = sampleLinkMemory()
+    fun dialAgainHolds(): TestResult = sampleDialAgain()
 
     @Test
     fun redialHolds(): TestResult = sampleRedial()

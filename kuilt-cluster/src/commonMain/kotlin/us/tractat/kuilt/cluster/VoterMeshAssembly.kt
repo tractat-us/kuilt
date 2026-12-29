@@ -13,7 +13,6 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.fabric.AddedLink
 import us.tractat.kuilt.core.fabric.Connection
 import us.tractat.kuilt.core.fabric.ConnectionSource
-import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.Mesh
 import us.tractat.kuilt.core.fabric.acceptPump
 import us.tractat.kuilt.core.fabric.hubMesh
@@ -154,7 +153,7 @@ internal suspend fun CoroutineScope.assembleVoterMesh(
     // Every voter's mesh starts empty; links are added from both ends via addLink (see kdoc).
     val meshes: Map<NodeId, Mesh> = ordered.associateWith { voter ->
         hubMesh(
-            memory = LinkMemory(PeerId(voter.value)),
+            selfId = PeerId(voter.value),
             connections = emptyList(),
             dispatcher = dispatcher,
             random = voterRandom.getValue(voter),

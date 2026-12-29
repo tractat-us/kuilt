@@ -11,7 +11,7 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 
 /** A kuilt to run a room peer on: one of `roomPeerBuilds` in `examples/build.gradle.kts`, on the classpath Gradle resolved for it. */
-internal class KuiltBuild(val name: String, private val release: String, val sharesARoom: Boolean, val classpath: String) {
+internal class KuiltBuild(val name: String, val release: String, val sharesARoom: Boolean, val classpath: String) {
     /** What the path of its jar of [module] has to hold. */
     fun jarHolds(module: String): String = if (isThisCheckout) "/$module/build/" else "/$module-jvm-$release.jar"
     val isThisCheckout: Boolean get() = release.isEmpty()

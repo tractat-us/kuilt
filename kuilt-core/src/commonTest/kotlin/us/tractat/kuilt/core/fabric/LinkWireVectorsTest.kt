@@ -170,7 +170,7 @@ class LinkWireVectorsTest {
         val sent = mutableListOf<String>()
         backgroundScope.launch { theirs.incoming.collect { sent += it.toHexString() } }
         theirs.greetMesh(PeerId("bob"), ByteArray(16) { 0x7F })
-        val mesh = hubMesh(LinkMemory(PeerId("alice")), emptyList(), StandardTestDispatcher(testScheduler), Always(nonce.hexToByteArray()))
+        val mesh = hubMesh(PeerId("alice"), emptyList(), StandardTestDispatcher(testScheduler), Always(nonce.hexToByteArray()))
         // One link that came and went, whose number was the one before.
         val (before, theirsBefore) = connectionPair()
         theirsBefore.greetMesh(PeerId("bob"), ByteArray(16) { 0x7F }, LinkStanding(STANDING.number - 1, trustsNoLink = true))

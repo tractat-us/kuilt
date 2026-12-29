@@ -11,7 +11,6 @@ import kotlinx.coroutines.withTimeout
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.SeamState
-import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.test.RealThreadTestScope
 import us.tractat.kuilt.test.closingAll
@@ -42,7 +41,7 @@ class KtorMeshClientLoomSpokeTornTest {
             val hubId = PeerId("hub")
             val clientId = PeerId("client")
             // A start-empty-and-grow host: legitimately sits empty between joiners → hubMesh.
-            val hub = hubMesh(LinkMemory(hubId), emptyList(), dispatcher, Random(1L))
+            val hub = hubMesh(hubId, emptyList(), dispatcher, Random(1L))
 
             // Accept-pump for exactly one spoke, standing in for hostedOverlay's loop.
             val pumpScope = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())

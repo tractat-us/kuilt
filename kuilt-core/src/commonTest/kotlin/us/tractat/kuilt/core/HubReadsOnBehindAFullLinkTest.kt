@@ -9,7 +9,6 @@ import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.LinkTime
 import us.tractat.kuilt.core.fabric.peerMesh
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
@@ -209,7 +208,7 @@ class HubReadsOnBehindAFullLinkTest {
             val (hubs, mine) = connectionPair()
             val link = HoldableConnection(hubs)
             source.offer(link)
-            return Phone(link, peerMesh(LinkMemory(PHONE), listOf(mine), dispatcher, Random(1))).also { it.greet() }
+            return Phone(link, peerMesh(PHONE, listOf(mine), dispatcher, Random(1))).also { it.greet() }
         }
 
         fun runCurrent() = test.runCurrent()

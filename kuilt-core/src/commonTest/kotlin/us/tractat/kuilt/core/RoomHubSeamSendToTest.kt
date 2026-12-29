@@ -19,7 +19,6 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.SeamTorn
 import us.tractat.kuilt.core.fabric.Connection
-import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
@@ -393,7 +392,7 @@ class RoomHubSeamSendToTest {
         val (serverEnd, clientEnd) = connectionPair(maxFrameBytes = maxFrameBytes, enforcesFrameCeiling = true)
         val link = Link(serverEnd)
         room.source.offer(link)
-        val base = hubMesh(LinkMemory(id), listOf(clientEnd), StandardTestDispatcher(testScheduler), Random(id.hashCode()))
+        val base = hubMesh(id, listOf(clientEnd), StandardTestDispatcher(testScheduler), Random(id.hashCode()))
         val mux = NamedMux(base, backgroundScope)
         val channel = mux.channel(ROOM)
         val heard = mutableListOf<ByteArray>()
