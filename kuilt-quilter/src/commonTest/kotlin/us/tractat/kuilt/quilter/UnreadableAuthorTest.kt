@@ -14,12 +14,14 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 
 /**
- * An author whose whole states cannot be read goes away, is evicted, and comes back (#4572). How far
- * its deltas were heard is all that can tell the ones that are gone from the ones that were missed.
+ * An author whose deltas can be read and whose whole states cannot (#4572). A gap in its deltas can be
+ * closed by nothing else, and when it is evicted and comes back, how far they were heard is all that
+ * can tell the ones that are gone from the ones that were missed.
  */
-class AbsentAuthorTest {
+class UnreadableAuthorTest {
 
     private val codec = QuiltCodec(GSet.serializer(String.serializer()))
     private val self = PeerId("old")
@@ -42,8 +44,13 @@ class AbsentAuthorTest {
         /** For how many authors it remembers a place. */
         val remembered: Int get() = quilter.rememberedCursorsForTest.size
 
-        /** The last Resend it sent. */
-        fun asked(): LongRange? = seam.directed.mapNotNull { codec.decode(it.second) as? QuiltMessage.Resend }.lastOrNull()?.let { it.fromSeq..it.toSeq }
+        private val sent: List<QuiltMessage> get() = seam.directed.map { codec.decode(it.second) }
+
+        /** The deltas it asked for, one range for each Resend. */
+        val asked: List<LongRange> get() = sent.filterIsInstance<QuiltMessage.Resend>().map { it.fromSeq..it.toSeq }
+
+        /** The deltas it said it had. */
+        val acked: List<Long> get() = sent.filterIsInstance<QuiltMessage.Ack>().map { it.seq }
 
         suspend fun hears(message: QuiltMessage, from: PeerId = author) {
             seam.deliver(from, codec.encode(message))
@@ -112,6 +119,46 @@ class AbsentAuthorTest {
         assertEquals((1..5).map { "before $it" }.toSet(), rig.holds)
     }
 
+    /** An ack for deltas that it has not written yet would have it throw them away unheard. */
+    @Test
+    fun anAuthorThatHasWrittenLessThanWasHeardIsNotToldThatItWasHeard() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val rig = heardFiveThenAway()
+        val before = rig.acked
+        rig.state(upThrough = 2, collectedThrough = 2)
+
+        assertAll(
+            { assertEquals(5L, before.lastOrNull(), "rig: it had acked them") },
+            { assertEquals(before, rig.acked) },
+        )
+    }
+
+    /**
+     * Each delta behind a gap shows it again. It is asked about once at once, and then every half
+     * minute, also while further ones come and show further gaps.
+     */
+    @Test
+    fun aGapIsAskedAboutOnceAndThenNowAndThen() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val rig = Rig(this)
+        testScheduler.runCurrent()
+        rig.state(upThrough = 5, collectedThrough = 0)
+        suspend fun asksFor(vararg seqs: Long): List<LongRange> {
+            val before = rig.asked.size
+            seqs.forEach { rig.delta(it, "$it") }
+            testScheduler.advanceTimeBy(9.seconds)
+            testScheduler.runCurrent()
+            return rig.asked.drop(before)
+        }
+
+        assertAll(
+            asksFor(3, 4, 5).let { { assertEquals(listOf(1L..2L), it, "a gap") } },
+            asksFor(8, 9).let { { assertEquals(listOf(6L..7L), it, "another one") } },
+            asksFor(10).let { { assertEquals(emptyList(), it, "no other") } },
+            asksFor(11).let { { assertEquals(listOf(1L..7L), it, "half a minute after the first, for both") } },
+            asksFor(1, 2, 6, 7).let { { assertEquals(emptyList(), it, "all here") } },
+            { assertEquals((1..11).map { "$it" }.toSet(), rig.holds) },
+        )
+    }
+
     /** It restarted while it was away. Its deltas begin at 1 again, and the old place says nothing about them. */
     @Test
     fun anAuthorThatNumbersAgainFromOneIsHeardFromOne() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
@@ -122,7 +169,7 @@ class AbsentAuthorTest {
         val more = heardFiveThenAway()
         more.state(upThrough = 8, collectedThrough = 0) // it has them all, so nothing is taken for heard
         more.delta(9, "again 9")
-        val asked = more.asked()
+        val asked = more.asked.last()
         (1L..8L).forEach { more.delta(it, "again $it") }
 
         val before = (1..5).map { "before $it" }.toSet()

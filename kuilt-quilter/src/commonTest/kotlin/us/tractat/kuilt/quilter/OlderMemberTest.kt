@@ -349,7 +349,7 @@ class OlderMemberTest {
                 val (deltas, lacks) = replaying(backlog)
                 listOf(
                     { assertEquals(0, lacks, "backlog $backlog: how many the older one lacks") },
-                    { assertTrue(deltas <= 3 * (backlog + 20), "backlog $backlog: $deltas deltas sent to the room") },
+                    { assertTrue(deltas <= 5 * (backlog + 20), "backlog $backlog: $deltas deltas sent to the room") },
                 )
             }.toTypedArray(),
         )

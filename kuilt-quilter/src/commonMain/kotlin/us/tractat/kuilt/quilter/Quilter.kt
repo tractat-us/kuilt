@@ -61,10 +61,15 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.crdt.Quilter")
  */
 internal const val RECENT_ROOTS: Int = 16
 
-/** How long one delta is not replayed again, whoever asks for it ([QuiltMessage.Resend]). */
+/**
+ * How long one delta is not replayed again, whoever asks for it ([QuiltMessage.Resend]), or half of
+ * [QuilterConfig.resendRetryInterval] if that is less. A replay goes to the whole room, so one is
+ * enough for all who lack the delta, and no peer can buy more of them with small frames. A requester
+ * whose replay was lost asks again after a whole interval, and that is always answered.
+ */
 internal val REPLAY_PAUSE: Duration = 5.seconds
 
-/** For how many evicted authors a [Quilter] remembers how far it had heard them. */
+/** For how many evicted authors a [Quilter] remembers how far it had heard them: about 25 kB at most. */
 internal const val REMEMBERED_CURSORS: Int = 256
 
 /**
@@ -595,6 +600,12 @@ public class Quilter<S : Quilted<S>>(
     /** Per-sender expected receive seq: expectedReceiveSeq[sender] = next seq we expect. */
     private val expectedReceiveSeq: MutableMap<ReplicaId, Long> = mutableMapOf()
 
+    /**
+     * The receive cursor of each evicted author, for when it comes back ([forgetReplicaOf]). Our vector
+     * does not carry it. It is asked only where a whole state cannot be taken and the first deltas are
+     * gone, since any other state brings its own cursor ([refuseWholeState]). The oldest of
+     * [REMEMBERED_CURSORS] goes first. Under [lock].
+     */
     private val rememberedCursors: LinkedHashMap<ReplicaId, Long> = LinkedHashMap()
 
     /** Exposed internally so tests can count what is remembered. */
@@ -640,7 +651,7 @@ public class Quilter<S : Quilted<S>>(
      * to re-fire after [QuilterConfig.resendRetryInterval]. The job is cancelled
      * when the gap closes or a new Resend supersedes it for the same sender.
      */
-    private val pendingResendJobs: MutableMap<ReplicaId, Job> = mutableMapOf()
+    private val pendingResends: MutableMap<ReplicaId, OpenResend> = mutableMapOf()
 
     /**
      * Pending FullState retry jobs per peer: when a [QuiltMessage.FullState] is sent
@@ -884,8 +895,8 @@ public class Quilter<S : Quilted<S>>(
     override fun onClose() {
         logger.debug { "[Quilter/$replica] close() — anti-entropy ran $antiEntropyCount iteration(s)" }
         lock.section {
-            pendingResendJobs.values.forEach { it.cancel() }
-            pendingResendJobs.clear()
+            pendingResends.values.forEach { it.retry.cancel() }
+            pendingResends.clear()
             pendingFullStateJobs.values.forEach { it.cancel() }
             pendingFullStateJobs.clear()
             // The senders in [fullStateSlots] and [newestSlots] are not touched here. They are
@@ -1527,10 +1538,18 @@ public class Quilter<S : Quilted<S>>(
      * request, and the next root match restores the component. That ends once every peer that
      * linked to the replica has evicted it too. A replica we only ever heard of through a relay
      * names no peer here, and is not pruned.
+     *
+     * One thing is lost with the cursor where that replica's whole states cannot be read: which of
+     * its deltas we have had. Its place is therefore remembered apart ([rememberedCursors]).
      */
     private fun forgetReplicaOf(peer: PeerId) {
         val gone = replicaOf.remove(peer) ?: return
         if (gone in replicaOf.values) return
+        expectedReceiveSeq[gone]?.let { cursor ->
+            rememberedCursors.remove(gone) // so that it goes to the end
+            rememberedCursors[gone] = cursor
+            if (rememberedCursors.size > REMEMBERED_CURSORS) rememberedCursors.remove(rememberedCursors.keys.first())
+        }
         forgetReceived(gone)
     }
 
@@ -1862,6 +1881,7 @@ public class Quilter<S : Quilted<S>>(
     private fun forgetNumbering(ackTarget: PeerId, author: ReplicaId) {
         logger.debug { "$author numbers its deltas from 1 again" }
         forgetReceived(author)
+        rememberedCursors.remove(author)
         newestSlots[NewestKey.Ack(ackTarget, author)]?.owed = null
     }
 
@@ -1885,8 +1905,7 @@ public class Quilter<S : Quilted<S>>(
         if (remaining == null) {
             cancelResendRetry(senderReplica)
         } else {
-            val stillExpected = expectedReceiveSeq[senderReplica] ?: 1L
-            scheduleResendRetry(ackTarget, senderReplica, stillExpected, remaining.keys.max())
+            scheduleResendRetry(ackTarget, senderReplica, remaining.keys.max())
         }
     }
 
@@ -1922,9 +1941,27 @@ public class Quilter<S : Quilted<S>>(
         pendingInbound.getOrPut(senderReplica) { mutableMapOf() }[seq] = delta
     }
 
+    /**
+     * Asks [to] for [sender]'s deltas in this range, now and until they come.
+     *
+     * Each delta that arrives behind a gap comes here, with the whole gap. A sender whose whole state
+     * we cannot read answers with deltas only, so asking for all of it each time would have the whole
+     * gap replayed to the room each time. While a retry is open there, only what it does not ask for
+     * yet is asked for now, and the retry covers that too. It keeps its time, or steady losses would
+     * put it off for ever.
+     */
     private fun requestResend(to: PeerId, sender: ReplicaId, fromSeq: Long, toSeq: Long) {
-        sendResend(to, sender, fromSeq, toSeq)
-        scheduleResendRetry(to, sender, fromSeq, toSeq)
+        val open = pendingResends[sender]
+        if (open == null || to !in unreadableRoots) {
+            sendResend(to, sender, fromSeq, toSeq)
+            scheduleResendRetry(to, sender, toSeq)
+            return
+        }
+        val buffered = pendingInbound[sender].orEmpty()
+        val notAskedFor = (maxOf(fromSeq, open.toSeq + 1)..toSeq).firstOrNull { it !in buffered }
+        if (notAskedFor != null) sendResend(to, sender, notAskedFor, toSeq)
+        open.to = to
+        open.toSeq = maxOf(open.toSeq, toSeq)
     }
 
     private fun sendResend(to: PeerId, sender: ReplicaId, fromSeq: Long, toSeq: Long) {
@@ -1942,25 +1979,31 @@ public class Quilter<S : Quilted<S>>(
         }
     }
 
-    private fun scheduleResendRetry(to: PeerId, sender: ReplicaId, fromSeq: Long, toSeq: Long) {
-        pendingResendJobs[sender]?.cancel()
-        pendingResendJobs[sender] = launchAfterRelease {
+    /** Asks again for what is missing up to [toSeq], once [QuilterConfig.resendRetryInterval] has passed. Under [lock]. */
+    private fun scheduleResendRetry(to: PeerId, sender: ReplicaId, toSeq: Long) {
+        cancelResendRetry(sender)
+        val retry = launchAfterRelease {
             delay(config.resendRetryInterval)
             // Lock the state re-check + reschedule, NOT the preceding delay. `sendResend` only
             // creates the send, which starts once the lock is let go.
             lock.section {
+                val open = pendingResends[sender] ?: return@section
                 // Re-check that the gap is still open before retrying.
                 val stillExpecting = expectedReceiveSeq[sender] ?: 1L
-                if (stillExpecting <= toSeq) {
-                    sendResend(to, sender, stillExpecting, toSeq)
-                    scheduleResendRetry(to, sender, stillExpecting, toSeq)
+                if (stillExpecting <= open.toSeq) {
+                    val buffered = pendingInbound[sender].orEmpty()
+                    var lastMissing = open.toSeq
+                    while (lastMissing in buffered) lastMissing--
+                    sendResend(open.to, sender, stillExpecting, lastMissing)
+                    scheduleResendRetry(open.to, sender, open.toSeq)
                 }
             }
         }
+        pendingResends[sender] = OpenResend(to, toSeq, retry)
     }
 
     private fun cancelResendRetry(sender: ReplicaId) {
-        pendingResendJobs.remove(sender)?.cancel()
+        pendingResends.remove(sender)?.retry?.cancel()
     }
 
     /**
@@ -2130,11 +2173,19 @@ public class Quilter<S : Quilted<S>>(
      * says ([collectedThrough]). Otherwise each later delta would ask for that one, and get a whole
      * state, again. A delta that [author] still has is asked for until it comes.
      *
+     * An author that we evicted comes back with its old deltas gone, which may all have been heard
+     * ([rememberedCursors]). Then it goes on from there. Not if it has written fewer since than we had
+     * heard: it has started numbering again.
+     *
      * A state from before the gap we ask about, as when [author] has started numbering again, ends
      * the retry. If the gap is real, the next digest shows it. Under [lock].
      */
     private fun refuseWholeState(sender: PeerId, author: ReplicaId, bytes: ByteArray, upThrough: Long, collectedThrough: Long) {
         unreadableRoots[sender] = fnv1a64(bytes)
+        if ((expectedReceiveSeq[author] ?: 1L) <= collectedThrough) {
+            val heardThrough = (rememberedCursors.remove(author) ?: 1L) - 1
+            if (heardThrough <= upThrough) resyncReceiveCursor(sender, author, heardThrough)
+        }
         val next = expectedReceiveSeq[author] ?: 1L
         when {
             next <= collectedThrough -> stopAt(sender, author, next)
@@ -2257,7 +2308,7 @@ public class Quilter<S : Quilted<S>>(
                 if (clock.now() - since < config.dominatedDigestBackstop.inWholeMilliseconds) return
                 requestFullStateIfAllowed(sender, msg, firstOnThisLink)
             }
-            resendable > ours[msg.sender] && msg.sender !in pendingResendJobs -> {
+            resendable > ours[msg.sender] && msg.sender !in pendingResends -> {
                 dominatedSince.remove(sender)
                 val from = expectedReceiveSeq[msg.sender] ?: 1L
                 requestResend(sender, msg.sender, fromSeq = from, toSeq = resendable)
@@ -2505,10 +2556,14 @@ public class Quilter<S : Quilted<S>>(
         return weight
     }
 
-    /** Re-broadcasts the deltas in [range] that are still buffered. Under [lock]. */
+    /** Re-broadcasts the deltas in [range] that are still buffered, but for those just replayed ([REPLAY_PAUSE]). Under [lock]. */
     private fun replay(range: LongRange) {
+        val now = clock.now()
+        val pause = minOf(REPLAY_PAUSE, config.resendRetryInterval / 2).inWholeMilliseconds
         for (seq in range) {
             val pending = pendingDeltas[seq] ?: continue
+            if (pending.replayedAt?.let { now - it < pause } == true) continue
+            pending.replayedAt = now
             val frame = encodeDelta(seq, pending.delta)
             // Not a child of [writeSends]: [drainAndClose] does not wait for what a peer asked for.
             launchAfterRelease { broadcastOrLog(frame) }
@@ -2551,9 +2606,15 @@ internal fun contiguousFrontier(dots: Set<Dot>, floor: VersionVector): VersionVe
 /**
  * One of a [Quilter]'s own deltas, kept until every target has acked it. [encodedBytes] is the size
  * of the frame it was first broadcast in, and [delta] may be several writes joined, which a replay reproduces exactly, so a range can be
- * weighed without encoding it again (#4452).
+ * weighed without encoding it again (#4452). [replayedAt] is when it was last replayed, on the
+ * [Quilter]'s clock and under its lock, or `null`.
  */
-internal class PendingDelta<S>(val delta: S, val encodedBytes: Int)
+internal class PendingDelta<S>(val delta: S, val encodedBytes: Int) {
+    var replayedAt: Long? = null
+}
+
+/** A [QuiltMessage.Resend] to [to] through [toSeq] that has not closed its gap yet, and the [retry] that asks again. Mutated only under the owning [Quilter]'s lock. */
+private class OpenResend(var to: PeerId, var toSeq: Long, val retry: Job)
 
 /**
  * Local writes a [Quilter] holds back, joined into one [delta] that has no seq yet (#4452). [weight]

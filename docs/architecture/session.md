@@ -221,7 +221,10 @@ it every time, and not once. So the group also has to go on without it: still sh
   write. If the sender still has the delta, it must *not* stop: that sender may write nothing new, and only hold what another member wrote. One lost
   delta would cut it off for good.
 - **A member that cannot read a sender's whole state asks it for deltas only** (`deltasOnly` in a `Resend`). A sender otherwise answers with its state
-  as soon as that weighs less than the deltas.
+  as soon as that weighs less than the deltas. It asks for a gap once, and then every half minute, and not again at each delta behind the gap.
+- **A sender replays a delta at most once in 5 seconds,** whoever asks. A replay goes to the whole room, and a small `Resend` can name all of them.
+- **A member remembers how far it had heard an author that it evicts,** for the last 256 of them. The author comes back with its old deltas gone and a state that
+  cannot be read, so nothing else can tell a delta that was heard from one that was missed.
 - **`BoundedCounterTransferCoordinator` skips unknown fields.** Its bytes do not change.
 - **The messages for builds from before the floor go:** the `RootDigest` beside each `VectorDigest`, and the whole state sent to a peer that has not
   shown that it reads digests. The minimum rises in the same PR, so nobody needs them. Left in, the table below would keep them for ever.
@@ -234,6 +237,17 @@ The floor build is the one that will be old, so it has to know this rule from th
   Nobody sends it the same state twice, but each write makes a new one, and the member asks for that. So while others write, it still gets one whole
   state in about every round: seven newer members sent it 60 to 66 in an hour. In a quiet room each of them sends one, and that is all. In both,
   once the member has written something, they ask for its whole state in about every other round. A later build can stop asking.
+
+  **What it can still lose for good, until it updates:** everything that another member writes, though it could read all of it. That happens if one delta is gone
+  before it was heard, and that member's states already hold something new. A member drops its deltas for those that it has not heard for five
+  minutes and that have left the room (`evictionAfter`). So it is enough that
+  - the old one is away that long, and the other writes something meanwhile;
+  - or the other one is, and writes something there;
+  - or the old app restarts from what it had saved, and no longer knows how far it had heard;
+  - or it joins when the first deltas are gone already.
+
+  An absence in which nobody wrote costs nothing. The app sees the other one in `peersAhead`, as it does each member whose state it could not read, and
+  its data stands still. The others still get what it writes. Once it has updated, it reads the next whole state and has everything.
 - **In Raft,** `LogEntry` has the same number. What is new in such an entry goes in its `command`, so an older node stores it and passes it on whole. It applies nothing
   from there on, tells the app, and does not stand for election, but still stores, acks and votes. Today it would hand the entry to the app as a move.
   The bytes of today's entries do not change. The stored log gets a new format version, which also reads the old one.

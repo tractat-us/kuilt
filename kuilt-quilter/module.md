@@ -54,7 +54,9 @@ say otherwise.
 
 - **A peer on a newer kuilt that this build cannot follow** is named in `Quilter.peersAhead`. Its
   states say, in a number called `needs`, that a reader has to know something this build does not.
-  They are neither applied nor acked. Ask your user to update.
+  They are neither applied nor acked. Ask your user to update. Until then this member goes on with
+  the changes that it can read, but it can miss everything that such a peer writes from some point
+  on: after five minutes apart in which that peer wrote, or after a restart of this app.
 - **A state that your own serializer refuses** is dropped and not acked, and logged as a warning
   once for each peer. This is about your app's versions, so it adds nobody to `peersAhead`. From
   then on this member misses everything that peer writes, so don't write a value that an older
