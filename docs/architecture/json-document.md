@@ -83,7 +83,8 @@ write each time.
 
 An app holds the id of an element from what it last showed. Somebody else's remove arrives, and then the user taps.
 
-- **`insert` after an element that is gone works.** The id holds the position, so the place is known.
+- **`insert` after an element that is gone works.** The id holds the position, so the place is known. If the whole list is gone, it is made again. But if a plain value or an
+  object stands in its place, the `insert` is refused like a `set`: who names an element saw a list, and does not mean to take away what came after it.
 - **`set` below it, or of it, is refused with `ElementGoneException`,** which has a name of its own so that an app can tell it from a fault. Making the element again would
   bring back something that the user did not see go, with one field in it.
 - **`remove` does nothing,** as the user has what they wanted.
