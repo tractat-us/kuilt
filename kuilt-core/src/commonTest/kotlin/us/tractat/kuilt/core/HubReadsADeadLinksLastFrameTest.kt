@@ -115,6 +115,37 @@ class HubReadsADeadLinksLastFrameTest {
         }
     }
 
+    /** The hub has asked whether the link lives, and it dies before the member is listed. The end of the id's wait came too early to find anybody. */
+    @Test
+    fun aLinkThatDiesJustBeforeItsMemberIsListedDoesNotStay(): TestResult = test {
+        val hub = RoomHubSeam("table", server, RoomAuthorizer.AllowAll)
+        val read = hub.read(this)
+        var waitIsOver = {}
+        var answeredAlive = 0
+        val link = object : OutboundSender {
+            override suspend fun send(payload: ByteArray) = Unit
+            override val wire: SpokeWire = SpokeWire.ReadsRoomIds { _, onOver ->
+                waitIsOver = onOver
+                true
+            }
+            override val lost: Boolean
+                get() {
+                    if (answeredAlive > 0) return true
+                    // "Alive", and then it dies: what a second thread does.
+                    answeredAlive++
+                    waitIsOver()
+                    return false
+                }
+        }
+        hub.hears("hello", on = link)
+        runCurrent()
+        assertAll(
+            { assertEquals(1, answeredAlive, "rig") },
+            { assertEquals(setOf(server), hub.peers.value) },
+            { assertEquals(listOf("hello"), read) },
+        )
+    }
+
     /** Somebody else can take the free id while the dead link is told the room's. The late frame is then not theirs. */
     @Test
     fun aDeadLinksFrameIsNotCreditedToWhoeverTookTheIdMeanwhile(): TestResult = test {

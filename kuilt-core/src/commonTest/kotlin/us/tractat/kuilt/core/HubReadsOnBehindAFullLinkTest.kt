@@ -104,6 +104,63 @@ class HubReadsOnBehindAFullLinkTest {
         )
     }
 
+    /** The loom leaves its links open. A frame of the room that waits behind the id still goes, and so the id has to go too. */
+    @Test
+    fun aLoomThatClosesWhileTheIdWaitsStillSendsIt(): TestResult = table {
+        phone.fillLink()
+        phone.say("new", "hello")
+        runCurrent()
+        backgroundScope.launch { new.seam.broadcast("one".encodeToByteArray()) }
+        runCurrent()
+        val listed = new.seam.peers.value
+        loom.close()
+        runCurrent()
+        phone.link.releaseAll()
+        runCurrent()
+        assertAll(
+            { assertEquals(setOf(SERVER, PHONE), listed, "rig: listed while the id waits") },
+            { assertEquals(listOf("large", "id of new", "one"), phone.got) },
+        )
+    }
+
+    /** The room is closed and hosted again under the same id while the id waits. The one that waits does for both. */
+    @Test
+    fun itLeavesARoomThatWasHostedAgainAtOnceToo(): TestResult = table {
+        phone.fillLink()
+        phone.say("new", "hello")
+        runCurrent()
+        new.seam.close()
+        val again = Room(loom.host(Pattern("new")), test)
+        phone.say("new", "hello again")
+        phone.say("slow", "wait")
+        runCurrent()
+        val before = again.seam.peers.value
+        phone.seam.close()
+        runCurrent()
+        assertAll(
+            { assertEquals(listOf("hello again"), again.read) },
+            { assertEquals(setOf(SERVER, PHONE), before) },
+            { assertEquals(setOf(SERVER), again.seam.peers.value) },
+        )
+    }
+
+    /** The link refuses the id at once, so the room does not take the phone in, and does not read it. */
+    @Test
+    fun aPhoneWhoseLinkIsGoneBeforeItsFirstWordIsReadIsNotTakenIn(): TestResult = table {
+        phone.say("slow", "wait")
+        phone.say("new", "hello")
+        runCurrent()
+        phone.seam.close()
+        runCurrent()
+        val framesBefore = loom.framesReadForTest.value
+        slowDecides.complete(false)
+        runCurrent()
+        assertAll(
+            { assertEquals(framesBefore + 1, loom.framesReadForTest.value, "rig: the hub came to the word after the link had gone") },
+            { assertEquals(emptyList(), new.read) },
+        )
+    }
+
     /** A phone with two links says a word on each in turn, and reads neither. Each time the room changes to the other link. */
     @Test
     fun aRoomsIdWaitsOnceOnALinkHoweverOftenThePhoneChangesLinks(): TestResult = table {
@@ -136,7 +193,7 @@ class HubReadsOnBehindAFullLinkTest {
         /** The hub reads nothing more on a link while this is open and the link has spoken in the room "slow". */
         val slowDecides = CompletableDeferred<Boolean>()
         private val policy = RoomAuthorizer { _, room -> room != "slow" || slowDecides.await() }
-        private val loom = MuxServerLoom(source, backgroundScope, SERVER, policy, dispatcher, random = Random(0))
+        val loom = MuxServerLoom(source, backgroundScope, SERVER, policy, dispatcher, random = Random(0))
         lateinit var old: Room
         lateinit var new: Room
         lateinit var phone: Phone
