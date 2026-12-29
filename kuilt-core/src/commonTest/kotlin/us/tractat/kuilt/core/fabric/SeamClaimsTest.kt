@@ -83,7 +83,7 @@ class SeamClaimsTest {
     fun aMeshIsEncryptedOnlyWhileEveryLinkIs() = scenario {
         val (secret, secretFarEnd) = link(testLinkTraits(encrypted = Claim.Yes))
         val (plain, plainFarEnd) = link(testLinkTraits(encrypted = Claim.No("plain")))
-        val mesh = async { hubMesh(LinkMemory(PeerId("self")), listOf(secret, plain), UnconfinedTestDispatcher(testScheduler), random = Random(0)) }
+        val mesh = async { hubMesh(PeerId("self"), listOf(secret, plain), UnconfinedTestDispatcher(testScheduler), random = Random(0)) }
         listOf(secretFarEnd, plainFarEnd).mapIndexed { i, end ->
             async {
                 end.greetMesh(PeerId("peer-$i"), meshNonce(i.toByte()))
@@ -103,7 +103,7 @@ class SeamClaimsTest {
 
     @Test
     fun aMeshWithNoLinkClaimsNothing() = scenario {
-        val seam = hubMesh(LinkMemory(PeerId("self")), emptyList(), UnconfinedTestDispatcher(testScheduler), random = Random(0))
+        val seam = hubMesh(PeerId("self"), emptyList(), UnconfinedTestDispatcher(testScheduler), random = Random(0))
         assertEquals(Claim.No("there is no link"), seam.capability.value.encrypted)
         seam.close()
     }

@@ -30,7 +30,6 @@ import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.composite.CompositeLoom
 import us.tractat.kuilt.core.fabric.Connection
-import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.LinkTime
 import us.tractat.kuilt.core.fabric.greeted
 import us.tractat.kuilt.core.fabric.peerMesh
@@ -110,7 +109,7 @@ class SlowLinkRoomTest {
         val source = InMemoryConnectionSource()
         val hub = MuxServerLoom(source, backgroundScope, PeerId("a"), RoomAuthorizer.AllowAll, dispatcher(), random = Random(0)).host(Pattern("table"))
         source.offer(left)
-        hub to NamedMux(peerMesh(LinkMemory(PeerId("b")), listOf(right), dispatcher(), Random(1)), backgroundScope).channel("table")
+        hub to NamedMux(peerMesh(PeerId("b"), listOf(right), dispatcher(), Random(1)), backgroundScope).channel("table")
     }
 
     @Test
@@ -291,7 +290,7 @@ class SlowLinkRoomTest {
     private suspend fun TestScope.links(ends: Pair<Connection, Connection>) = open(ends) { conn, id -> greeted(conn, id, dispatcher(), emptySet()) }
 
     private suspend fun TestScope.meshes(ends: Pair<Connection, Connection>, ids: Pair<String, String> = "a" to "b") =
-        open(ends, ids) { conn, id -> peerMesh(LinkMemory(id), listOf(conn), dispatcher(), Random(id.value.hashCode())) }
+        open(ends, ids) { conn, id -> peerMesh(id, listOf(conn), dispatcher(), Random(id.value.hashCode())) }
 
     private suspend fun TestScope.composite(id: String, vararg plies: Seam): Seam =
         CompositeLoom(plies.mapIndexed { n, ply -> PlyId("ply-$n") to given(ply) }, dispatcher = dispatcher()).host(Pattern(id))

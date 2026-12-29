@@ -11,7 +11,6 @@ import kotlinx.coroutines.withTimeout
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.SeamState
-import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.test.RealThreadTestScope
 import us.tractat.kuilt.test.closingAll
@@ -26,7 +25,7 @@ import kotlin.test.assertIs
  * peer — the hub — goes away. This regression pins that the spoke honours the
  * `incoming`-completes-on-Torn contract when the hub drops the link mid-session.
  *
- * Before #1436 the loom built its spoke seam with `meshSeam` (hub semantics: never self-torns on
+ * Before #1436 the loom built its spoke seam as a hub mesh (never self-torns on
  * drain), so a hub disconnect left the spoke stuck `Woven` forever with `incoming` never
  * completing — #1386's violation in a shipping production path. After the migration to `peerMesh`
  * the spoke latches [SeamState.Torn] and completes [incoming] the instant its last link drops.
@@ -42,7 +41,7 @@ class KtorMeshClientLoomSpokeTornTest {
             val hubId = PeerId("hub")
             val clientId = PeerId("client")
             // A start-empty-and-grow host: legitimately sits empty between joiners → hubMesh.
-            val hub = hubMesh(LinkMemory(hubId), emptyList(), dispatcher, Random(1L))
+            val hub = hubMesh(hubId, emptyList(), dispatcher, Random(1L))
 
             // Accept-pump for exactly one spoke, standing in for hostedOverlay's loop.
             val pumpScope = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())

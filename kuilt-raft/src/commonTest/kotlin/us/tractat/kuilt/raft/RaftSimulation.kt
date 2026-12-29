@@ -538,14 +538,18 @@ class RaftSimulation(
 
     /** Folds a node's [Committed] stream into opaque bytes — entries append, installs reset to the snapshot state. */
     private class AppliedStateMachine {
-        private val acc = ArrayList<Byte>()
+        private val acc = ArrayList<ByteArray>()   // not one object for each byte: a run can commit many MiB
         fun apply(c: Committed) = when (c) {
-            is Committed.Entry -> { acc.addAll(c.entry.command.asList()); Unit }
+            is Committed.Entry -> { acc += c.entry.command; Unit }
             // Raft bookkeeping carries no state bytes — it moves an applied index, not applied state.
             is Committed.Internal -> Unit
-            is Committed.Install -> { acc.clear(); acc.addAll(c.snapshot.state.asList()); Unit }
+            is Committed.Install -> { acc.clear(); acc += c.snapshot.state; Unit }
         }
-        fun bytes(): ByteArray = acc.toByteArray()
+        fun bytes(): ByteArray {
+            val all = ByteArray(acc.sumOf { it.size })
+            acc.fold(0) { at, part -> part.copyInto(all, at); at + part.size }
+            return all
+        }
     }
 
     suspend fun checkInvariants() {

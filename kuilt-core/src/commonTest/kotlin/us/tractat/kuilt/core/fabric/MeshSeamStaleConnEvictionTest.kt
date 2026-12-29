@@ -54,7 +54,7 @@ class MeshSeamStaleConnEvictionTest {
 
         // Build the hub with connA as peer-1's only link. Far-end nonce 0xFF so connB (nonce 0x00)
         // deterministically wins the dedup tiebreak later.
-        val meshDeferred = async { hubMesh(LinkMemory(self), listOf(connA), dispatcher, Random(42)) }
+        val meshDeferred = async { hubMesh(self, listOf(connA), dispatcher, Random(42)) }
         val handshakeA = async { driveFarEnd(theirsA, peer, ByteArray(NONCE_LEN) { 0xFF.toByte() }) }
         val mesh = meshDeferred.await()
         handshakeA.await()

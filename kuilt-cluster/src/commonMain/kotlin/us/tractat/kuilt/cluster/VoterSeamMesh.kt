@@ -22,7 +22,7 @@ import us.tractat.kuilt.raft.raftNode
  * separate machines**: the only thing crossing between them is the real fabric each seam rides.
  *
  * It says nothing about *how* the seams are formed. A deployment supplies real WebSocket/TCP
- * seams (e.g. a `meshSeam` of server-to-server connections — see `voterMeshOverWebSockets` on
+ * seams (e.g. a `peerMesh` of server-to-server connections — see `voterMeshOverWebSockets` on
  * JVM/Android); a test supplies loopback ones. That separation is deliberate: which fabric bonds
  * the servers, and how they discover and dial each other, is a deployment concern, not a property
  * of the consensus core.

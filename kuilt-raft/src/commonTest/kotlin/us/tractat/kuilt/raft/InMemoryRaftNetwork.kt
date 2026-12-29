@@ -17,6 +17,7 @@ import kotlinx.coroutines.launch
 import us.tractat.kuilt.raft.internal.RaftMessage
 import us.tractat.kuilt.raft.internal.raftCbor
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 class InMemoryRaftNetwork(
@@ -171,10 +172,12 @@ class InMemoryRaftNetwork(
     /**
      * Give the directed link `from → to` a pace. Its messages go one after another, each for as long as its size takes at
      * [bytesPerSecond]. `sendTo` returns once the link has taken the message, as a paced `Seam` does: it takes [window]
-     * bytes ahead, and one message of any size when nothing else is on its way. A [setLinkLatency] comes on top.
+     * bytes ahead, and one message of any size when nothing else is on its way. A [setLinkLatency] comes on top. Called
+     * again it changes the pace for what goes from now on, and the messages stay in their order.
      */
     fun setLinkPace(from: NodeId, to: NodeId, bytesPerSecond: Int, window: Int = 256 * 1024) {
         val scope = checkNotNull(deliveryScope) { "setLinkPace requires a deliveryScope" }
+        paced[from to to]?.let { return it.become(bytesPerSecond, window) }
         paced[from to to] = PacedLink(bytesPerSecond, window) {
             arrived(Sent(from, to, raftCbor.decodeFromByteArray(RaftMessage.serializer(), it.bytes)))
             handOver(from, to, it)
@@ -202,12 +205,17 @@ class InMemoryRaftNetwork(
 
 /** A link that carries [bytesPerSecond] and takes [window] bytes ahead. See [InMemoryRaftNetwork.setLinkPace]. */
 private class PacedLink(
-    private val bytesPerSecond: Int,
-    private val window: Int,
+    private var bytesPerSecond: Int,
+    private var window: Int,
     private val deliver: suspend (RaftEnvelope) -> Unit,
 ) {
     private val queue = Channel<RaftEnvelope>(Channel.UNLIMITED)
     private val onItsWay = MutableStateFlow(0)
+
+    fun become(bytesPerSecond: Int, window: Int) {
+        this.bytesPerSecond = bytesPerSecond
+        this.window = window
+    }
 
     suspend fun send(message: RaftEnvelope) {
         val size = message.bytes.size
@@ -217,9 +225,13 @@ private class PacedLink(
     }
 
     suspend fun carry() {
+        var owed = Duration.ZERO   // a delay is a whole number of ms, which many small messages would feel
         for (message in queue) {
             val size = message.bytes.size
-            delay(1.seconds * (size.toDouble() / bytesPerSecond))
+            owed += 1.seconds * (size.toDouble() / bytesPerSecond)
+            val whole = owed.inWholeMilliseconds.milliseconds
+            delay(whole)
+            owed -= whole
             deliver(message)
             onItsWay.update { it - size }
         }

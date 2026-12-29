@@ -15,7 +15,6 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Principal
 import us.tractat.kuilt.core.PrincipalAttested
 import us.tractat.kuilt.core.Rendezvous
-import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.test.RealThreadTestScope
 import us.tractat.kuilt.test.closingAll
@@ -44,7 +43,7 @@ class KtorConnectionSourceAttestationTest {
 
             val hubId = PeerId("hub")
             val clientId = PeerId("client")
-            val hub = hubMesh(LinkMemory(hubId), emptyList(), dispatcher, Random(1L))
+            val hub = hubMesh(hubId, emptyList(), dispatcher, Random(1L))
 
             // Accept-pump for exactly one spoke, standing in for hostedOverlay's loop.
             val pumpScope = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())
@@ -95,7 +94,7 @@ class KtorConnectionSourceAttestationTest {
 
             val hubId = PeerId("hub")
             val clientId = PeerId("client")
-            val hub = hubMesh(LinkMemory(hubId), emptyList(), dispatcher, Random(1L))
+            val hub = hubMesh(hubId, emptyList(), dispatcher, Random(1L))
 
             val pumpScope = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())
             val accepted = pumpScope.async { source.accept().also { hub.addLink(it) } }

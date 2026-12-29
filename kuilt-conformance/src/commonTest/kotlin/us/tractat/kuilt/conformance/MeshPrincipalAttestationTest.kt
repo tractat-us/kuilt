@@ -8,7 +8,6 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Principal
 import us.tractat.kuilt.core.PrincipalRoster
 import us.tractat.kuilt.core.Seam
-import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.Mesh
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.core.withPrincipal
@@ -17,7 +16,7 @@ import kotlin.coroutines.CoroutineContext
 import kotlin.random.Random
 
 /**
- * The flat in-memory mesh ([meshSeam]) satisfies the principal-attestation contract: a link admitted
+ * The flat in-memory mesh ([peerMesh]) satisfies the principal-attestation contract: a link admitted
  * carrying a [Principal] (via [withPrincipal]) is reported on the mesh's [PrincipalRoster], updates on
  * reconnect, and clears on drop/close.
  *
@@ -35,7 +34,7 @@ class MeshPrincipalAttestationTest : PrincipalAttestationConformanceSuite() {
     ): AttestationHarness = MeshHarness(
         scope,
         dispatcher,
-        hub = hubMesh(LinkMemory(PeerId("hub")), emptyList(), dispatcher, random),
+        hub = hubMesh(PeerId("hub"), emptyList(), dispatcher, random),
     )
 
     private class MeshHarness(
@@ -69,7 +68,7 @@ class MeshPrincipalAttestationTest : PrincipalAttestationConformanceSuite() {
             val (hubEnd, farEnd) = connectionPair()
             // The far end is a real mesh so its Hello crosses the hub's — run it concurrently.
             val far: Deferred<Mesh> = scope.async {
-                hubMesh(LinkMemory(peer), listOf(farEnd), dispatcher, Random((seed++).toLong()))
+                hubMesh(peer, listOf(farEnd), dispatcher, Random((seed++).toLong()))
             }
             hub.addLink(hubEnd.withPrincipal(principal))
             farByPeer[peer] = far.await()

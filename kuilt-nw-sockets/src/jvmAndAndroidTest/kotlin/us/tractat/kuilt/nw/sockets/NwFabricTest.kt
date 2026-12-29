@@ -3,11 +3,16 @@
 package us.tractat.kuilt.nw.sockets
 
 import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: real loopback sockets, which no test scheduler can drive
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.plus
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -22,9 +27,13 @@ import us.tractat.kuilt.nw.NwPeerTag
 import us.tractat.kuilt.nw.NwWeaveReturn
 import us.tractat.kuilt.test.assertAll
 import java.net.InetAddress
+import java.nio.channels.AsynchronousChannelGroup
+import java.security.SecureRandom
+import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -55,6 +64,31 @@ class NwFabricTest {
                 seams.forEach { it.close() }
             }
         }
+    }
+
+    /** Whoever owns the scope can end the wait for a peer that does not close (#4784). */
+    @Test
+    fun aClosedLoomWaitsForItsPeersInItsOwnScope() = onLoopback {
+        val group = AsynchronousChannelGroup.withFixedThreadPool(2, daemons)
+        val owner = Job(scope.coroutineContext.job)
+        val loom = socketNwLoom(
+            SERVICE_TYPE, ROOM_KEY, network, InetAddress.getLoopbackAddress(), group, scope + owner, SecureRandom(), PeerId("loom"),
+            weaveReturns = NwWeaveReturn.AtOnce,
+        )
+        val seam = loom.host(Pattern("table"))
+        val peer = sockets(keyFor(ROOM_KEY)).dial(network.awaitListed("loom").addresses.single())
+        delay(200.milliseconds) // for the loom to have the link too
+        seam.close()
+        loom.close()
+        delay(500.milliseconds)
+        val waited = owner.children.any { it.isActive }
+
+        owner.cancelAndJoin()
+        group.shutdown()
+        val ended = withContext(Dispatchers.IO) { group.awaitTermination(3, TimeUnit.SECONDS) } // the wait itself takes 10 s
+        peer.drop()
+        group.shutdownNow()
+        assertAll({ assertTrue(waited, "the peer has not closed") }, { assertTrue(ended, "a socket was still open") })
     }
 
     /**

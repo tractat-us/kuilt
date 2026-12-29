@@ -18,9 +18,9 @@ import org.slf4j.LoggerFactory
 import us.tractat.kuilt.core.CoreInternalApi
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
-import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.LinkNotOpenedException
 import us.tractat.kuilt.core.fabric.LinkTime
+import us.tractat.kuilt.core.fabric.MeshLimits
 import us.tractat.kuilt.core.fabric.peerMesh
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.fabric.HoldableConnection
@@ -29,6 +29,7 @@ import us.tractat.kuilt.test.fabric.connectionPair
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 /** Whoever runs the hub can read in its log that a user is kept out, and until when (#4572). JVM only, since it reads what Logback got. */
@@ -88,6 +89,19 @@ class HostedMeshKeptOutLogTest {
         assertEquals(listOf(KEPT_OUT), infoLines())
     }
 
+    /** Whatever the mesh tells of a spoke is in the log, for whoever looks closer. */
+    @Test
+    fun whatTheMeshTellsIsADebugLine(): TestResult = test {
+        stall()
+        assertEquals(
+            listOf("hostedMesh: Stalled(spoke, refusedFor=0s)", "hostedMesh: FramesLost(spoke, frames=1, bytes=1)"),
+            lines(Level.DEBUG),
+        )
+    }
+
+    @Test
+    fun aSpokeIsLetGoAfterTheHostsOwnBound(): TestResult = test(MeshLimits(stallBound = 3.seconds)) { stall(after = 3.seconds) }
+
     private fun lines(level: Level) = appender.list.filter { it.level == level }.map { it.formattedMessage }
     private fun infoLines() = lines(Level.INFO)
 
@@ -97,7 +111,7 @@ class HostedMeshKeptOutLogTest {
             val (hubEnd, spokeEnd) = connectionPair()
             testScope.backgroundScope.launch {
                 try {
-                    peerMesh(LinkMemory(SPOKE), listOf(spokeEnd), StandardTestDispatcher(testScope.testScheduler))
+                    peerMesh(SPOKE, listOf(spokeEnd), StandardTestDispatcher(testScope.testScheduler))
                 } catch (_: LinkNotOpenedException) {
                     // It was not let in.
                 }
@@ -109,21 +123,23 @@ class HostedMeshKeptOutLogTest {
         }
 
         /** The spoke dials, takes nothing of the next frame, and is let go. */
-        suspend fun stall() {
+        suspend fun stall(after: Duration = 10.seconds) {
             val link = dial()
             assertEquals(setOf(HUB, SPOKE), hub.peers.value, "rig: it has to be in to stall")
             link.hold()
             hub.broadcast(byteArrayOf(1))
-            testScope.advanceTimeBy(10.seconds)
+            testScope.advanceTimeBy(after - 1.seconds)
+            assertEquals(setOf(HUB, SPOKE), hub.peers.value, "it has a second left")
+            testScope.advanceTimeBy(1.seconds)
             testScope.runCurrent()
             assertEquals(setOf(HUB), hub.peers.value, "rig: it was let go")
         }
     }
 
-    private fun test(body: suspend Rig.() -> Unit): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+    private fun test(limits: MeshLimits = MeshLimits(), body: suspend Rig.() -> Unit): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
         val source = InMemoryConnectionSource()
         val context = StandardTestDispatcher(testScheduler) + LinkTime(testScheduler.timeSource)
-        val hub = backgroundScope.hostedMesh(HUB, source, context)
+        val hub = backgroundScope.hostedMesh(HUB, source, context, limits = limits)
         runCurrent()
         Rig(this, hub, source).body()
         hub.close()

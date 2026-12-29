@@ -66,10 +66,10 @@ class DeadChannelGroupTest {
         assertTrue(awaitTermination(10, TimeUnit.SECONDS))
     }
 
-    private fun socketsIn(group: AsynchronousChannelGroup) = PskSockets(key, group, SecureRandom())
+    private fun CoroutineScope.socketsIn(group: AsynchronousChannelGroup) = PskSockets(key, group, SecureRandom(), scope = this)
 
     private fun listenerIn(group: AsynchronousChannelGroup, scope: CoroutineScope) =
-        SocketNwApi(socketsIn(group), InMemoryNetwork(), InetAddress.getLoopbackAddress(), scope)
+        SocketNwApi(scope.socketsIn(group), InMemoryNetwork(), InetAddress.getLoopbackAddress(), scope)
 
     private suspend fun SocketNwApi.howItEnds(): Pair<NwListenerState, String?> {
         withTimeoutOrNull(5.seconds) { listenerState.first { it != NwListenerState.Starting && it != NwListenerState.Ready } }

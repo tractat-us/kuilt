@@ -19,7 +19,6 @@ import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.RoomAuthorizer
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.TransportCapability
-import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
@@ -82,7 +81,7 @@ class StuckConsumerReconnectTest {
                 override suspend fun weave(rendezvous: Rendezvous): Seam {
                     val (serverConn, clientConn) = connectionPair()
                     source.offer(serverConn)
-                    return hubMesh(LinkMemory(PeerId("client")), listOf(clientConn), dispatcher, Random(++dials))
+                    return hubMesh(PeerId("client"), listOf(clientConn), dispatcher, Random(++dials))
                 }
             }
             val client = MuxClientLoom(base, Rendezvous.New(Pattern("base")), backgroundScope) { TABLE }

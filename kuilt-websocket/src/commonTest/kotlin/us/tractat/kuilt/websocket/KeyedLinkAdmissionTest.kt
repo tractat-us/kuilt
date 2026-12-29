@@ -15,7 +15,6 @@ import us.tractat.kuilt.core.Principal
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.fabric.LinkAdmission
-import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.LinkRejectedException
 import us.tractat.kuilt.core.fabric.Mesh
 import us.tractat.kuilt.core.fabric.hubMesh
@@ -56,13 +55,13 @@ class KeyedLinkAdmissionTest {
     fun aDialUnderAnotherKeyClaimingAKeyedIdIsRefusedBeforeTheDedupLottery() = inRealTime { dispatcher ->
         val keyA = DidKey.parse(KEY_A)
         val victim = KeyedPeerId(keyA, "tab-1").peerId
-        val hub = hubMesh(LinkMemory(HUB), emptyList(), dispatcher, Random(0), admission = LinkAdmission.keyed())
+        val hub = hubMesh(HUB, emptyList(), dispatcher, Random(0), admission = LinkAdmission.keyed())
 
         val victimSpoke = dial(hub, victim, Principal(keyA.value), LOSES_DEDUP, dispatcher)
         assertEquals(setOf(HUB, victim), hub.peers.value, "rig: the victim's link is live")
 
         val (attackerHubEnd, attackerFarEnd) = connectionPair()
-        val attackerSpoke = async { runCatchingCancellable { peerMesh(LinkMemory(victim), listOf(attackerFarEnd), dispatcher, WINS_DEDUP) } }
+        val attackerSpoke = async { runCatchingCancellable { peerMesh(victim, listOf(attackerFarEnd), dispatcher, WINS_DEDUP) } }
         val rejection = assertFailsWith<LinkRejectedException> {
             hub.addLink(attackerHubEnd.withPrincipal(Principal(KEY_B)))
         }
@@ -94,7 +93,7 @@ class KeyedLinkAdmissionTest {
     fun controlADialUnderAnotherKeyWinsTheDedupLotteryUnderAcceptAll() = inRealTime { dispatcher ->
         val keyA = DidKey.parse(KEY_A)
         val victim = KeyedPeerId(keyA, "tab-1").peerId
-        val hub = hubMesh(LinkMemory(HUB), emptyList(), dispatcher, Random(0))
+        val hub = hubMesh(HUB, emptyList(), dispatcher, Random(0))
 
         dial(hub, victim, Principal(keyA.value), LOSES_DEDUP, dispatcher)
         val attackerSpoke = dial(hub, victim, Principal(KEY_B), WINS_DEDUP, dispatcher)
@@ -111,7 +110,7 @@ class KeyedLinkAdmissionTest {
         val keyA = DidKey.parse(KEY_A)
         val tab1 = KeyedPeerId(keyA, "tab-1").peerId
         val tab2 = KeyedPeerId(keyA, "tab-2").peerId
-        val hub = hubMesh(LinkMemory(HUB), emptyList(), dispatcher, Random(0), admission = LinkAdmission.keyed())
+        val hub = hubMesh(HUB, emptyList(), dispatcher, Random(0), admission = LinkAdmission.keyed())
 
         val spoke1 = dial(hub, tab1, Principal(keyA.value), LOSES_DEDUP, dispatcher)
         val spoke2 = dial(hub, tab2, Principal(keyA.value), WINS_DEDUP, dispatcher)
@@ -129,10 +128,10 @@ class KeyedLinkAdmissionTest {
     @Test
     fun anUnattestedLinkClaimingAKeyedIdIsRefused() = inRealTime { dispatcher ->
         val claimed = KeyedPeerId(DidKey.parse(KEY_A), "tab-1").peerId
-        val hub = hubMesh(LinkMemory(HUB), emptyList(), dispatcher, Random(0), admission = LinkAdmission.keyed())
+        val hub = hubMesh(HUB, emptyList(), dispatcher, Random(0), admission = LinkAdmission.keyed())
 
         val (hubEnd, farEnd) = connectionPair()
-        val spoke = async { runCatchingCancellable { peerMesh(LinkMemory(claimed), listOf(farEnd), dispatcher, WINS_DEDUP) } }
+        val spoke = async { runCatchingCancellable { peerMesh(claimed, listOf(farEnd), dispatcher, WINS_DEDUP) } }
         val rejection = assertFailsWith<LinkRejectedException> { hub.addLink(hubEnd) }
         val outcome = spoke.await()
 
@@ -154,7 +153,7 @@ class KeyedLinkAdmissionTest {
         dispatcher: CoroutineDispatcher,
     ): Mesh {
         val (hubEnd, farEnd) = connectionPair()
-        val spoke: Deferred<Mesh> = async { peerMesh(LinkMemory(claimedId), listOf(farEnd), dispatcher, nonces) }
+        val spoke: Deferred<Mesh> = async { peerMesh(claimedId, listOf(farEnd), dispatcher, nonces) }
         hub.addLink(hubEnd.withPrincipal(principal))
         return spoke.await()
     }

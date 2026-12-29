@@ -29,8 +29,8 @@ class MeshVisitsCensusTest {
             // Its own, so that its coroutines can be told from all others in the process.
             val hubs = StandardTestDispatcher(testScheduler)
             fun census() = DebugProbes.dumpCoroutinesInfo().count { it.context[ContinuationInterceptor] === hubs }
-            val hub = hubMesh(LinkMemory(PeerId("hub")), emptyList(), hubs, Random(1))
-            val far = hubMesh(LinkMemory(PeerId("far")), emptyList(), StandardTestDispatcher(testScheduler), Random(2))
+            val hub = hubMesh(PeerId("hub"), emptyList(), hubs, Random(1))
+            val far = hubMesh(PeerId("far"), emptyList(), StandardTestDispatcher(testScheduler), Random(2))
             backgroundScope.launch { far.incoming.collect { } }
             runCurrent()
             val before = census()

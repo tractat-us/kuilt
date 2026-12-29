@@ -167,7 +167,7 @@ class FabricSeamPayloadRefusalTest {
         val (looseMine, looseTheirs) = connectionPair(maxFrameBytes = ceiling * 8, enforcesFrameCeiling = true)
 
         val meshDeferred = async {
-            hubMesh(LinkMemory(PeerId("self")), listOf(tightMine, looseMine), dispatcher, random = Random(0))
+            hubMesh(PeerId("self"), listOf(tightMine, looseMine), dispatcher, random = Random(0))
         }
         val handshakes = listOf(TIGHT to tightTheirs, LOOSE to looseTheirs).mapIndexed { index, (id, conn) ->
             async {

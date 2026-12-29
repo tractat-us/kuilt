@@ -23,7 +23,8 @@ import kotlin.time.Duration
  * @param listenAddress where to accept peers.
  * @param group the threads that complete socket operations. The caller owns it, and shuts it down only once
  *   what ran in [scope] has ended.
- * @param scope what the binding runs in, and on. Its work ends soon after the loom is closed.
+ * @param scope what the binding runs in, and on. After the loom is closed its work ends
+ *   once the peers have closed too, or [Lateness] has run out. Cancelling it ends that wait.
  */
 internal fun socketNwLoom(
     serviceType: String,
@@ -43,7 +44,7 @@ internal fun socketNwLoom(
     stallBound: Duration = NwLoom.DEFAULT_STALL_BOUND,
     replacementBound: Duration = NwLoom.DEFAULT_REPLACEMENT_BOUND,
 ): NwLoom {
-    val sockets = PskSockets(NwPsk.derive(roomKey, serviceType), group, secureRandom)
+    val sockets = PskSockets(NwPsk.derive(roomKey, serviceType), group, secureRandom, scope)
     val binding = SocketNwApi(sockets, discovery, listenAddress, scope)
     return NwLoom(
         binding, serviceType, selfId, policy, random, weaveTimeout, wovenPathGrace, weaveReturns,

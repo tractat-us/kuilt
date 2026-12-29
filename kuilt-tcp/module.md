@@ -68,7 +68,7 @@ virtual-time tests, use an in-memory `connectionPair()`-backed seam instead.
 The adapter generalises to any byte-stream RPC. `ProprietaryRpcExampleTest` weaves
 a `Seam` over a plain `java.net.Socket` with the same `framed()` + `greeted`
 bridge, and `TcpClusterExampleTest` stands up a 3-peer cluster over loopback via
-`meshSeam` + `addLink`.
+`peerMesh` + `addLink`.
 
 ## Targets
 

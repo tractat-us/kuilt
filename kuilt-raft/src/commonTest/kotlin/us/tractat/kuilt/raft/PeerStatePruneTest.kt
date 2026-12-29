@@ -30,8 +30,8 @@ internal class PeerStatePruneTest {
     private val old = ClusterConfig(voters = setOf(self, kept, removed))
     private val new = ClusterConfig(voters = setOf(self, kept))
 
-    private fun stateTracking(peers: List<NodeId> = listOf(kept, removed)): RaftState = RaftState(old).apply {
-        peers.forEach { streams[it] = EntryStream(7L, since = 0L); matchIndex[it] = 6L }
+    private fun stateTracking(peers: List<NodeId> = listOf(kept, removed)): RaftState = RaftState(old, patience = 1).apply {
+        peers.forEach { streams[it] = EntryStream(7L, since = 0L, patience = 1); matchIndex[it] = 6L }
     }
 
     @Test

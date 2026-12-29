@@ -19,7 +19,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.io.IOException
 import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.PeerId
-import us.tractat.kuilt.core.fabric.LinkMemory
+import us.tractat.kuilt.core.fabric.MeshLimits
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
@@ -147,7 +147,7 @@ class HubRefusalTest {
         session.start(emptyList())
         val dialling = async {
             runCatchingCancellable {
-                session.meshWithHub(byteArrayOf(1), LinkMemory(PeerId("a")), StandardTestDispatcher(testScheduler), Random(1), DeliveryPolicy.Reliable)
+                session.meshWithHub(byteArrayOf(1), PeerId("a"), StandardTestDispatcher(testScheduler), Random(1), DeliveryPolicy.Reliable, MeshLimits())
             }
         }
         runCurrent()

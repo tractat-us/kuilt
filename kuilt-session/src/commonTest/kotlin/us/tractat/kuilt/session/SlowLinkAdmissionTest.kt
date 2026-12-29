@@ -26,7 +26,6 @@ import us.tractat.kuilt.core.RoomAuthorizer
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.fabric.Connection
-import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.LinkTime
 import us.tractat.kuilt.core.fabric.peerMesh
 import us.tractat.kuilt.core.runCatchingCancellable
@@ -41,6 +40,7 @@ import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.session.partition.RoomId
 import us.tractat.kuilt.test.FakeSeam
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
+import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.fabric.InMemoryConnectionSource
 import us.tractat.kuilt.test.fabric.steppedConnectionPair
 import us.tractat.kuilt.test.testCapability
@@ -142,6 +142,66 @@ class SlowLinkAdmissionTest {
         assertEquals(emptyList(), against(), "nobody is given up")
         assertEquals(1, room.roster.value.size, "the joiner is in")
     }
+
+    /** The host reads the Hello at once, and its answer waits behind the large frame. */
+    @Test
+    fun aJoinerKeepsItsSeatWhenItComesBackBehindALargeFrameOfTheHost() = slowTable {
+        val told = mutableListOf<MembershipEvent>()
+        val (room, lostAt) = losesItsLinkAndThen { room ->
+            test.backgroundScope.launch { room.events.collect { told += it } }
+            launchLarge(from = blobOfHost)
+        }
+        delay(150.seconds)
+        val windows = told.filterIsInstance<MembershipEvent.WindowOpened>().map { it.expiresAt }
+        assertAll(
+            { assertEquals(emptyList(), against(), "nobody is given up") },
+            { assertEquals(1, room.roster.value.size, "the joiner is in") },
+            { assertTrue(secondsUntil("Resumed", lostAt) in 80..85, "the answer came behind the large frame: $events") },
+            { assertTrue(windows.size > 10, "the room says each time how long it still tries: $told") },
+            { assertEquals(windows.sorted(), windows, "each time is later than the one before") },
+            { assertTrue(told.indexOfLast { it is MembershipEvent.WindowOpened } < told.indexOfFirst { it is MembershipEvent.Resumed }, "$told") },
+            { assertEquals(1, told.count { it is MembershipEvent.Partitioned }, "it is one outage: $told") },
+        )
+    }
+
+    /** The Hello itself waits, and the host knows nothing of it. It holds the seat for 60 s, and the frame takes 80. */
+    @Test
+    fun aJoinerThatSendsALargeFrameAheadOfItsHelloIsBackAsANewMember() = slowTable {
+        val (room, lostAt) = losesItsLinkAndThen { launchLarge(from = blobOfJoiner) }
+        delay(150.seconds)
+        assertAll(
+            { assertEquals(listOf("Left at Host"), against().map { it.substringAfter(' ') }, "the seat is gone, and the joiner's room is not") },
+            { assertEquals(60, secondsUntil("Left", lostAt)) },
+            { assertEquals(1, room.roster.value.size, "the joiner is in") },
+            { assertTrue(secondsUntil("Readmitted", lostAt) in 80..85, "$events") },
+        )
+    }
+
+    /** 16 MB at 20 KiB/s take 800 s. */
+    @Test
+    fun aReturnEndsAfterTenMinutesWhateverArrives() = slowTable {
+        val (_, lostAt) = losesItsLinkAndThen {
+            kibPerSecond = 20
+            launchLarge(from = blobOfHost)
+        }
+        delay(700.seconds)
+        assertEquals(600, secondsUntil("Lost", lostAt), "$events")
+    }
+
+    /** The joiner is in, and its link dies. [then] is what goes on the new one ahead of all else. Returns its room and the second it lost the link. */
+    private suspend fun Table.losesItsLinkAndThen(then: suspend Table.(SeamRoom) -> Unit): Pair<SeamRoom, Long> {
+        val room = joinerRoom()
+        room.roster.first { it.isNotEmpty() }
+        delay(1.seconds)
+        val lostAt = test.currentTime / 1_000
+        link.abort()
+        blobOfJoiner.peers.first { it.size == 1 }
+        blobOfHost.peers.first { it.size == 1 }
+        then(room)
+        return room to lostAt
+    }
+
+    private fun Table.secondsUntil(event: String, since: Long): Long = events.first { event in it }.substringBefore('s').toLong() - since
 
     /** The heartbeats of another room, say. They come from the same device, and they are no answer. */
     @Test
@@ -255,17 +315,18 @@ class SlowLinkAdmissionTest {
         val joinerId = PeerId("b")
         val events = mutableListOf<String>()
         lateinit var host: SeamRoom
+        private var dials = 0
+        lateinit var link: Connection
         lateinit var blobOfHost: Seam
         lateinit var blobOfJoiner: Seam
         private val scope = test.backgroundScope
         private val source = InMemoryConnectionSource()
         private val hub = MuxServerLoom(source, scope, PeerId("a"), RoomAuthorizer.AllowAll, dispatcher(), random = Random(0))
-        private val memory = LinkMemory(joinerId)
         private val dialer = object : Loom {
             override fun capability(): TransportCapability = testCapability()
 
             override suspend fun weave(rendezvous: Rendezvous): Seam {
-                return dial(memory)
+                return dial(joinerId)
             }
         }
         private val client = MuxClientLoom(dialer, Rendezvous.New(Pattern("base")), scope) {
@@ -293,19 +354,19 @@ class SlowLinkAdmissionTest {
         /** Opens the two ends, and returns the host's. */
         private suspend fun openMesh(): NamedMux {
             val (left, right) = slowLink()
-            val near = scope.async { peerMesh(LinkMemory(PeerId("a")), listOf(left), dispatcher(), Random(0)) }
-            joinerOfMesh = NamedMux(peerMesh(memory, listOf(right), dispatcher(), Random(0)), scope)
+            val near = scope.async { peerMesh(PeerId("a"), listOf(left), dispatcher(), Random(0)) }
+            joinerOfMesh = NamedMux(peerMesh(joinerId, listOf(right), dispatcher(), Random(0)), scope)
             return NamedMux(near.await(), scope)
         }
 
         private suspend fun joinerSeam(name: String): Seam = joinerOfMesh?.channel(name) ?: client.host(Pattern(name))
 
         suspend fun joinerRoom(admitTimeout: Duration = SeamRoomFactory.DEFAULT_ADMIT_TIMEOUT) =
-            room(joinerSeam("table"), SessionRole.Joiner, admitTimeout)
+            room(joinerSeam("table"), SessionRole.Joiner, admitTimeout) { joinerSeam("table") }
 
         /** Says Hello and answers nothing. With [thenSends] it goes on to send 4 KiB/s for ever. Less would not count. */
         suspend fun stranger(id: String, thenSends: Boolean = true) {
-            val table = NamedMux(dial(LinkMemory(PeerId(id))), scope).channel("table")
+            val table = NamedMux(dial(PeerId(id)), scope).channel("table")
             scope.launch { table.incoming.collect { } }
             table.peers.first { it.size == 2 }
             val nonce = ByteArray(AdmitMessage.Hello.JOINER_NONCE_SIZE)
@@ -319,10 +380,11 @@ class SlowLinkAdmissionTest {
             }
         }
 
-        private suspend fun dial(from: LinkMemory): Seam {
+        private suspend fun dial(from: PeerId): Seam {
             val (left, right) = slowLink()
+            link = right
             source.offer(left)
-            return peerMesh(from, listOf(right), dispatcher(), Random(0))
+            return peerMesh(from, listOf(right), dispatcher(), Random(++dials))
         }
 
         /** A hub lists a client in a room once it has heard it there. */
@@ -341,7 +403,7 @@ class SlowLinkAdmissionTest {
 
         fun against() = events.filter { "Left" in it || "Lost" in it || "Failed" in it }
 
-        suspend fun room(seam: Seam, role: SessionRole, admitTimeout: Duration): SeamRoom {
+        suspend fun room(seam: Seam, role: SessionRole, admitTimeout: Duration, reweave: (suspend () -> Seam)? = null): SeamRoom {
             val hosts = role == SessionRole.Host
             val room = SeamRoom(
                 seam = seam,
@@ -354,6 +416,7 @@ class SlowLinkAdmissionTest {
                 roomId = if (hosts) RoomId("room-1") else null,
                 admission = if (hosts) HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()) else null,
                 admitTimeout = admitTimeout,
+                reweave = reweave,
             )
             scope.launch { room.events.collect { events += "${test.currentTime / 1000}s ${it::class.simpleName} at ${role.name}" } }
             room.start()

@@ -31,8 +31,8 @@ import kotlin.time.Duration
  *
  * Weave while the app is on screen. Android lets a phone hear multicast only for an app that is.
  *
- * **Close the loom when you are done with it**, after the seam. Its threads and sockets go within seconds, once
- * the peers have been told goodbye. A loom that is only dropped keeps them.
+ * **Close the loom when you are done with it**, after the seam. It tells the peers goodbye. Its threads and sockets
+ * go once the peers have closed too, 60 seconds later at the latest. A loom that is only dropped keeps them.
  *
  * Weave on a real clock: the loom takes its own timeouts from whoever calls it.
  *

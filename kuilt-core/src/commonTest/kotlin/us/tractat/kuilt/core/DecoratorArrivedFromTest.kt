@@ -11,7 +11,6 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.composite.CompositeLoom
 import us.tractat.kuilt.core.fabric.Connection
-import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.peerMesh
 import us.tractat.kuilt.test.FakeSeam
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
@@ -119,7 +118,7 @@ class DecoratorArrivedFromTest {
         backgroundScope.launch { room.incoming.collect { } }
         val (hubs, mine) = steppedConnectionPair(256 * KIB)
         source.offer(hubs)
-        val guest = NamedMux(peerMesh(LinkMemory(phone), listOf(mine), dispatcher, Random(1)), backgroundScope).channel("table")
+        val guest = NamedMux(peerMesh(phone, listOf(mine), dispatcher, Random(1)), backgroundScope).channel("table")
         backgroundScope.launch { guest.incoming.collect { } }
         guest.broadcast(byteArrayOf(1))
         runCurrent()
@@ -147,7 +146,7 @@ class DecoratorArrivedFromTest {
     }
 
     private suspend fun TestScope.mesh(id: String, link: Connection): Seam =
-        peerMesh(LinkMemory(PeerId(id)), listOf(link), StandardTestDispatcher(testScheduler), Random(id.hashCode()))
+        peerMesh(PeerId(id), listOf(link), StandardTestDispatcher(testScheduler), Random(id.hashCode()))
 
     /** A loom that gives out a seam made earlier. */
     private fun given(seam: Seam): Loom = object : Loom {

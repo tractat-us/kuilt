@@ -13,7 +13,6 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeout
 import us.tractat.kuilt.core.PeerId
-import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.hubMesh
 
 /**
@@ -22,7 +21,7 @@ import us.tractat.kuilt.core.fabric.hubMesh
  * the adapter — the headline use case of [WebSocketConnection]'s public visibility.
  *
  * The test mirrors exactly the downstream pattern from the KDoc:
- * open a client WebSocket session and pass it to [meshSeam] via [WebSocketConnection]. Asserts
+ * open a client WebSocket session and pass it to [peerMesh] via [WebSocketConnection]. Asserts
  * that the mesh preamble completes: hub sees the client in its peer set and vice-versa.
  */
 class PublicWebSocketConnectionSpokeTest {
@@ -41,12 +40,12 @@ class PublicWebSocketConnectionSpokeTest {
 
             coroutineScope {
                 val hubMeshDeferred = async {
-                    hubMesh(LinkMemory(hubId), emptyList(), dispatcher).also { hub ->
+                    hubMesh(hubId, emptyList(), dispatcher).also { hub ->
                         hub.addLink(source.accept())
                     }
                 }
                 client.webSocket("/hub") {
-                    val clientSeam = hubMesh(LinkMemory(clientId), listOf(WebSocketConnection(this)), dispatcher)
+                    val clientSeam = hubMesh(clientId, listOf(WebSocketConnection(this)), dispatcher)
                     val hub = hubMeshDeferred.await()
 
                     withTimeout(5_000) {

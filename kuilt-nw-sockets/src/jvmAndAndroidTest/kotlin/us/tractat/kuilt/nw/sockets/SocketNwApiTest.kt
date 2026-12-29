@@ -254,6 +254,26 @@ class SocketNwApiTest {
         }
     }
 
+    /** It may send for as long as it reads, and a reset in answer would cost it our last bytes (#4784). */
+    @Test
+    fun aPeerThatStillSendsAfterAHangUpGetsTheLastBytes() = onLoopback {
+        withAPair { host, atHost, guest, atGuest ->
+            host.reading = CompletableDeferred()
+            val last = Random(6).nextBytes(200_000)
+            guest.api.send(atGuest, last)
+            guest.api.disconnect(atGuest)
+            guest.api.awaitClosed(atGuest)
+            repeat(5) {
+                host.api.send(atHost, ByteArray(1_000))
+                delay(20.milliseconds) // for a reset to arrive, if there is one
+            }
+
+            host.reading.complete(Unit)
+            assertTrue(host.receiveExactly(last.size).contentEquals(last), "bytes were lost, or arrived out of order")
+            assertNull(host.api.awaitClosed(atHost).reason)
+        }
+    }
+
     /** Cancelling a socket write breaks the connection. A caller giving up must not do that to everyone else. */
     @Test
     fun aCancelledSendStillGoesOutWhole() = onLoopback {
@@ -436,7 +456,7 @@ class SocketNwApiTest {
             repeat(200) {
                 val doomed = AsynchronousChannelGroup.withFixedThreadPool(1, daemons)
                 val owner = CoroutineScope(Dispatchers.Default + Job(currentCoroutineContext()[Job]))
-                val api = SocketNwApi(PskSockets(key, doomed, SecureRandom()), chatty, InetAddress.getLoopbackAddress(), owner)
+                val api = SocketNwApi(PskSockets(key, doomed, SecureRandom(), owner), chatty, InetAddress.getLoopbackAddress(), owner)
                 api.startListening("host", SERVICE_TYPE)
                 api.listenerState.first { it == NwListenerState.Ready }
                 doomed.shutdownNow()
@@ -592,6 +612,26 @@ class SocketNwApiTest {
         assertFailsWith<IllegalStateException> { host.api.startListening("host", SERVICE_TYPE) }
         assertFailsWith<IllegalStateException> { host.api.startBrowsing(SERVICE_TYPE) }
         assertEquals(NwListenerState.Unknown, host.api.listenerState.value)
+        host.session.cancelAndJoin()
+    }
+
+    /** Its last bytes wait for a reader, so nothing is at the socket for the cancellation to close it by. */
+    @Test
+    fun cancellingTheScopeCutsOffAConnectionThatIsWaitingToBeRead() = onLoopback {
+        val network = InMemoryNetwork()
+        val owner = CoroutineScope(scope.coroutineContext + Job(scope.coroutineContext[Job]))
+        val host = Peer(binding(network, scope = owner), scope)
+        host.reading = CompletableDeferred()
+        host.api.startListening("host", SERVICE_TYPE)
+        val link = sockets(key).dial(network.awaitListed("host").addresses.single())
+        val connection = host.opened.receive()
+        link.send("not taken".encodeToByteArray())
+        delay(200.milliseconds)
+
+        owner.cancel()
+        val cut = assertFailsWith<PskSocketException> { withTimeoutOrNull(5.seconds) { link.receive() } }
+        assertEquals("the connection was cut without a TLS goodbye", cut.message)
+        host.api.awaitClosed(connection)
         host.session.cancelAndJoin()
     }
 

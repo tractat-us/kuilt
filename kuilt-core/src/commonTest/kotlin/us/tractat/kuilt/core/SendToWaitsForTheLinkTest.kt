@@ -11,7 +11,6 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.composite.CompositeLoom
 import us.tractat.kuilt.core.fabric.Connection
-import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.LinkTime
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
@@ -36,7 +35,7 @@ class SendToWaitsForTheLinkTest {
     private val quick = PeerId("quick")
 
     @Test
-    fun onAMesh() = waits { toSlow, toQuick -> hubMesh(LinkMemory(self), listOf(toSlow, toQuick), time(), Random(1)) }
+    fun onAMesh() = waits { toSlow, toQuick -> hubMesh(self, listOf(toSlow, toQuick), time(), Random(1)) }
 
     @Test
     fun inARoomOfAHub() = waits(farChannel = "table") { toSlow, toQuick ->
@@ -49,7 +48,7 @@ class SendToWaitsForTheLinkTest {
 
     @Test
     fun onAComposite() = waits(farComposite = true) { toSlow, toQuick ->
-        composite(self, hubMesh(LinkMemory(self), listOf(toSlow, toQuick), time(), Random(1)))
+        composite(self, hubMesh(self, listOf(toSlow, toQuick), time(), Random(1)))
     }
 
     private fun waits(
@@ -61,7 +60,7 @@ class SendToWaitsForTheLinkTest {
         val (toQuick, atQuick) = link(10 * KIB * KIB)
         val opening = async { near(toSlow, toQuick) }
         for ((id, conn) in listOf(slow to atSlow, quick to atQuick)) backgroundScope.launch {
-            val mesh = hubMesh(LinkMemory(id), listOf(conn), time(), Random(2))
+            val mesh = hubMesh(id, listOf(conn), time(), Random(2))
             val far = when {
                 farChannel != null -> NamedMux(mesh, backgroundScope).channel(farChannel)
                 farComposite -> composite(id, mesh)

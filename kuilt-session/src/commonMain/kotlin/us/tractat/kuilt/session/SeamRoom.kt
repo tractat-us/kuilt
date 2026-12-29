@@ -1070,9 +1070,9 @@ private val EMPTY_ATTESTED_ROSTER: StateFlow<Map<PeerId, Principal>> =
  * `SeamRoom.refineWindow` needs to reject an announcement that belongs to an episode the member
  * already recovered from and re-entered (#1781).
  *
- * A sealed pair rather than a nullable instant, because the two sources genuinely differ and the
+ * A sealed pair rather than a nullable instant, because the sources genuinely differ and the
  * difference is worth reading at each call site: a `null` would say only "no check here" and would
- * hide which of the two lanes is unprotected and why.
+ * hide which of them is unprotected and why.
  */
 private sealed interface WindowEpisode {
     /**
@@ -1083,7 +1083,12 @@ private sealed interface WindowEpisode {
     data class Detected(val atMs: Long) : WindowEpisode
 
     /**
-     * The announcement names no episode: an inbound [News.Paused]. Its number protects it instead.
+     * The announcement names no episode. There are two of that kind.
+     *
+     * One is this joiner's own return, whose end moves while a slow link still moves (#3620). It needs no name: the same
+     * coroutine announces a new outage only after the last return has ended.
+     *
+     * The other is an inbound [News.Paused]. Its number protects it instead.
      * The host numbers what it says about each admission, and the member's judge refuses a notice
      * older than the last one it took, so an estimate never undoes the refinement that followed it.
      * A *lost* refinement stays lost until this member's next `Welcome`, whose burst repeats the last
@@ -1095,12 +1100,11 @@ private sealed interface WindowEpisode {
 /**
  * What `SeamRoom.refineWindow` decided about one incoming reconnect deadline.
  *
- * It exists so the decision can be reached under the lock and *acted on* outside it — specifically
- * so [StaleEpisode], the only outcome that discards a value a consumer supplied, can be logged
- * rather than vanishing into a bare `return` from the critical section (#1781).
+ * It exists so that [StaleEpisode], the only outcome that discards a value a consumer supplied, can be
+ * logged once the lock is free, rather than vanishing into a bare `return` from the critical section (#1781).
  */
 private sealed interface RefineVerdict {
-    /** The deadline moved; announce it (and, on a host, re-fan it). */
+    /** The deadline moved, and was announced (and, on a host, re-fanned) in the section that moved it. */
     data object Applied : RefineVerdict
 
     /** The member is not [Liveness.Partitioned] — recovered, or gone. The documented no-op. */
@@ -2029,9 +2033,9 @@ internal class SeamRoom(
                                     // heard from the first detection.
                                     since = existing?.since ?: at,
                                     // The deadline, by contrast, genuinely MOVED: the resume machine's
-                                    // withTimeoutOrNull budget runs from `at`, so [windowDeadline] is
-                                    // the instant the seat is actually held to, and it is announced
-                                    // immediately below — level and event cannot disagree.
+                                    // wait runs from `at`, so [windowDeadline] is when it gives up if the
+                                    // link is silent. It is announced immediately below, so level and
+                                    // event cannot disagree. On a slow link it moves on, by [onWindowMoved].
                                     windowExpiresAt = windowDeadline,
                                 ),
                             )
@@ -2059,6 +2063,9 @@ internal class SeamRoom(
                         // markPartitioned's).
                         emitEvent(MembershipEvent.WindowOpened(hostId, windowDeadline))
                     }
+
+                    override fun onWindowMoved(hostId: PeerId, windowDeadline: Instant) =
+                        refineWindow(hostId, windowDeadline, WindowEpisode.Unidentified)
 
                     override fun claimHostLost(): Boolean = this@SeamRoom.claimHostLost()
 
@@ -5929,7 +5936,10 @@ internal class SeamRoom(
         )
         // Read the role once: the level and the fan-out must agree on which side owns the window.
         val isHost = _role.value == SessionRole.Host
-        val (wasPartitioned, level) = lock.withLock {
+        // Off the zero-lag projection, never a mirrored copy: this runs on the detector's coroutine, so a mirror
+        // written by the capability collector could still read Available on a radio death (#1712).
+        val fabric = localFabric.value
+        lock.withLock {
             if (!isCurrentDetector(peerId, detector)) {
                 logger.debug { "membership.partitioned.stale-detector peer=${peerId.value}: a replaced detector reported it" }
                 return
@@ -5964,31 +5974,25 @@ internal class SeamRoom(
             if (existing == null && isHost) {
                 tellOthers(peerId, membershipOf(peerId), News.Paused(level.windowExpiresAt.toEpochMilliseconds()))
             }
-            (existing != null) to level
+            // Both are announced in the section that wrote the level, as [markRecovered]'s `Recovered` is. After it, a Proof could
+            // restore the seat first, and an app would hear `Resumed` and then a `Partitioned` that nothing ends (#3620).
+            if (existing == null) emitEvent(MembershipEvent.Partitioned(peerId, at, reason, localFabric = fabric))
+            // WindowOpened is emitted UNCONDITIONALLY, unlike Partitioned: `reconnectController.onPeerUnresponsive` below is
+            // also unconditional, and `openWindow` cancels the existing timer and re-arms. Gating this would silently drop every
+            // re-announcement, leaving a consumer that missed (or was created after) the first one counting down to a deadline
+            // it never learned.
+            //
+            // The announced deadline is `level`'s, NOT `localEstimate`: on a non-host re-detection the level deliberately
+            // preserves the host's authoritative deadline, and announcing the fresh local estimate there would tell every
+            // consumer the seat expires EARLIER than it actually does.
+            //
+            // Inline, so no async hop can lose it. Previously the host's window crossed the controller's
+            // replay-0 SharedFlow behind a `scope.launch` (discarded when runReconnectEventLoop had not
+            // yet subscribed, #1618 Drop B) and the joiner got none at all (reconnectController is null
+            // on a joiner, #1724). markPartitioned is role-agnostic, so one emission serves both.
+            emitEvent(MembershipEvent.WindowOpened(peerId, level.windowExpiresAt))
         }
-        // localFabric read outside `lock` (which guards admittedById only) and off the zero-lag
-        // projection, never a mirrored copy: this runs on the detector's coroutine, so a mirror
-        // written by the capability collector could still read Available on a radio death (#1712).
-        if (!wasPartitioned) {
-            emitEvent(MembershipEvent.Partitioned(peerId, at, reason, localFabric = localFabric.value))
-        }
-        // WindowOpened is emitted UNCONDITIONALLY — deliberately outside the !wasPartitioned gate,
-        // unlike Partitioned. `reconnectController.onPeerUnresponsive` below is also unconditional,
-        // and `openWindow` cancels the existing timer and re-arms. Gating this on !wasPartitioned
-        // would silently drop every re-announcement, leaving a consumer that missed (or was created
-        // after) the first one counting down to a deadline it never learned.
-        //
-        // The announced deadline is read back off `level`, NOT from `localEstimate`: on a non-host
-        // re-detection the level deliberately preserves the host's authoritative deadline, and
-        // announcing the fresh local estimate there would tell every consumer the seat expires
-        // EARLIER than it actually does.
-        //
-        // Inline, so no async hop can lose it. Previously the host's window crossed the controller's
-        // replay-0 SharedFlow behind a `scope.launch` (discarded when runReconnectEventLoop had not
-        // yet subscribed, #1618 Drop B) and the joiner got none at all (reconnectController is null
-        // on a joiner, #1724). markPartitioned is role-agnostic, so one emission serves both.
-        emitEvent(MembershipEvent.WindowOpened(peerId, level.windowExpiresAt))
-        // Same single source of truth for the fan-out. This carries the room's HeartbeatConfig
+        // Same single source of truth for the fan-out above. It carries the room's HeartbeatConfig
         // estimate, which is right for the default controller and a placeholder for an injected one —
         // refineWindow re-fans the enforced deadline when the two differ.
         //
@@ -6013,12 +6017,8 @@ internal class SeamRoom(
         // ahead of it. With the enqueue hoisted, `trySend(estimate)` has returned before the
         // refinement can be *conceived*, so the ordering is structural rather than probable.
         //
-        // Nothing below depends on the old order: `tellOthers` reads only `level` and the
-        // roster, `emitEvent` is a non-suspending `tryEmit`, and refineWindow's own gate reads the
-        // level this function already wrote.
-        //
         // The enqueue sits INSIDE the critical section above, not here (#3625). Here it ran after
-        // the lock was released and after the two `emitEvent`s, and anything on that gap could
+        // the lock was released, and anything on that gap could
         // finish a later change to the same member first: a `Goodbye` and a fresh `Hello` put
         // the departure and the new `Welcome` on each bystander's lane, the late `Paused` followed them, and
         // the bystander held a seated member `Partitioned` with no `Unpaused` to come. A
@@ -6028,7 +6028,7 @@ internal class SeamRoom(
         // section's frame precedes it only if that section also enqueued under its own lock:
         // every `Paused`/`Unpaused` sender now does, and so do an admission's roster `Welcome`
         // ([admitMember], #3630) and the `Goodbye` handler's departure notice (#3628).
-        // `PausedFanOutOrderConcurrencyTest` parks this thread on the gap.
+        // `PausedFanOutOrderConcurrencyTest` pins that it is in the section.
         // `enqueueFanOut` re-enters the reentrant lock, and its `trySend` into an
         // UNLIMITED lane cannot suspend, so nothing suspend-capable runs under the lock.
         reconnectController?.onPeerUnresponsive(peerId, at.toEpochMilliseconds())
@@ -6036,12 +6036,14 @@ internal class SeamRoom(
 
     /**
      * **Either role.** Replace [peerId]'s reconnect deadline with a more authoritative number and
-     * announce it — the single authority-hop for *"a better deadline arrived"*, from either source:
+     * announce it — the single authority-hop for *"a better deadline arrived"*, from any source:
      *
      * - on the **host**, from its [JoinerReconnectController]'s [JoinerReconnectEvent.WindowOpened]
      *   — the policy that actually enforces the hold ([runReconnectEventLoop]);
      * - on a **non-host**, from the host's [News.Paused] ([showPaused]) — the host is the
-     *   only holder of the enforced window, so its number supersedes a local estimate.
+     *   only holder of the enforced window, so its number supersedes a local estimate;
+     * - on a **joiner that has lost its host**, from its own [JoinerResumeMachine], which tries for longer while the
+     *   link still moves (#3620).
      *
      * One authority relationship, stated once: whoever enforces the window decides it, and a
      * locally-computed value is a placeholder until they speak. (The role-widening is a
@@ -6111,8 +6113,8 @@ internal class SeamRoom(
      * `WindowEpisodeIdentityTest` is written so that guard leaves it red.
      */
     private fun refineWindow(peerId: PeerId, expiresAt: Instant, episode: WindowEpisode) {
-        // The decision is made under the lock and, apart from the fan-out it orders (#3625), ACTED
-        // ON outside it, so the one outcome that discards a consumer-supplied value can be logged. Returning straight out of the critical
+        // The decision is made and told under the lock. Its verdict is looked at outside,
+        // so the one outcome that discards a consumer-supplied value can be logged. Returning straight out of the critical
         // section — as this did — made the gate the only place in this file that drops such a value
         // silently, the absence [enqueueFanOut] and [recordOversizeDrop] already decided has
         // to be diagnosable off-device (#1781).
@@ -6141,10 +6143,12 @@ internal class SeamRoom(
             if (_role.value == SessionRole.Host) {
                 tellOthers(peerId, membershipOf(peerId), News.Paused(expiresAt.toEpochMilliseconds()))
             }
+            // In the section that checked that the member is still away, as [markRecovered]'s `Recovered` is. Told after the lock,
+            // it could follow the `Resumed` that ended the outage, and an app would show a countdown that nothing ends (#3620).
+            emitEvent(MembershipEvent.WindowOpened(peerId, expiresAt))
             RefineVerdict.Applied
         }
         when (verdict) {
-            RefineVerdict.Applied -> emitEvent(MembershipEvent.WindowOpened(peerId, expiresAt))
             is RefineVerdict.StaleEpisode ->
                 // `debug`, not `warn`: a genuine stale race is expected and rare, and the gate
                 // dropping it is the fix working. It is logged at all for the OTHER cause — an
@@ -6163,9 +6167,9 @@ internal class SeamRoom(
                         "announced=${verdict.announced} held=${verdict.held} " +
                         "discardedExpiresAt=${expiresAt.toEpochMilliseconds()}"
                 }
-            // Neither discards a value: NotPartitioned is the documented no-op for a member that
+            // None discards a value: Applied has been told above, NotPartitioned is the documented no-op for a member that
             // recovered or left, and Unchanged means this names the deadline already held.
-            RefineVerdict.NotPartitioned, RefineVerdict.Unchanged -> Unit
+            RefineVerdict.Applied, RefineVerdict.NotPartitioned, RefineVerdict.Unchanged -> Unit
         }
     }
 

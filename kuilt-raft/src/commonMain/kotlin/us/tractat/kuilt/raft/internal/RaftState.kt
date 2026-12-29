@@ -30,7 +30,7 @@ import us.tractat.kuilt.raft.NodeId
  * @param bootstrapConfig the static seed config — the initial [membershipState] baseline until
  *   the first log load recomputes it.
  */
-internal class RaftState(bootstrapConfig: ClusterConfig) {
+internal class RaftState(bootstrapConfig: ClusterConfig, private val patience: Int) {
 
     // ── Election / term ───────────────────────────────────────────────────────
 
@@ -107,10 +107,12 @@ internal class RaftState(bootstrapConfig: ClusterConfig) {
         streams.clear()
         matchIndex.clear()
         targets.forEach { p ->
-            streams[p] = EntryStream(firstIndex, since = 0L)
+            streams[p] = newStream(firstIndex, since = 0L)
             matchIndex[p] = 0L
         }
     }
+
+    fun newStream(nextIndex: Long, since: Long): EntryStream = EntryStream(nextIndex, since, patience)
 
     /** Drop every peer outside [targets]: the union of both sides during a Joint (#3124). */
     fun retainPeerIndices(targets: Set<NodeId>) {

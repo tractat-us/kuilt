@@ -7,7 +7,7 @@ import us.tractat.kuilt.test.fabric.connectionPair
 import us.tractat.kuilt.test.fabric.inMemoryMeshOfSize
 import kotlin.time.Duration.Companion.seconds
 
-/** The in-memory `meshSeam` satisfies the N-peer mesh contract. */
+/** The in-memory `peerMesh` satisfies the N-peer mesh contract. */
 class MeshConformanceTest : MeshConformanceSuite() {
     override suspend fun newMeshOfSize(n: Int): List<Seam> = inMemoryMeshOfSize(n)
 

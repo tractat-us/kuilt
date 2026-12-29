@@ -107,7 +107,7 @@ class MeshLinkGreetingTest {
             val failing = failingLink(how)
             val told = mutableListOf<Pair<Connection, Exception>>()
             val mesh = peerMesh(
-                LinkMemory(me), listOf(toA, failing, toC), dispatcher(), admission = admissionFor(how),
+                me, listOf(toA, failing, toC), dispatcher(), admission = admissionFor(how),
                 onLinkNotOpened = { link, why -> told += link to why },
             )
             runCurrent()
@@ -126,12 +126,12 @@ class MeshLinkGreetingTest {
     @Test
     fun aMeshThatIsLeftWithNoLinkSaysWhy(): TestResult = test {
         Failing.entries.forEach { how ->
-            val alone = runCatchingCancellable { peerMesh(LinkMemory(me), listOf(failingLink(how)), dispatcher(), admission = admissionFor(how)) }
+            val alone = runCatchingCancellable { peerMesh(me, listOf(failingLink(how)), dispatcher(), admission = admissionFor(how)) }
             val (mine, theirs) = watchedPair()
             theirs.greetMesh(a, WINS)
             val most = admissionFor(how)
             val both = runCatchingCancellable {
-                peerMesh(LinkMemory(me), listOf(mine, failingLink(how)), dispatcher(), admission = { who, id -> id != a && most.admit(who, id) })
+                peerMesh(me, listOf(mine, failingLink(how)), dispatcher(), admission = { who, id -> id != a && most.admit(who, id) })
             }
             assertAll(
                 { assertTrue(how.toldAlone.isInstance(alone.exceptionOrNull()), "$how: ${alone.exceptionOrNull()}") },
@@ -148,7 +148,7 @@ class MeshLinkGreetingTest {
         a1.greetMesh(a, WINS)
         b1.greetMesh(b, WINS)
         val outcome = runCatchingCancellable {
-            peerMesh(LinkMemory(me), listOf(toA, toB), dispatcher(), admission = { _, id -> check(id != b) { "a bug" }; true })
+            peerMesh(me, listOf(toA, toB), dispatcher(), admission = { _, id -> check(id != b) { "a bug" }; true })
         }
         assertAll(
             { assertEquals("a bug", outcome.exceptionOrNull()?.message) },
@@ -166,11 +166,11 @@ class MeshLinkGreetingTest {
         cases.forEach { (how, theirBound) ->
             val far = listOf(a, c).map { id ->
                 val (mine, theirs) = watchedPair()
-                val mesh = async { hubMesh(LinkMemory(id), listOf(theirs), dispatcher(), stallBound = theirBound).also { it.broadcast(frame(id.value.first().code)) } }
+                val mesh = async { hubMesh(id, listOf(theirs), dispatcher(), limits = MeshLimits(stallBound = theirBound)).also { it.broadcast(frame(id.value.first().code)) } }
                 mine to mesh
             }
             val startedAt = currentTime
-            val mesh = peerMesh(LinkMemory(me), listOf(far[0].first, failingLink(how), far[1].first), dispatcher())
+            val mesh = peerMesh(me, listOf(far[0].first, failingLink(how), far[1].first), dispatcher())
             val took = currentTime - startedAt
             val heard = mutableListOf<Int>()
             backgroundScope.launch { mesh.incoming.collect { heard += it.toByteArray().single().toInt() } }
@@ -193,7 +193,7 @@ class MeshLinkGreetingTest {
             val (toA, a1) = watchedPair()
             val (toC, c1) = watchedPair()
             a1.greetMesh(a, WINS)
-            val building = async { peerMesh(LinkMemory(me), listOf(toA, toC), dispatcher()) }
+            val building = async { peerMesh(me, listOf(toA, toC), dispatcher()) }
             advanceTimeBy(1.seconds)
             a1.close()
             advanceTimeBy(1.seconds)
@@ -457,7 +457,7 @@ class MeshLinkGreetingTest {
     /** The time limit is a cancellation by type, and the caller was not cancelled. */
     @Test
     fun anAdmissionThatRunsOutOfItsOwnTimeDoesNotCancelTheCaller(): TestResult = test {
-        val hub = hubMesh(LinkMemory(me), emptyList(), dispatcher(), admission = { _, _ -> withTimeout(1.seconds) { awaitCancellation() } })
+        val hub = hubMesh(me, emptyList(), dispatcher(), admission = { _, _ -> withTimeout(1.seconds) { awaitCancellation() } })
         val (mine, theirs) = watchedPair()
         theirs.greetMesh(a, WINS)
         var failure: Throwable? = null
@@ -528,7 +528,7 @@ class MeshLinkGreetingTest {
     fun aMemberThatReadsSlowlyIsKept(): TestResult = test {
         val (near, far) = steppedConnectionPair(roomBytes = 32 * 1024)
         val small = DeliveryPolicy(capacity = 1)
-        val dialling = async { peerMesh(LinkMemory(a), listOf(far), dispatcher(), policy = small) }
+        val dialling = async { peerMesh(a, listOf(far), dispatcher(), policy = small) }
         val hub = hub()
         hub.addLink(near)
         val slow = dialling.await()
@@ -590,7 +590,7 @@ class MeshLinkGreetingTest {
     /** What keeps a stranger from a peer's place is the admission. One that is turned away moves neither the link nor the number. */
     @Test
     fun aStrangerWhoIsTurnedAwayMovesNothing(): TestResult = test {
-        val hub = hubMesh(LinkMemory(me), emptyList(), dispatcher(), Always(HUBS), admission = { who, _ -> who == null })
+        val hub = hubMesh(me, emptyList(), dispatcher(), Always(HUBS), admission = { who, _ -> who == null })
         val real = join(hub, a, LOSES)
         val (mine, theirs) = watchedPair()
         theirs.greetMesh(a, WINS, LinkStanding(Long.MAX_VALUE, trustsNoLink = true))
@@ -621,7 +621,7 @@ class MeshLinkGreetingTest {
     private fun TestScope.dispatcher() = StandardTestDispatcher(testScheduler)
     private fun frame(n: Int) = byteArrayOf(n.toByte())
 
-    private suspend fun TestScope.hub(): Mesh = hubMesh(LinkMemory(me), emptyList(), dispatcher(), Always(HUBS))
+    private suspend fun TestScope.hub(): Mesh = hubMesh(me, emptyList(), dispatcher(), Always(HUBS))
     /** This end of a link, which counts how it was let go of. */
     private class Watched(private val delegate: Connection, native: Set<LinkFeature>) : Connection by delegate {
         override val traits: LinkTraits = testLinkTraits(native = native)
@@ -697,7 +697,7 @@ class MeshLinkGreetingTest {
     /** One dial of an app that keeps nothing: a new seam of [a]. */
     private suspend fun TestScope.dial(hub: Mesh, nonce: ByteArray): Dialled {
         val (mine, theirs) = watchedPair()
-        val opening = async { peerMesh(LinkMemory(a), listOf(mine), dispatcher(), Always(nonce)) }
+        val opening = async { peerMesh(a, listOf(mine), dispatcher(), Always(nonce)) }
         hub.addLink(theirs)
         return Dialled(this, opening.await(), mine).also { runCurrent() }
     }

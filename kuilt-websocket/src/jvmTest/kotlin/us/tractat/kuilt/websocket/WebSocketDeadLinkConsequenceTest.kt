@@ -42,7 +42,6 @@ import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.fabric.Connection
 import us.tractat.kuilt.core.fabric.ConnectionSource
-import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.Mesh
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.core.fabric.identified
@@ -183,7 +182,7 @@ class WebSocketDeadLinkConsequenceTest {
 
     /** One spoke admitted to a mesh, with both ends past the handshake. */
     private suspend fun meshWithOneSpoke(): Pair<Mesh, Seam> {
-        val mesh = hubMesh(LinkMemory(HUB), emptyList(), Dispatchers.Default, Random(1))
+        val mesh = hubMesh(HUB, emptyList(), Dispatchers.Default, Random(1))
         val adopted = rigScope.async { mesh.addLink(source.accept()) }
         val spoke = rigScope.async { spokeLoom().weave(Rendezvous.Existing(advertisement("spoke"))) }.await()
         adopted.await()

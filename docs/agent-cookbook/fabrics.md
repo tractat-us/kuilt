@@ -919,10 +919,10 @@ now has two links to one phone and has to keep one. A nonce would decide by luck
 So each end says, as a link opens, whether it has a link to the other that it trusts. If one of them has none, both take the new one. That holds for an app
 that has just started again, too, and nothing has to be kept from one session to the next.
 
-<!-- verbatim from kuilt-core/src/commonSamples/kotlin/us/tractat/kuilt/core/fabric/LinkMemorySamples.kt#HubDialer -->
+<!-- verbatim from kuilt-core/src/commonSamples/kotlin/us/tractat/kuilt/core/fabric/RedialSamples.kt#HubDialer -->
 ```kotlin
 internal class HubDialer(private val dial: suspend () -> Connection, private val dispatcher: CoroutineContext) {
-    suspend fun join(selfId: PeerId): Mesh = peerMesh(LinkMemory(selfId), listOf(dial()), dispatcher)
+    suspend fun join(selfId: PeerId): Mesh = peerMesh(selfId, listOf(dial()), dispatcher)
 }
 ```
 
@@ -935,6 +935,40 @@ Never dial like that each time discovery sights the peer, since every such dial 
 
 This is about two links in one mesh: `hostedMesh`, `hostedOverlay`, or a mesh of your own. A `MuxServerLoom` gives each link a mesh
 of its own, and writes to the link it last heard the peer on. So a new link takes over with its first frame.
+
+## How long a mesh waits, and what it did
+
+**Intent:** let go of a peer that has stopped reading sooner or later than after 10 s, keep less queued for each client, or find out why a peer went.
+**Primitive:** `MeshLimits` and `MeshEvent` (`:kuilt-core`): the `limits` and `onEvent` of `peerMesh` and `hubMesh`. Do not put a timeout of your own round
+`broadcast`, a queue of your own in front of it, or a watcher that guesses from `peers` why somebody left.
+
+<!-- condensed from kuilt-core/src/commonMain/kotlin/us/tractat/kuilt/core/fabric/MeshSeam.kt#hubMesh -->
+```kotlin
+val mesh = hubMesh(
+    selfId, emptyList(), dispatcher,
+    limits = MeshLimits(maxQueuedBytes = 1024 * 1024),
+    onEvent = { logger.info { "mesh: $it" } },
+)
+```
+
+`onEvent` is for a log line, and must return soon. Do not keep a roster from it: a peer that leaves in good order is no event, and neither is a socket
+that was closed without an error. `KtorMeshClientLoom`, `KtorHubLinkLoom`, `MuxServerLoom`, `hostedMesh` and `hostedOverlay` take `limits` and no `onEvent`.
+[Tuning a mesh](../extending-fabrics.md#tuning-a-mesh-and-logging-what-it-does) has the events.
+
+## A radio that finds its peers by itself
+
+**Intent:** write a fabric for a transport that discovers its peers and has a link to each of them.
+**Primitive:** `fabricMesh` (`:kuilt-core`). Keep the discovery and the dialling, and give the mesh each `Connection` as it opens. Do not keep a map of links,
+a choice between two dials, a roster or a queue for each peer: the mesh has them.
+
+<!-- condensed from kuilt-core/src/commonMain/kotlin/us/tractat/kuilt/core/fabric/FabricMesh.kt#fabricMesh -->
+```kotlin
+val mesh = fabricMesh(selfId, standing, whenEmpty = EmptyRoster.Waits, dispatcher) // standing: StateFlow<FabricStanding>
+radio.connections.collect { conn -> launch { mesh.addLink(conn) } }                // and its AddedLink says whether to dial again
+```
+
+`whenEmpty` says what a session with nobody in it means: `Waits` for the next one, or `WaitsThenEnds(reason)` once the last one has left.
+[The guide](../extending-fabrics.md#a-radio-that-finds-its-peers-by-itself-fabricmesh) has the rest. `Mesh.links()` lists the open links for a dump.
 
 ## Durable storage
 

@@ -9,18 +9,18 @@ import us.tractat.kuilt.test.fabric.connectionPair
 import kotlin.coroutines.CoroutineContext
 import kotlin.test.assertEquals
 
-/** Samples for [LinkMemory] and [Mesh.addLink] used by `@sample` KDoc tags. Compiled and run as part of commonTest. */
+/** Samples of dialling again, used by `@sample` KDoc tags. Compiled and run as part of commonTest. */
 
-/** What dials. It keeps nothing from one session to the next, and each dial makes a new one. */
+/** What dials. Each dial makes a new session, and nothing is kept from one to the next. */
 internal class HubDialer(private val dial: suspend () -> Connection, private val dispatcher: CoroutineContext) {
-    suspend fun join(selfId: PeerId): Mesh = peerMesh(LinkMemory(selfId), listOf(dial()), dispatcher)
+    suspend fun join(selfId: PeerId): Mesh = peerMesh(selfId, listOf(dial()), dispatcher)
 }
 
 @Suppress("unused")
-internal fun sampleLinkMemory(): TestResult = runTest {
+internal fun sampleDialAgain(): TestResult = runTest {
     val dispatcher = StandardTestDispatcher(testScheduler)
     val phone = PeerId("phone")
-    val hub = hubMesh(LinkMemory(PeerId("hub")), emptyList(), dispatcher)
+    val hub = hubMesh(PeerId("hub"), emptyList(), dispatcher)
     val dialer = HubDialer(
         dial = { connectionPair().let { (mine, theirs) -> mine.also { backgroundScope.async { hub.addLink(theirs) } } } },
         dispatcher,
@@ -35,7 +35,7 @@ internal fun sampleLinkMemory(): TestResult = runTest {
 @Suppress("unused")
 internal fun sampleRedial(): TestResult = runTest {
     val dispatcher = StandardTestDispatcher(testScheduler)
-    val (phone, hub) = listOf("phone", "hub").map { hubMesh(LinkMemory(PeerId(it)), emptyList(), dispatcher) }
+    val (phone, hub) = listOf("phone", "hub").map { hubMesh(PeerId(it), emptyList(), dispatcher) }
     val dial = suspend { connectionPair().let { (mine, theirs) -> mine.also { backgroundScope.async { hub.addLink(theirs) } } } }
     phone.addLink(dial())
 

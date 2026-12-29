@@ -19,7 +19,7 @@ import kotlin.random.Random
  * The harness is the packaged [InMemoryRoomFabric] double: its [InMemoryRoomFabric.serverLoom] is
  * the [MuxServerLoom] under test, and each client is a raw multi-channel seam from
  * [InMemoryRoomFabric.clientSeam]. Dogfooding the double here proves it is a faithful packaging of
- * the manual `InMemoryConnectionSource` + `MuxServerLoom` + `meshSeam` wiring this test used before.
+ * the manual `InMemoryConnectionSource` + `MuxServerLoom` + `peerMesh` wiring this test used before.
  */
 class MuxServerLoomFanoutIsolationTest : RoomFanoutIsolationConformanceSuite() {
 

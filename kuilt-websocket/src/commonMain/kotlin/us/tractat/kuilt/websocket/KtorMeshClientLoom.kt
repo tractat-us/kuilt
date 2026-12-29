@@ -14,7 +14,7 @@ import us.tractat.kuilt.core.Weft
 import us.tractat.kuilt.core.fabric.Claim
 import us.tractat.kuilt.core.fabric.FeatureSupport
 import us.tractat.kuilt.core.fabric.LinkFeatures
-import us.tractat.kuilt.core.fabric.LinkMemories
+import us.tractat.kuilt.core.fabric.MeshLimits
 import us.tractat.kuilt.core.fabric.peerMesh
 import us.tractat.kuilt.core.freshPeerId
 import kotlin.random.Random
@@ -31,7 +31,7 @@ import kotlin.random.Random
  * pointing a [KtorClientLoom] at a `MuxServerLoom` hub silently never completes admit
  * (a [KtorClientLoom] returns a 2-peer [WebSocketSeam] with **no** in-band handshake, so
  * the hub's preamble is never satisfied). Before this loom, every consumer hand-rolled the
- * `peerMesh(memory, listOf(WebSocketConnection(session)), dispatcher)` base itself.
+ * `peerMesh(selfId, listOf(WebSocketConnection(session)), dispatcher)` base itself.
  *
  * **Pairing:** `KtorMeshClientLoom` ↔ [us.tractat.kuilt.core.MuxServerLoom] hub — hub-spoke
  * mesh with a greeting. Contrast [KtorClientLoom] ↔ [KtorServerLoom]/[KtorRoomHost] —
@@ -79,7 +79,8 @@ import kotlin.random.Random
  *   [DeliveryPolicy.Reliable].
  * @param weft Supplies a [WebSocketDialContext] fresh on every dial: its query params join the
  *   `?peer=` one, which a `peer` key in them never overrides, and its headers go on the upgrade.
- *   Defaults to an empty context. Appended **last**, so no positional caller is re-bound.
+ *   Defaults to an empty context.
+ * @param limits how long this end waits for the hub, and how much it holds for it.
  *
  * @see KtorClientLoom the 2-peer relay client (pairs with [KtorServerLoom]/[KtorRoomHost]).
  * @see us.tractat.kuilt.core.MuxServerLoom the hub this spoke joins.
@@ -93,10 +94,8 @@ public class KtorMeshClientLoom(
     private val random: Random = Random.Default,
     private val policy: DeliveryPolicy = DeliveryPolicy.Reliable,
     private val weft: Weft<WebSocketDialContext> = { WebSocketDialContext() },
+    private val limits: MeshLimits = MeshLimits(),
 ) : Loom {
-    /** Kept here and not in a seam, since a hub's client gets a new seam at each dial. One for each id it announces. */
-    private val memories = LinkMemories()
-
     override fun capability(): TransportCapability =
         webSocketCapability(
             roles = setOf(TransportRole.ServerRelay, TransportRole.Data),
@@ -131,10 +130,11 @@ public class KtorMeshClientLoom(
                 httpClient.dialHubLink(
                     advertisement.url,
                     HubDialContext(weft(), announced),
-                    memories.of(announced),
+                    announced,
                     dispatcher,
                     random,
                     policy,
+                    limits,
                 )
             }
         }

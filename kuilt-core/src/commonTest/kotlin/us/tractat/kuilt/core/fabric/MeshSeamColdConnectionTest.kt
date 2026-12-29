@@ -21,7 +21,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 
 /**
- * [meshSeam] (and [Mesh.addLink]) must work over a *cold, single-collection* [Connection] — the
+ * [peerMesh] (and [Mesh.addLink]) must work over a *cold, single-collection* [Connection] — the
  * shape a stream fabric's `framed()` produces — without a hot-reader pump. The mesh exchanges
  * a greeting AND launches a per-link `readLoop`; that is two
  * collections of the same conn, so over a cold conn it hangs unless the mesh wraps each link
@@ -34,12 +34,12 @@ import kotlin.test.assertEquals
 class MeshSeamColdConnectionTest {
 
     @Test
-    fun meshSeamWorksOverColdSingleCollectionConnection() = runTest {
+    fun meshWorksOverColdSingleCollectionConnection() = runTest {
         val dispatcher = currentCoroutineContext()[ContinuationInterceptor]!!
         val remote = PeerId("B")
         val conn = ColdConnection(remoteId = remote, payload = byteArrayOf(7))
 
-        val mesh = async { hubMesh(LinkMemory(PeerId("A")), listOf(conn), dispatcher, Random(0)) }.await()
+        val mesh = async { hubMesh(PeerId("A"), listOf(conn), dispatcher, Random(0)) }.await()
 
         // The read loop and the preamble read shared ONE collection of incoming: the
         // post-preamble payload frame surfaces (a double-collect would throw "collected twice").
@@ -58,7 +58,7 @@ class MeshSeamColdConnectionTest {
         val joinConnection = ColdConnection(remoteId = joiner, payload = byteArrayOf(9))
 
         // Start with an empty mesh (no initial links), then admit the cold conn late.
-        val mesh = async { hubMesh(LinkMemory(PeerId("A")), emptyList(), dispatcher, Random(0)) }.await()
+        val mesh = async { hubMesh(PeerId("A"), emptyList(), dispatcher, Random(0)) }.await()
         async { mesh.addLink(joinConnection) }.await()
 
         val frame = mesh.incoming.first()

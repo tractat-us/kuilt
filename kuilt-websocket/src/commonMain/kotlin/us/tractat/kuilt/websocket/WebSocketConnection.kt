@@ -44,7 +44,7 @@ import io.ktor.websocket.Frame as KtorFrame
  *     val source = KtorConnectionSource(application, "/hub")
  *     val client = createClient { install(WebSockets) }
  *     client.webSocket("/hub") {
- *         val clientSeam = peerMesh(memory, listOf(WebSocketConnection(this)), dispatcher)
+ *         val clientSeam = peerMesh(selfId, listOf(WebSocketConnection(this)), dispatcher)
  *         // clientSeam.peers now contains the hub's PeerId
  *     }
  * }

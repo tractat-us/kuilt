@@ -10,8 +10,8 @@ import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.fabric.AddedLink
 import us.tractat.kuilt.core.fabric.ConnectionSource
 import us.tractat.kuilt.core.fabric.LinkAdmission
-import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.Mesh
+import us.tractat.kuilt.core.fabric.MeshLimits
 import us.tractat.kuilt.core.fabric.acceptPump
 import us.tractat.kuilt.core.fabric.forLog
 import us.tractat.kuilt.core.fabric.hubMesh
@@ -123,6 +123,7 @@ public fun CoroutineScope.starOverlay(
  *   greeting and its publication. Defaults to [LinkAdmission.AcceptAll] (today's open
  *   behaviour); once supplied, the policy is authoritative for **every** spoke, including
  *   unattested ones. A rejected spoke surfaces as one debug-logged drop and the hub keeps serving.
+ * @param limits as on [hostedMesh].
  */
 public suspend fun CoroutineScope.hostedOverlay(
     selfId: PeerId,
@@ -132,7 +133,8 @@ public suspend fun CoroutineScope.hostedOverlay(
     clock: () -> Instant = { Clock.System.now() },
     admission: LinkAdmission = LinkAdmission.AcceptAll,
     handshakeTimeout: Duration = 10.seconds,
-): Seam = starOverlay(hostedMesh(selfId, source, dispatcher, admission, handshakeTimeout), random, clock)
+    limits: MeshLimits = MeshLimits(),
+): Seam = starOverlay(hostedMesh(selfId, source, dispatcher, admission, handshakeTimeout, limits), random, clock)
 
 /**
  * Compose the **raw** accept-pumped hub mesh from a [ConnectionSource]: an initially-empty
@@ -153,12 +155,16 @@ public suspend fun CoroutineScope.hostedOverlay(
  * the receiver scope and is torn down with it; a failed admit is best-effort (the bad connection is
  * dropped and the pump keeps accepting).
  *
+ * It logs what the mesh tells of its spokes ([us.tractat.kuilt.core.fabric.MeshEvent]), each at debug.
+ *
  * @param admission Per-link admission policy, enforced at the hub mesh between each spoke's
  *   greeting and its publication. Defaults to [LinkAdmission.AcceptAll].
  * @param handshakeTimeout Ceiling on a single spoke's greeting+publication; a spoke that
  *   connects but never completes its preamble is abandoned and closed after this, so it can never wedge
  *   the accept pump. Each accepted spoke is admitted concurrently, so a slow handshake never starves
  *   later spokes either. Defaults to 10s.
+ * @param limits how long the hub waits for a spoke, and how much it holds. **It may hold [MeshLimits.maxQueuedBytes] for each spoke,** so a
+ *   server with many of them may want less than the default 4 MiB.
  */
 public suspend fun CoroutineScope.hostedMesh(
     selfId: PeerId,
@@ -166,8 +172,12 @@ public suspend fun CoroutineScope.hostedMesh(
     dispatcher: CoroutineContext,
     admission: LinkAdmission = LinkAdmission.AcceptAll,
     handshakeTimeout: Duration = 10.seconds,
+    limits: MeshLimits = MeshLimits(),
 ): Seam {
-    val hubMesh = hubMesh(LinkMemory(selfId), connections = emptyList(), dispatcher = dispatcher, admission = admission)
+    val hubMesh = hubMesh(
+        selfId, connections = emptyList(), dispatcher = dispatcher, admission = admission, limits = limits,
+        onEvent = { event -> logger.debug { "hostedMesh: $event" } },
+    )
     acceptPump(
         source = source,
         handshakeTimeout = handshakeTimeout,

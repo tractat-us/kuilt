@@ -11,17 +11,47 @@ import kotlinx.coroutines.ensureActive
 /**
  * What a critical section has decided to wake, kept back until its lock is free. A coroutine resumed under the lock could, on
  * an eager dispatcher, run its caller's code there.
+ *
+ * **What the app is told comes last** ([thenTell]). The app's own code may be slow, or throw an [Error], and neither a sender nor a link may wait
+ * for it.
  */
 internal class Wakeups {
     private val pending = mutableListOf<() -> Unit>()
+    private val told = mutableListOf<() -> Unit>()
 
     operator fun plusAssign(wake: () -> Unit) {
         pending += wake
     }
 
-    fun run() {
+    /** Runs the app's own code, so it goes behind all that [run] wakes and closes. */
+    fun thenTell(tell: () -> Unit) {
+        told += tell
+    }
+
+    /** Wake whoever waits, then [close] what is over, and then tell the app. */
+    inline fun run(close: () -> Unit = {}) {
+        wake()
+        close()
+        tell()
+    }
+
+    fun wake() {
         pending.forEach { it() }
         pending.clear()
+    }
+
+    /** Every one is told, whatever the others throw. The first failure gets out behind them. */
+    fun tell() {
+        var fault: Throwable? = null
+        for (tell in told) {
+            try {
+                tell()
+            } catch (failure: Throwable) {
+                fault = fault ?: failure
+            }
+        }
+        told.clear()
+        fault?.let { throw it }
     }
 }
 

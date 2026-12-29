@@ -7,7 +7,6 @@ import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.fabric.Connection
-import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.peerMesh
 import us.tractat.kuilt.test.fabric.HoldableConnection
 import us.tractat.kuilt.test.fabric.connectionPair
@@ -76,7 +75,7 @@ class PeerMeshConformanceTest : SeamConformanceSuite() {
 
         override suspend fun weave(rendezvous: Rendezvous): Seam =
             peerMesh(
-                memory = LinkMemory(rendezvous.selfId ?: self),
+                selfId = rendezvous.selfId ?: self,
                 connections = listOf(conn),
                 dispatcher = requireNotNull(currentCoroutineContext()[ContinuationInterceptor]) {
                     "weave/handshake: no dispatcher (ContinuationInterceptor) in coroutine context"

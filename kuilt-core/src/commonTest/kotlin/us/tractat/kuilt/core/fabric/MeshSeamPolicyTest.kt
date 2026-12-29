@@ -19,7 +19,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 
 /**
- * [meshSeam] bounded-backpressure behaviour — mirrors [us.tractat.kuilt.core.InMemoryLoomPolicyTest]
+ * [peerMesh] bounded-backpressure behaviour — mirrors [us.tractat.kuilt.core.InMemoryLoomPolicyTest]
  * for the mesh fabric.
  *
  * The backpressure point in MeshSeam is the read-loop: when the spool is full, `spool.deliver`
@@ -51,7 +51,7 @@ class MeshSeamPolicyTest {
         val (mine, theirs) = connectionPair()
 
         // peer-0 builds its mesh; handshake runs concurrently.
-        val selfMeshDeferred = async { hubMesh(LinkMemory(self), listOf(mine), dispatcher, Random(0), policy) }
+        val selfMeshDeferred = async { hubMesh(self, listOf(mine), dispatcher, Random(0), policy) }
         val handshakeDeferred = async {
             theirs.greetMesh(sender, meshNonce(42))
             meshHelloOf(theirs.incoming.first())

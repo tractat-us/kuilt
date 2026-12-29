@@ -58,11 +58,13 @@ cp "$here/NwLinkLoss.tla" "$run/"
     grep -v '^\\\*' "$here/NwLinkLoss-$1.cfg" | sed 's/^/    /'
     # The constants that came with #4572. A variant that does not name them gets what the code did before.
     for default in 'Queue = "link"' 'CloseWaits = TRUE' 'Leftover = "none"' 'TailWaits = FALSE' \
-        'Doubt = "never"' 'DoubtCounts = FALSE'; do
+        'Doubt = "never"' 'DoubtCounts = FALSE' 'OpenWaits = "never"' 'Prune = "none"'; do
         grep -q "^${default%% *} = " "$here/NwLinkLoss-$1.cfg" || echo "    $default"
     done
     echo "    Watch = $watch"
     echo "$check"
+    # A constraint that leaves nothing out would still slow every run down.
+    grep -q '^Prune = ' "$here/NwLinkLoss-$1.cfg" && echo "CONSTRAINT Kept"
     echo "CHECK_DEADLOCK FALSE"
 } > "$run/NwLinkLoss.cfg"
 # A liveness check runs once, on the finished graph (-lncheck final): much faster than at each step.

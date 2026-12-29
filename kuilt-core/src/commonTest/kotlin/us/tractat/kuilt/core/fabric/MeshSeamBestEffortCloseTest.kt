@@ -67,7 +67,7 @@ class MeshSeamBestEffortCloseTest {
             CloseRecordingConnection(peer, pairs[index].first, closed, mintsCancellation = index == 0)
         }
 
-        val meshDeferred = async { hubMesh(LinkMemory(self), conns, dispatcher, Random(7)) }
+        val meshDeferred = async { hubMesh(self, conns, dispatcher, Random(7)) }
         val handshakes = roster.mapIndexed { index, peer -> async { handshakeRemote(pairs[index].second, peer) } }
         val mesh = meshDeferred.await()
         handshakes.forEach { it.await() }
@@ -111,7 +111,7 @@ class MeshSeamBestEffortCloseTest {
             CloseRecordingConnection(PeerId("conn-$index"), pair.first, closed, mintsCancellation = true)
         }
 
-        val meshDeferred = async { hubMesh(LinkMemory(self), conns, dispatcher, Random(7)) }
+        val meshDeferred = async { hubMesh(self, conns, dispatcher, Random(7)) }
         val handshakes = pairs.map { async { handshakeRemote(it.second, duplicate) } }
         val mesh = meshDeferred.await()
         handshakes.forEach { it.await() }
@@ -171,7 +171,7 @@ class MeshSeamBestEffortCloseTest {
         // canonical tiebreak and displaces it. Its close is what mints the cancellation.
         val (mineA, theirsA) = connectionPair()
         val connA = CloseRecordingConnection(PeerId("conn-a"), mineA, closed, mintsCancellation = true)
-        val meshDeferred = async { hubMesh(LinkMemory(self), listOf(connA), dispatcher, Random(7)) }
+        val meshDeferred = async { hubMesh(self, listOf(connA), dispatcher, Random(7)) }
         val handshakeA = async { handshakeRemote(theirsA, peer, ByteArray(ReplaceableSettings.NONCE_BYTES) { 0xFF.toByte() }) }
         val mesh = meshDeferred.await()
         handshakeA.await()
@@ -240,7 +240,7 @@ class MeshSeamBestEffortCloseTest {
         val meshDeferred = async {
             closeSwallowingCalleeCancellation {
                 hubMesh(
-                    LinkMemory(self),
+                    self,
                     listOf(rejectedConn, mineGood),
                     dispatcher,
                     Random(7),

@@ -4,7 +4,7 @@ From kuilt 0.8 on, an old phone and a new one share a room. [`session.md`](sessi
 which changes the old phone survives. Here three real ones go through those rules on paper, as a later author would have to do it.
 Two pass, and one does not in the form that it had. The rules left ten questions open. They are at the end, with what was decided.
 
-A fourth, a new kind of Raft entry, is missing. It waits for the ruling on Raft's part.
+A fourth, a new kind of Raft entry, is missing. It follows once Raft's part is built.
 
 ## 1. A new optional field in a CRDT
 
