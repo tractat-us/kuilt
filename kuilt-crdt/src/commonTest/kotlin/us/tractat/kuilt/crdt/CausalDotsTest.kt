@@ -69,4 +69,11 @@ class CausalDotsTest {
         val counter = GCounter.of(a to 3L, b to 5L)
         assertEquals(emptySet(), counter.causalDots(), "delta-state zoo inherits the empty default")
     }
+
+    /** Its dots are its own: nobody outside has to know them, as it keeps nothing of what was removed. */
+    @Test
+    fun aDocumentHasEmptyCausalDots() {
+        val doc = JsonCrdt.empty().piece { it.set(a, JsonPath("title"), JsonContent.Value("Dinner")) }
+        assertEquals(emptySet(), doc.causalDots())
+    }
 }

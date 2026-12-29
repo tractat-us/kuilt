@@ -3,8 +3,11 @@ package us.tractat.kuilt.demo.workspace.state
 import us.tractat.kuilt.crdt.Dot
 import us.tractat.kuilt.crdt.ReplicaId
 
-/** An opaque, merge-stable handle to one shortlisted venue. Never a list index. */
-public data class VenueHandle(val dot: Dot)
+/**
+ * An opaque, merge-stable handle to one shortlisted venue. Never a list index. [id] is whatever the model's own type names an
+ * element by: a [Dot] in [TypedModel], an [us.tractat.kuilt.crdt.ElementId] in [JsonModel].
+ */
+public data class VenueHandle(val id: Any)
 
 public data class VenueView(val handle: VenueHandle, val name: String, val pricePerHead: Int)
 

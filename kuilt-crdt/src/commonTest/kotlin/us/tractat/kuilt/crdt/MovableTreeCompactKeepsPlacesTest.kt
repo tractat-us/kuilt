@@ -52,18 +52,16 @@ class MovableTreeCompactKeepsPlacesTest {
     }
 
     /**
-     * Each move is kept for one that is itself kept for another, so every look finds one more. A log like this can be
-     * built on purpose, and must not cost a replay for each move in it.
+     * Each move is kept for one that is itself kept for another. A log like this can be built on purpose, and must not
+     * cost a replay for each move in it.
      */
     @Test
-    fun `a long chain of dependent moves is kept whole and changes nothing`() {
-        val (short, second) = chainOfDependentMoves(MovableTree.MAX_LOOKS / 2)
-        val (long, _) = chainOfDependentMoves(MovableTree.MAX_LOOKS * 2)
+    fun `a long chain of dependent moves is kept whole and goes at once`() {
+        val (chain, second) = chainOfDependentMoves(100)
 
-        assertNull(short.compactAll(), "every superseded move is needed")
-        assertNull(long.compactAll())
+        assertNull(chain.compactAll(), "every superseded move is needed")
         // The first node takes another way, so the whole chain is free.
-        val freed = short.move(alice, ts = 100_000L, node = short.onlyChildOf(second), newParent = ROOT_ID).first
+        val freed = chain.move(alice, ts = 100_000L, node = chain.onlyChildOf(second), newParent = ROOT_ID).first
         val (cleaned, _) = assertNotNull(freed.compactAll())
         assertEquals(freed.effectiveParentsForTest(), cleaned.reread().effectiveParentsForTest())
         assertNull(cleaned.compactAll())

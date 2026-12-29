@@ -38,8 +38,8 @@ import kotlinx.serialization.Transient
  *
  * ## Move-log GC
  *
- * Move-log GC is performed by [compact], which removes causally-stable ops whose
- * effect has been superseded by a later stable op on the same node. Causal
+ * Move-log GC is performed by [compact], which removes causally-stable ops that
+ * the tree no longer needs. Causal
  * stability is determined by the `Quilter` replicator, which gossips delivered
  * version vectors and exposes them to `MovableTreeGcCoordinator`. [causalDots]
  * exposes each op's `(replica, seq)` dot so the `Quilter` can compute the
@@ -244,51 +244,50 @@ public class MovableTree<V> private constructor(
     }
 
     /**
-     * Garbage-collect causally-stable ops whose effect has been superseded.
+     * Drops the moves that the tree no longer needs, and says which, for the peers to drop too.
      *
-     * A [MoveOp] is eligible for GC when ALL hold:
-     * 1. **Causally stable** — `op.seq ≤ stableCut[op.replica]`: every live peer delivered it.
-     * 2. **Superseded** — a later causally-stable op exists on the same node whose effect is what
-     *    the replay actually keeps; this op is not the winning placement for its node.
-     * 3. **Not a creation op that is still referenced** — creation ops (`value != null`) that
-     *    any live op still references as `node` or `newParent` must be retained.
-     * 4. **Nothing is on its way** — `delivered.dominates(frontierMax)`: this replica has every op
-     *    that a live peer has told of. A move that it has not got could depend on the dropped one.
+     * **It works on the settled front of the log,** which is everything up to the first op that is not
+     * causally stable: one that some peer has not delivered yet ([stableCut]). So a clean-up waits for
+     * the oldest op that is not stable. A peer that is here but slow holds up all that sorts after what
+     * it lacks. One that has left holds up nothing.
      *
-     * An eligible op is kept while another op depends on it. A superseded move still decides which
-     * later moves would have made a cycle, so dropping it could make a skipped move take effect, or
-     * the other way round, and move a node that nobody moved. Such an op goes once the move that
-     * depends on it is superseded too.
+     * **It moves no node.** A move that a later one has replaced can still decide which other moves would
+     * have made a cycle. It stays as long as one depends on it. The op that made a node always stays, and
+     * so does the last op of the front, so that nobody loses the highest timestamp ([move]).
      *
-     * Returns the compacted tree and a [MoveTreeCompact] to broadcast to peers, or `null` if
-     * no op can go. Every node of the compacted tree has the parent that it had before.
+     * **Peers may clean up at the same time,** each at its own cut, and in any order. What one drops, every
+     * peer with a longer front drops as well ([MoveLogCleanUp]).
+     *
+     * **This replica must have all that the peers have told of:** `delivered.dominates([frontierMax])`.
+     * Otherwise nothing goes. An op that it lacks could belong into the front, and its own log cannot
+     * show that.
+     *
+     * **After a member has left,** nothing waits for it. Nor does a member wait for one that only others
+     * see. A move from there that arrives late can end somewhere else than it would have without the
+     * clean-up. It ends at the same place for everybody, and no node is lost.
+     *
+     * A front that takes long is done in part, and a further call goes on from there.
      *
      * @param stableCut `S` — elementwise min over live peers' delivered VVs.
-     * **After a member has left for good,** nothing waits for it. A move of its that arrives late can
-     * end somewhere else than it would have without the clean-up. It ends at the same place for
-     * everybody, and no node is lost.
-     *
      * @param frontierMax `F` — elementwise max over live peers' delivered VVs: what they have told of.
      * @param delivered this replica's own contiguous delivered VV.
+     * @return the compacted tree and what was dropped, or `null` if nothing can go. Every node of the
+     *   compacted tree has the parent that it had before.
      */
     public fun compact(
         stableCut: VersionVector,
         frontierMax: VersionVector,
         delivered: VersionVector,
     ): Pair<MovableTree<V>, MoveTreeCompact>? {
-        if (!delivered.dominates(frontierMax)) return null // condition 4
+        if (!delivered.dominates(frontierMax)) return null
 
-        val winningOps = winningOpPerNode()
-        val referencedNodes = referencedNodeIds()
-        val superseded = log.filter { op -> isDroppable(op, stableCut, winningOps, referencedNodes) }
-        val droppedDots = droppableTogether(superseded.mapTo(mutableSetOf()) { it.dot })
+        val front = log.takeWhile { op -> stableCut.contains(op.dot) }
+        val droppedDots = MoveLogCleanUp(front).run(maxSteps = CLEAN_UP_STEPS) - setOfNotNull(front.lastOrNull()?.dot)
         if (droppedDots.isEmpty()) return null
 
         val newLog = log.filter { op -> op.dot !in droppedDots }
-        val newCompacted = compactedDots + droppedDots
-        val compactOp = MoveTreeCompact(droppedDots)
-        // The winning op of each node remains and still takes effect, so the parent map is unchanged.
-        return MovableTree(newLog, seqByReplica, newCompacted, effectiveParents) to compactOp
+        // The last move of each node stays and still takes effect, so the parent map is unchanged.
+        return MovableTree(newLog, seqByReplica, compactedDots + droppedDots, effectiveParents) to MoveTreeCompact(droppedDots)
     }
 
     /**
@@ -384,101 +383,6 @@ public class MovableTree<V> private constructor(
         return if (newLog.size < log.size) newLog.size else log.size
     }
 
-    /** The op that decides where each node ends: the last one that the replay applies to it. */
-    private fun winningOpPerNode(): Map<String, MoveOp<V>> {
-        val winners = mutableMapOf<String, MoveOp<V>>()
-        val parents = mutableMapOf<String, String>()
-        for (op in log) {
-            if (op.node == ROOT_ID || wouldCycle(op.node, op.newParent, parents)) continue
-            parents[op.node] = op.newParent
-            winners[op.node] = op
-        }
-        return winners
-    }
-
-    /**
-     * Those of [candidates] that can go while every op that stays does what it did before: takes effect,
-     * or is skipped.
-     *
-     * An op that is kept for another can need one itself, so it looks again until nothing more is needed.
-     * Nearly always the first look is enough, and five were the most in random logs. A log can be built to need
-     * thousands, each a replay. After [MAX_LOOKS] nothing goes: to keep too much is always right.
-     */
-    private fun droppableTogether(candidates: Set<Dot>): Set<Dot> {
-        var dropped = candidates
-        repeat(MAX_LOOKS) {
-            val needed = neededByTheRest(dropped)
-            if (needed.isEmpty()) return dropped
-            dropped = dropped - needed
-        }
-        return emptySet()
-    }
-
-    /**
-     * The ops of [dropped] without which an op that stays would do something else.
-     *
-     * One replay with all ops and one without [dropped], side by side. Where they differ over an op, the ones
-     * that placed the ancestors of its new parent at that moment are needed. With those the two agree.
-     */
-    private fun neededByTheRest(dropped: Set<Dot>): Set<Dot> {
-        val needed = mutableSetOf<Dot>()
-        val placedBy = mutableMapOf<String, MoveOp<V>>()
-        val parents = mutableMapOf<String, String>()
-        val parentsWithout = mutableMapOf<String, String>()
-        for (op in log) {
-            if (op.node == ROOT_ID) continue
-            val applies = !wouldCycle(op.node, op.newParent, parents)
-            if (op.dot !in dropped) {
-                if (applies == wouldCycle(op.node, op.newParent, parentsWithout)) {
-                    generateSequence(placedBy[op.newParent]) { placedBy[it.newParent] }
-                        .takeWhile { it.node != op.node }
-                        .mapNotNullTo(needed) { placement -> placement.dot.takeIf { it in dropped } }
-                }
-                if (applies) parentsWithout[op.node] = op.newParent
-            }
-            if (applies) {
-                parents[op.node] = op.newParent
-                placedBy[op.node] = op
-            }
-        }
-        return needed
-    }
-
-    /**
-     * The set of all node ids referenced by any op in the log — either as the moved node
-     * or as the target parent. Used to protect creation ops from being GC'd while any
-     * live op still references the node.
-     */
-    private fun referencedNodeIds(): Set<String> =
-        log.flatMapTo(mutableSetOf()) { op -> listOf(op.node, op.newParent) }
-
-    /**
-     * True if [op] is eligible for GC under the compaction safety conditions.
-     *
-     * Four conditions must ALL hold:
-     * 1. **Causally stable** — `op.seq ≤ stableCut[op.replica]`.
-     * 2. **Superseded** — a later op is the winning placement for this node.
-     * 3. **Not a creation op still referenced** — creation ops (`value != null`) whose node
-     *    is still referenced by any live op must be retained.
-     * 4. **Winner also causally stable** — the winning op that supersedes this one must itself
-     *    be causally stable. Without this gate, a slow peer could receive a [MoveTreeCompact]
-     *    while the winner is still unknown to it, apply it, and regress to a phantom parent
-     *    (transient divergence until the winner arrives). The winner must be universally
-     *    delivered before any op it supersedes can be dropped.
-     */
-    private fun isDroppable(
-        op: MoveOp<V>,
-        stableCut: VersionVector,
-        winningOps: Map<String, MoveOp<V>>,
-        referencedNodes: Set<String>,
-    ): Boolean {
-        if (!stableCut.contains(op.dot)) return false // (1) not causally stable
-        if (op.value != null && op.node in referencedNodes) return false // (3) creation op still referenced
-        val winner = winningOps[op.node] ?: return false
-        if (winner.dot == op.dot) return false // (2) this IS the winning op — not superseded
-        return stableCut.contains(winner.dot) // (4) winner must also be causally stable
-    }
-
     // ── Test accessors ────────────────────────────────────────────────────────
 
     /**
@@ -498,8 +402,8 @@ public class MovableTree<V> private constructor(
         /** The reserved id of the tree's root node. The root has no parent. */
         public const val ROOT_ID: String = "__root__"
 
-        /** How often [droppableTogether] looks again before it lets nothing go. */
-        internal const val MAX_LOOKS: Int = 50
+        /** How much of the front one [compact] looks at: some tens of milliseconds' worth on a JVM. */
+        internal const val CLEAN_UP_STEPS: Long = 20_000_000
 
         /** An empty tree containing only [ROOT_ID]. */
         public fun <V> empty(): MovableTree<V> = MovableTree(emptyList(), emptyMap(), emptySet())
