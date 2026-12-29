@@ -21,13 +21,14 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.crdt.MovableTreeGcCo
  *
  * ## Role
  *
- * The [MovableTree] move-log grows without bound unless causally-stable, superseded ops
- * are periodically garbage-collected. A `MoveOp` on node `n` is eligible for GC once:
- * 1. Causally stable — `op.seq ≤ stableCut[op.replica]`.
- * 2. Superseded — a later stable op on `n` is the winning placement; this op is not.
- * 3. Not a creation op (`value != null`) still referenced by any live op.
- * 4. Nothing is on its way — `delivered.dominates(frontierMax)`: this replica has every op that a
- *    live peer has told of. It does not wait for a peer that was evicted (#4829).
+ * The [MovableTree] move-log grows without bound unless it is cleaned up. A `MoveOp` goes once
+ * a later one has replaced it, or it was skipped, and no other op depends on it. [MovableTree.compact]
+ * has the rule.
+ *
+ * **What it waits for.** It works through the log in order, up to the first op that is not stable:
+ * `op.seq ≤ stableCut[op.replica]` for all before it. So one peer that is here but slow holds up
+ * everything after the oldest op that it lacks. It also waits until nothing is on its way here,
+ * `delivered.dominates(frontierMax)`. It does not wait for a peer that was evicted (#4829).
  *
  * This coordinator observes [Quilter.cutFrontier] (for cut and frontier) and
  * [Quilter.deliveredLocal] (this replica's contiguous delivered VV), then calls
@@ -37,8 +38,8 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.crdt.MovableTreeGcCo
  *
  * ## Loop-until-stable
  *
- * Compaction runs in a loop until [MovableTree.compact] returns `null`. A single pass
- * may unlock a second (e.g., removing a superseded move reveals another). [Quilter.apply]
+ * Compaction runs in a loop until [MovableTree.compact] returns `null`. One pass
+ * may stop before the end of a long log, and the next goes on from there. [Quilter.apply]
  * updates [state] synchronously, so `state.value` reflects each application before the next
  * iteration. A callback that leaves [state] unchanged fails the GC job instead of repeating
  * the same compaction forever; see `checkCompactionApplied` for why the loop ends.

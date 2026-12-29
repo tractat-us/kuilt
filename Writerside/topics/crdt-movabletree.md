@@ -80,11 +80,13 @@ Moving a node to itself is also a cycle and is silently skipped.
 
 ## Log growth and clean-up
 
-The move-log grows by one entry for every `move` or `addNode` call. `MovableTreeGcCoordinator` prunes it. It runs beside a `Quilter` and drops a move once a later one has overtaken it and every peer that is here has both.
+The move-log grows by one entry for every `move` or `addNode` call. `MovableTreeGcCoordinator` prunes it. It runs beside a `Quilter` and drops a move once a later one has overtaken it.
+
+It works through the log in order, and stops at the oldest move that some peer has not received yet. So a phone that is in the room but slow holds up the clean-up of everything after that move. A phone that has left does not.
 
 A clean-up moves no node. An overtaken move can still decide where another node ends, because it decides which moves would have made a cycle. Such a move stays until the one that depends on it is overtaken too.
 
-There is one exception. After a peer has left for good, the others do not wait for it. If a move of its arrives late after all, it can end somewhere else than it would have without the clean-up. It ends at the same place for everybody.
+There is one exception. After a peer has left for good, the others do not wait for it. If a move of its arrives late after all, a node can end somewhere else than it would have without the clean-up. The same can happen while the members do not agree on who is in the room. A node still ends at the same place for everybody, and none is lost.
 
 ## When to use
 

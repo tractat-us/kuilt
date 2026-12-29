@@ -139,7 +139,7 @@ A `MoveOp(ts, replica, node, newParent)` may be dropped once it is both causally
 
 1. **Causally stable** — `opA.seq ≤ S[opA.replica]`.
 2. **Superseded** — there exists a later causally stable op `opB` on the same node `n` (i.e. `opB.ts > opA.ts` or `opB` wins the tiebreak) whose effect is what the current replay actually keeps. In other words, `opA` does not determine the current parent of `n`.
-3. **Not a creation op** — `opA.value != null` means it is the op that first registered node `n`. This op must be retained if any live op references `n` (either as a node being moved, or as a `newParent`). A creation op carries the node's value; losing it would lose the node's identity.
+3. **Not a creation op** — `opA.value != null` means it is the op that first registered node `n`. It carries the node's value, so it always stays.
 4. **Nothing that stays depends on it** — every op that remains does what it did before: it takes effect, or it is skipped because it would make a cycle.
 
 The replay determines which op wins for each node: the winning op for node `n` is the highest-priority non-cycle-inducing op on `n` in the final replay state. Every other op on `n` is "losing" and is a compaction candidate once causally stable.
@@ -160,7 +160,7 @@ The replay determines which op wins for each node: the winning op for node `n` i
 
 **A member that has left is not waited for,** since nobody may be able to send its last write any more (#4829). The same goes for a member that only some of the others see. A move from there that arrives late can end in another place than it would have without the clean-up. It ends in the same place for everybody, and no node is lost. In 9,998 random histories with such a late move, 689 ended with a node elsewhere, 905 nodes of 109,176. `applyCompact` works the parents out again, because the log it trims can hold an op that the compacting replica had not seen.
 
-**Creation ops.** The `addNode()` op doubles as the creation record. It must be retained as long as any live op — in the remaining log — references `node` as either the moved node or a `newParent`. Once a node is orphaned (no remaining op references it), the creation op is safe to drop.
+**Creation ops.** The `addNode()` op doubles as the creation record, so it always stays. A tree has no operation that removes a node.
 
 ### `causalDots()` shape
 
@@ -185,7 +185,7 @@ Both types need a dense `seq` per author before `causalDots()` can be implemente
 
 ### 2. `MovableTree` creation-op retention rule
 
-The precise rule for when a creation op is safe to drop is: no op in the remaining log references the node as `node` or `newParent`. Implementing this requires scanning the surviving log on each compaction pass — O(k) where k is the log size at compaction time, not O(M) total. Worth checking that this scan stays fast enough in practice for large trees; if not, a reverse index (`nodeId → ops that reference it`) amortizes it to O(1) per op.
+Answered: a creation op always stays. A log therefore never gets smaller than one op for each node.
 
 ### 3. MovableTree full-log replay-from-scratch on every `piece()` (#728)
 
@@ -204,7 +204,7 @@ The v3 barrier kept what an evicted peer had told of (`retainedFrontier`), and w
 ## Suggested implementation order
 
 1. **#714 — `Fugue`:** wire-format break first (add `seq` to `FugueId`), then `causalDots()` override, then `compact(stableCut)` + `FugueOp.Compact`, then a `FugueGcCoordinator` mirroring `RgaGcCoordinator`.
-2. **#725 — `MovableTree`:** wire-format break first (add `seq` to `MoveOp`), then `causalDots()`, then `compact()` with the creation-op retention rule, then a coordinator.
+2. **#725 — `MovableTree`:** wire-format break first (add `seq` to `MoveOp`), then `causalDots()`, then `compact()`, then a coordinator.
 3. **#728 — `MovableTree` replay perf:** independent of compaction but should be reviewed alongside #725 so the two designs stay compatible.
 
 Each of #714 and #725 is a separate PR chain (wire break → causalDots → compact primitive → coordinator). They do not depend on each other and can be dispatched in parallel.
