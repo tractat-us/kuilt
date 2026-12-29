@@ -2,6 +2,7 @@
 
 package us.tractat.kuilt.raft
 
+import kotlinx.serialization.SerializationException
 import us.tractat.kuilt.raft.internal.ForwardOutcome
 import us.tractat.kuilt.raft.internal.RaftMessage
 import us.tractat.kuilt.raft.internal.messageType
@@ -9,6 +10,7 @@ import us.tractat.kuilt.raft.internal.raftCbor
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -61,6 +63,7 @@ class RaftFrameGoldenVectorTest {
         val installed = decode(SHORT_INSTALL_SNAPSHOT_RESPONSE) as RaftMessage.InstallSnapshotResponse
         val preVote = decode(SHORT_PRE_VOTE_RESPONSE) as RaftMessage.PreVoteResponse
         val forward = decode(SHORT_FORWARD) as RaftMessage.Forward
+        val forwarded = decode(SHORT_FORWARD_RESPONSE) as RaftMessage.ForwardResponse
         assertAll(
             { assertFalse(vote.leadershipTransfer) },
             { assertEquals(0L, append.round) },
@@ -70,8 +73,39 @@ class RaftFrameGoldenVectorTest {
             { assertEquals(0L, installed.echoedRound) },
             { assertEquals(null, preVote.follows) },
             { assertEquals(null, forward.dedupKey) },
+            { assertEquals(0 to 0, install.needs to forward.needs) },
+            { assertFalse(answer.tooOld || installed.tooOld) },
+            { assertEquals(null, forwarded.knows) },
         )
     }
+
+    /**
+     * A build from before 0.8 and this one read nothing of each other. Such a build skips `needs`, and would hand
+     * its app an entry that it cannot read (#4572).
+     *
+     * Each frame here holds no new field, and differs from today's in its tag alone: with today's tag it is read. So the tag is what
+     * it is refused by, and in the other direction the old build does not know any of today's.
+     */
+    @Test
+    fun aFrameFromBefore08IsRefusedByItsTagInBothDirections() {
+        val today = (full + short).associate { (hex, _) -> hex.hexToByteArray().let { tagOf(it) to it } }.keys
+        assertAll(
+            { assertEquals(today, before08.map { tagOf(it.hexToByteArray()).uppercase() }.toSet(), "rig: one old frame of each type") },
+            { assertEquals(emptySet(), today intersect before08.map { tagOf(it.hexToByteArray()) }.toSet(), "no tag means the same to both") },
+            *before08.map { hex ->
+                {
+                    val old = hex.hexToByteArray()
+                    val tag = tagOf(old)
+                    assertFailsWith<SerializationException>("$tag is refused") { raftCbor.decodeFromByteArray(RaftMessage.serializer(), old) }
+                    val renamed = old.copyOf().also { tag.uppercase().encodeToByteArray().copyInto(it, destinationOffset = 2) }
+                    assertEquals(renamed.toHexString(), encoded(decode(renamed.toHexString())), "$tag with today's tag is read")
+                }
+            }.toTypedArray(),
+        )
+    }
+
+    /** `[tag, fields]` in CBOR: the array's opening byte, the tag's length, the tag. */
+    private fun tagOf(frame: ByteArray): String = frame.copyOfRange(2, 2 + (frame[1].toInt() and 0xFF) - 0x60).decodeToString()
 
     /** A new frame, outcome or field needs a vector, including a field whose default leaves the bytes alone. */
     @Test
@@ -122,10 +156,10 @@ class RaftFrameGoldenVectorTest {
 
         /** No real entry is all of these at once. This one is, so that each field is on the wire. */
         val fullEntry = LogEntry(
-            index = 42, term = 7, command = payload, isNoOp = true, config = jointConfig, dedupKey = dedupKey,
+            index = 42, term = 7, command = payload, isNoOp = true, config = jointConfig, dedupKey = dedupKey, needs = 2,
         )
 
-        /** Every field of every frame away from its default. */
+        /** Every field of every frame away from its default. Only a `Failed` answer has a `knows` in truth. */
         val full: List<Pair<String, RaftMessage>> get() = listOf(
             REQUEST_VOTE to RaftMessage.RequestVote(term = 7, lastLogIndex = 41, lastLogTerm = 6, leadershipTransfer = true),
             REQUEST_VOTE_RESPONSE to RaftMessage.RequestVoteResponse(term = 7, voteGranted = true),
@@ -133,24 +167,26 @@ class RaftFrameGoldenVectorTest {
                 term = 7, prevLogIndex = 41, prevLogTerm = 6, entries = listOf(fullEntry), leaderCommit = 40, round = 3,
             ),
             APPEND_ENTRIES_RESPONSE to RaftMessage.AppendEntriesResponse(
-                term = 7, success = true, matchIndex = 42, conflictIndex = 30, conflictTerm = 5, echoedRound = 3,
+                term = 7, success = true, matchIndex = 42, conflictIndex = 30, conflictTerm = 5, echoedRound = 3, tooOld = true,
             ),
             INSTALL_SNAPSHOT to RaftMessage.InstallSnapshot(
                 term = 7, lastIncludedIndex = 40, lastIncludedTerm = 6, offset = 96, data = payload, done = true,
-                config = jointConfig, round = 3,
+                config = jointConfig, round = 3, needs = 2,
             ),
-            INSTALL_SNAPSHOT_RESPONSE to RaftMessage.InstallSnapshotResponse(term = 7, nextOffset = 100, echoedRound = 3),
+            INSTALL_SNAPSHOT_RESPONSE to RaftMessage.InstallSnapshotResponse(
+                term = 7, nextOffset = 100, echoedRound = 3, tooOld = true,
+            ),
             PRE_VOTE to RaftMessage.PreVote(term = 8, lastLogIndex = 41, lastLogTerm = 6, round = 3),
             PRE_VOTE_RESPONSE to RaftMessage.PreVoteResponse(term = 7, voteGranted = true, proposedTerm = 8, round = 3, follows = NodeId("v3")),
             TIMEOUT_NOW to RaftMessage.TimeoutNow(term = 7),
-            FORWARD to RaftMessage.Forward(clientRequestId = 11, command = payload, dedupKey = dedupKey),
-            FORWARD_COMMITTED to RaftMessage.ForwardResponse(clientRequestId = 11, outcome = ForwardOutcome.Committed(index = 42, term = 7)),
-            FORWARD_NOT_LEADER to RaftMessage.ForwardResponse(clientRequestId = 11, outcome = ForwardOutcome.NotLeader),
-            FORWARD_FAILED to RaftMessage.ForwardResponse(clientRequestId = 11, outcome = ForwardOutcome.Failed),
+            FORWARD to RaftMessage.Forward(clientRequestId = 11, command = payload, dedupKey = dedupKey, needs = 2),
+            FORWARD_COMMITTED to RaftMessage.ForwardResponse(clientRequestId = 11, outcome = ForwardOutcome.Committed(index = 42, term = 7), knows = 1),
+            FORWARD_NOT_LEADER to RaftMessage.ForwardResponse(clientRequestId = 11, outcome = ForwardOutcome.NotLeader, knows = 1),
+            FORWARD_FAILED to RaftMessage.ForwardResponse(clientRequestId = 11, outcome = ForwardOutcome.Failed, knows = 1),
             FORWARD_TOO_LARGE to RaftMessage.ForwardResponse(
-                clientRequestId = 11, outcome = ForwardOutcome.PayloadTooLarge(payloadBytes = 900, budgetBytes = 800, reservedBytes = 30),
+                clientRequestId = 11, outcome = ForwardOutcome.PayloadTooLarge(payloadBytes = 900, budgetBytes = 800, reservedBytes = 30), knows = 1,
             ),
-            FORWARD_ID_CONFLICT to RaftMessage.ForwardResponse(clientRequestId = 11, outcome = ForwardOutcome.RequestIdConflict),
+            FORWARD_ID_CONFLICT to RaftMessage.ForwardResponse(clientRequestId = 11, outcome = ForwardOutcome.RequestIdConflict, knows = 1),
         )
 
         /** Every frame that has an optional field, without it. */
@@ -166,6 +202,13 @@ class RaftFrameGoldenVectorTest {
             SHORT_INSTALL_SNAPSHOT_RESPONSE to RaftMessage.InstallSnapshotResponse(term = 7, nextOffset = 100),
             SHORT_PRE_VOTE_RESPONSE to RaftMessage.PreVoteResponse(term = 7, voteGranted = true, proposedTerm = 8, round = 3),
             SHORT_FORWARD to RaftMessage.Forward(clientRequestId = 11, command = payload),
+            SHORT_FORWARD_RESPONSE to RaftMessage.ForwardResponse(clientRequestId = 11, outcome = ForwardOutcome.NotLeader),
+        )
+
+        /** One frame of each type as a build from between #2160 and 0.8 writes it. */
+        val before08: List<String> get() = listOf(
+            OLD_REQUEST_VOTE, OLD_REQUEST_VOTE_RESPONSE, OLD_APPEND_ENTRIES, OLD_APPEND_ENTRIES_RESPONSE, OLD_INSTALL_SNAPSHOT,
+            OLD_INSTALL_SNAPSHOT_RESPONSE, OLD_PRE_VOTE, OLD_PRE_VOTE_RESPONSE, OLD_TIMEOUT_NOW, OLD_FORWARD, OLD_FORWARD_RESPONSE,
         )
 
         // wire vectors: the frames of a log
@@ -178,18 +221,18 @@ class RaftFrameGoldenVectorTest {
                 "bf65696e646578182a647465726d0767636f6d6d616e64460017187f80ff6669734e6f4f70f566636f6e666967bf636f" +
                 "6c64bf66766f746572739f627631627632ff686c6561726e6572739f626c31ffff636e6577bf66766f746572739f6276" +
                 "32627633ff686c6561726e6572739f626c32ffffff6864656475704b6579bf68636c69656e7449646b636c69656e742d" +
-                "6b696c6f697265717565737449641b0000000218711a00ffffff6c6c6561646572436f6d6d6974182865726f756e6403" +
-                "ffff"
+                "6b696c6f697265717565737449641b0000000218711a00ff656e6565647302ffff6c6c6561646572436f6d6d69741828" +
+                "65726f756e6403ffff"
         const val APPEND_ENTRIES_RESPONSE =
             "9f63414552bf647465726d076773756363657373f56a6d61746368496e646578182a6d636f6e666c696374496e646578" +
-                "181e6c636f6e666c6963745465726d056b6563686f6564526f756e6403ffff"
+                "181e6c636f6e666c6963745465726d056b6563686f6564526f756e640366746f6f4f6c64f5ffff"
         const val INSTALL_SNAPSHOT =
             "9f624953bf647465726d07716c617374496e636c75646564496e6465781828706c617374496e636c756465645465726d" +
                 "06666f666673657418606464617461460017187f80ff64646f6e65f566636f6e666967bf636f6c64bf66766f74657273" +
                 "9f627631627632ff686c6561726e6572739f626c31ffff636e6577bf66766f746572739f627632627633ff686c656172" +
-                "6e6572739f626c32ffffff65726f756e6403ffff"
+                "6e6572739f626c32ffffff65726f756e6403656e6565647302ffff"
         const val INSTALL_SNAPSHOT_RESPONSE =
-            "9f63495352bf647465726d076a6e6578744f666673657418646b6563686f6564526f756e6403ffff"
+            "9f63495352bf647465726d076a6e6578744f666673657418646b6563686f6564526f756e640366746f6f4f6c64f5ffff"
         const val PRE_VOTE =
             "9f625056bf647465726d086c6c6173744c6f67496e64657818296b6c6173744c6f675465726d0665726f756e6403ffff"
         const val PRE_VOTE_RESPONSE =
@@ -198,19 +241,20 @@ class RaftFrameGoldenVectorTest {
         const val TIMEOUT_NOW = "9f62544ebf647465726d07ffff"
         const val FORWARD =
             "9f624657bf6f636c69656e745265717565737449640b67636f6d6d616e64460017187f80ff6864656475704b6579bf68" +
-                "636c69656e7449646b636c69656e742d6b696c6f697265717565737449641b0000000218711a00ffffff"
+                "636c69656e7449646b636c69656e742d6b696c6f697265717565737449641b0000000218711a00ff656e6565647302ff" +
+                "ff"
         const val FORWARD_COMMITTED =
             "9f63465752bf6f636c69656e745265717565737449640b676f7574636f6d659f62636dbf65696e646578182a64746572" +
-                "6d07ffffffff"
+                "6d07ffff656b6e6f777301ffff"
         const val FORWARD_NOT_LEADER =
-            "9f63465752bf6f636c69656e745265717565737449640b676f7574636f6d659f626e6cbfffffffff"
+            "9f63465752bf6f636c69656e745265717565737449640b676f7574636f6d659f626e6cbfffff656b6e6f777301ffff"
         const val FORWARD_FAILED =
-            "9f63465752bf6f636c69656e745265717565737449640b676f7574636f6d659f62666cbfffffffff"
+            "9f63465752bf6f636c69656e745265717565737449640b676f7574636f6d659f62666cbfffff656b6e6f777301ffff"
         const val FORWARD_TOO_LARGE =
             "9f63465752bf6f636c69656e745265717565737449640b676f7574636f6d659f6370746cbf6c7061796c6f6164427974" +
-                "65731903846b62756467657442797465731903206d72657365727665644279746573181effffffff"
+                "65731903846b62756467657442797465731903206d72657365727665644279746573181effff656b6e6f777301ffff"
         const val FORWARD_ID_CONFLICT =
-            "9f63465752bf6f636c69656e745265717565737449640b676f7574636f6d659f63726963bfffffffff"
+            "9f63465752bf6f636c69656e745265717565737449640b676f7574636f6d659f63726963bfffff656b6e6f777301ffff"
         const val SHORT_REQUEST_VOTE =
             "9f625256bf647465726d076c6c6173744c6f67496e64657818296b6c6173744c6f675465726d06ffff"
         const val SHORT_APPEND_ENTRIES =
@@ -226,7 +270,30 @@ class RaftFrameGoldenVectorTest {
             "9f63505652bf647465726d076b766f74654772616e746564f56c70726f706f7365645465726d0865726f756e6403ffff"
         const val SHORT_FORWARD =
             "9f624657bf6f636c69656e745265717565737449640b67636f6d6d616e64460017187f80ffffff"
+        const val SHORT_FORWARD_RESPONSE =
+            "9f63465752bf6f636c69656e745265717565737449640b676f7574636f6d659f626e6cbfffffffff"
         const val SESSION_TABLE = "bf656d61726b73bf68636c69656e742d6119012c68636c69656e742d6202ffff"
+
+        // As written before 0.8. Never regenerated.
+        const val OLD_REQUEST_VOTE = "9f627276bf647465726d076c6c6173744c6f67496e64657818296b6c6173744c6f675465726d06ffff"
+        const val OLD_REQUEST_VOTE_RESPONSE = "9f63727672bf647465726d076b766f74654772616e746564f5ffff"
+        const val OLD_APPEND_ENTRIES =
+            "9f626165bf647465726d076c707265764c6f67496e64657818296b707265764c6f675465726d0667656e74726965739f" +
+                "bf65696e646578182a647465726d0767636f6d6d616e64460017187f80ffffff6c6c6561646572436f6d6d69741828ff" +
+                "ff"
+        const val OLD_APPEND_ENTRIES_RESPONSE = "9f63616572bf647465726d076773756363657373f5ffff"
+        const val OLD_INSTALL_SNAPSHOT =
+            "9f626973bf647465726d07716c617374496e636c75646564496e6465781828706c617374496e636c756465645465726d" +
+                "06666f666673657418606464617461460017187f80ff64646f6e65f5ffff"
+        const val OLD_INSTALL_SNAPSHOT_RESPONSE = "9f63697372bf647465726d076a6e6578744f66667365741864ffff"
+        const val OLD_PRE_VOTE =
+            "9f627076bf647465726d086c6c6173744c6f67496e64657818296b6c6173744c6f675465726d0665726f756e6403ffff"
+        const val OLD_PRE_VOTE_RESPONSE =
+            "9f63707672bf647465726d076b766f74654772616e746564f56c70726f706f7365645465726d0865726f756e6403ffff"
+        const val OLD_TIMEOUT_NOW = "9f62746ebf647465726d07ffff"
+        const val OLD_FORWARD = "9f626677bf6f636c69656e745265717565737449640b67636f6d6d616e64460017187f80ffffff"
+        const val OLD_FORWARD_RESPONSE =
+            "9f63667772bf6f636c69656e745265717565737449640b676f7574636f6d659f626e6cbfffffffff"
         // end of wire vectors
     }
 }
