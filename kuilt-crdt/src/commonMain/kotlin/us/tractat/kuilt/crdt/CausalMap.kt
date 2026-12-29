@@ -36,7 +36,8 @@ import us.tractat.kuilt.math.plusOrNull
  * present exactly when its store is not bottom; there are no per-key tags and no tombstones, and a
  * removed key costs nothing once the context compacts.
  *
- * **Writing goes through [apply] only.** A nested mutator gets a [Slot]: the key's current store
+ * **Writing goes through [apply] only.** (A [JsonCrdt] writes in a way of its own, with the same checks.)
+ * A nested mutator gets a [Slot]: the key's current store
  * and a [Slot.mint] that draws from the shared context. It returns a [Change]: the new store
  * fragment and the dots it retires. [apply] builds the delta's context itself, from exactly those
  * dots, and checks the change before shipping it — see [apply] for the checks. A mutator never
@@ -167,6 +168,7 @@ public class CausalMap<K, V : DotStore<V>> private constructor(
         val change = DotMap(written)
         requireOneOccurrencePerDot(change) { "a change may write each dot at one position only" }
         require(retired.all { it in held || it in minted }) { "a change may retire only dots held under its keys; not held: ${retired - held - minted}" }
+        require(retired.none { it in left }) { "a change may not retire a dot it also writes: ${retired.intersect(left)}" }
         require(minted.all { it in left || it in retired }) { "every minted dot must be written; minted and dropped: ${minted - left - retired}" }
         return Patch(CausalMap(Causal(change, context)))
     }
