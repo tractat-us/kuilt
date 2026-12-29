@@ -35,8 +35,8 @@
 #                  wiring `check`, would leave arms 1-3 green with the gate off. It requires the two
 #                  checks of the wire formats in that plan too (#4572).
 #   5. wire      — the same proof for `checkWireFormats`, which kuilt.kmp-library wires beside the ABI
-#                  check: a committed api/wire file that lists a type the module does not have must
-#                  make it fail and name that type. The rules it applies are in :kuilt-wire-dump's tests.
+#                  check: with a committed api/wire file that the module's code does not
+#                  write, it must fail and say so. The rules it applies are in :kuilt-wire-dump's tests.
 # The 2026-10-11 ruling named "removing a public member or changing its return type"; arm 3 does
 # both, plus the addition, in one run.
 #
@@ -249,14 +249,14 @@ echo "abi-gate-control: arm 4 ok — build-jvm's build (${build_args[*]}) runs $
 
 # ── Arm 5: a wire format that drifted ─────────────────────────────────────────────────────────────
 mkdir -p "$(dirname "$wire_dump")"
-printf 'fixed us.tractat.kuilt.math.WireGateControl = fields\n  planted: kotlin.Int\n' >"$wire_dump"
+echo "// Planted by .github/scripts/abi-gate-control.sh, and removed when it exits. Never commit this." >"$wire_dump"
 if gradle "$logs/5-wire.log" "$wire_task"; then
-  fail "arm 5: ${wire_task} PASSED although ${wire_dump} lists a type the module does not have. The gate is a no-op." "$logs/5-wire.log"
+  fail "arm 5: ${wire_task} PASSED although the module writes nothing that ${wire_dump} could be the dump of. The gate is a no-op." "$logs/5-wire.log"
 fi
 grep -qx "> Task ${wire_task} FAILED" "$logs/5-wire.log" ||
   fail "arm 5: the build failed, but not in ${wire_task}." "$logs/5-wire.log"
-grep -q 'WireGateControl' "$logs/5-wire.log" ||
-  fail "arm 5: ${wire_task} failed without naming the planted type." "$logs/5-wire.log"
-echo "abi-gate-control: arm 5 ok — ${wire_task} failed naming the planted type"
+grep -q "${wire_dump} is there, and :${module} has no serializers" "$logs/5-wire.log" ||
+  fail "arm 5: ${wire_task} failed without naming the planted file." "$logs/5-wire.log"
+echo "abi-gate-control: arm 5 ok — ${wire_task} failed naming the planted ${wire_dump}"
 
 echo "abi-gate-control: OK in $(($(date +%s) - start))s; restoring ${module}"

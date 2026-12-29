@@ -62,7 +62,7 @@ them.
 
 It does not see `@EncodeDefault`, the value of a default, a layout written byte by byte, a name or number in the code (a channel, a store key, a hash seed), a codec's settings, a bare list or map sent as a whole, or a type that the JVM does not compile. Golden vectors have to cover those, and nothing finds one that is missing. So a change that adds such a thing adds its vector.
 
-`.github/scripts/abi-gate-control.sh` proves the wiring: the PR build's plan has both tasks, and `checkWireFormats` fails on a planted type.
+`.github/scripts/abi-gate-control.sh` proves the wiring: the PR build's plan has both tasks, and `checkWireFormats` fails on a planted file.
 
 **What the root guards see.** Most are source scans, so unlike a linter's per-source-set task graph they cover **every** source set on **every** platform, `:spike` and `commonTest` included. Most of the rest read the build itself: `forbidSourcelessKmpTarget` reads KGP's target model, and `forbidImplementationTypeInPublicApi` checks each module's committed ABI dumps against what Gradle's dependency model exports to its consumers. `verifyTimeoutShapeHostSleep` is neither: it replays a fixed log through the timeout reporter, a self-test of the reporter.
 
