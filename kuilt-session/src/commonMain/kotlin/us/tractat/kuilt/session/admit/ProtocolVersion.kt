@@ -462,6 +462,14 @@ import us.tractat.kuilt.identity.VersionRange
  * release that has to be readable by later ones, so [MIN_SUPPORTED] moves up as well: a v32 joiner that comes over another link is refused with
  * [RejectCode.ProtocolMismatch], and a room's devices upgrade together.
  *
+ * ## Version 34 — a Raft voter names the leader that it follows (#4899)
+ *
+ * Nothing in the handshake above changes. What changes is a Raft voter's answer to a pre-vote. It has one field more, the leader that
+ * the voter follows, so that a member that was away learns of a leader that its own voter set does not name.
+ *
+ * A v33 build does not read the field and does not send it. So where only v33 voters could tell, such a member stays outside, as it did
+ * before. Nothing else differs between the two, so [MIN_SUPPORTED] stays at 33.
+ *
  * Every later change to what a joiner must send to be admitted, or must read to be admitted on the
  * terms its host meant, bumps this line again.
  *
@@ -473,7 +481,7 @@ import us.tractat.kuilt.identity.VersionRange
  */
 public object ProtocolVersion {
     /** The newest version this build speaks. It goes up with each wire change. */
-    public const val CURRENT: Int = 33
+    public const val CURRENT: Int = 34
 
     /** The oldest version this build speaks. Raising it turns older builds away. */
     public const val MIN_SUPPORTED: Int = 33
