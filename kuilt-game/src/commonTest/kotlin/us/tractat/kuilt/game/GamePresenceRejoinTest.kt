@@ -116,8 +116,6 @@ class GamePresenceRejoinTest {
             val (oldSeam, oldBoard) = boards.single()
             oldBoard.declareVacate()
             advance(FRAME_TIME)
-            assertNotNull(table.session.livenessMonitor).requestEvictionForTest(EvictionRequest.Vacated(xavier))
-            advance(FRAME_TIME)
             assertEquals(setOf(table.hostId), table.node.membership.value.voters, "rig: his seat came free")
             oldSeam.close()
 
