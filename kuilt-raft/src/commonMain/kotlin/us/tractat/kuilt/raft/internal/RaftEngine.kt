@@ -452,6 +452,15 @@ internal class RaftEngine(
     private var leaderAlive = false
     private var leaderLeaseJob: Job? = null
 
+    /** Whom the voters name as leader while this node's own voter set does not. See [askWhoLeads]. */
+    private val vouchedLeader = VouchedLeader()
+
+    /** Active for as long as [askWhoLeads] must not ask again. */
+    private var askedWhoLeadsJob: Job? = null
+
+    /** The last term for which [heedVouch] has warned of two leaders. */
+    private var warnedOfTwoLeadersIn: Long = -1L
+
     // §3.10 Leadership transfer state — leader-only, extracted to LeadershipTransferMachine. It owns the
     // tri-state (target/deferred/auto-timeout-job) as one all-or-none InFlight record. Cleared on
     // becomeLeader (reset) and relinquishToFollower (onLeadershipRelinquished). Declared before `init` per
@@ -2070,10 +2079,63 @@ internal class RaftEngine(
             }
             emitTrace(RaftTraceEvent.PreVoteDenied(nextClock(), transport.selfId, from, m.term, reasons))
         }
-        send(from, RaftMessage.PreVoteResponse(state.currentTerm, grant, m.term, m.round))
+        send(from, RaftMessage.PreVoteResponse(state.currentTerm, grant, m.term, m.round, follows = leaderToVouchFor))
+    }
+
+    /**
+     * The leader that this node follows right now, for a [RaftMessage.PreVoteResponse]. It is [leaderForTerm] and not
+     * `_leader`, which says what the app may be told. It comes only from that leader's own messages, so a node never passes on a
+     * name that it was told by a third one.
+     */
+    private val leaderToVouchFor: NodeId?
+        get() = leaderForTerm?.takeIf { leaderAlive && it != transport.selfId }
+
+    /**
+     * Ask the voters that this node knows whom they follow (#4899).
+     *
+     * [onMessage] has just refused somebody who says that it leads. It may be a forger, or a leader that was made a voter while
+     * this node was away. Any voter answers a [RaftMessage.PreVote] with the leader that it follows, and [heedVouch] hears that.
+     * This one asks for no vote: it proposes the term that this node is in, so no answer counts towards an election.
+     *
+     * It asks only while it hears no leader, and once in an election timeout, however many messages are refused. A voter in
+     * search of a leader sends as many. A learner, or a node that was removed, sends none, so it has to ask here.
+     */
+    private fun askWhoLeads() {
+        if (leaderAlive || askedWhoLeadsJob?.isActive == true) return
+        askedWhoLeadsJob = scope.launch { delay(raftConfig.electionTimeoutMin) }
+        val question = RaftMessage.PreVote(state.currentTerm, state.lastLogIndex, state.lastLogTerm, preVoteRound)
+        otherVoters.forEach { send(it, question) }
+    }
+
+    /**
+     * A voter may have said whom it follows. Returns `false` if that contradicts what this node holds for the same term.
+     *
+     * Two leaders in one term mean that somebody lies (§5.2). Which one, this node cannot tell, so it keeps the one it has,
+     * reports [RefusalGate.ForgedLeaderForTerm], and warns once for that term.
+     *
+     * Only a voter of this node's own set can vouch. A term below this node's own counts as well: the leader's message is then
+     * answered with the higher term, as any other late one is, and the group moves on to it.
+     */
+    private suspend fun heedVouch(from: NodeId, m: RaftMessage.PreVoteResponse): Boolean {
+        val leader = m.follows ?: return true
+        val voters = state.membershipState.voters
+        if (from !in voters) return true
+        val pinned = leaderForTerm.takeIf { m.term == state.currentTerm }
+        val agrees = (pinned == null || pinned == leader) && (leader in voters || vouchedLeader.take(LeaderForTerm(m.term, leader)))
+        if (agrees) return true
+        if (warnedOfTwoLeadersIn != m.term) {
+            warnedOfTwoLeadersIn = m.term
+            logger.warn {
+                "[raft:${transport.selfId}] TWO LEADERS NAMED for term ${m.term} — $from follows $leader, and this node has " +
+                    "heard of another one. A term has one leader, so a member of this group lies. Keeping the first."
+            }
+        }
+        refuseFrame(from, m, RefusalGate.ForgedLeaderForTerm)
+        return false
     }
 
     private suspend fun onPreVoteResponse(from: NodeId, m: RaftMessage.PreVoteResponse) {
+        if (!heedVouch(from, m)) return
         if (m.term > state.currentTerm) { stepDown(m.term, StepDownReason.HigherTermObserved); return }
         if (preVoteTerm == null || m.proposedTerm != preVoteTerm || m.round != preVoteRound) return
         if (m.voteGranted) {
@@ -4064,6 +4126,7 @@ internal class RaftEngine(
         }
         val changed = newMembership != prior
         state.membershipState = newMembership
+        vouchedLeader.yieldTo(newMembership.voters)
         reevaluateSelfRole()
         if (changed) {
             prunePeerState()
@@ -4842,13 +4905,15 @@ internal class RaftEngine(
         // section also records where this same predicate has failed in BOTH directions — too
         // narrow (#1889, fixed above) and too strict (#1898) — i.e. that the witness being
         // local and the witness being possibly stale are one property, and the cost of the
-        // rule. The too-strict direction is CLOSED-AS-ACCEPTED, not fixed: a node absent
-        // across a voter-set rotation still refuses the current leader's frames forever, and
-        // this drop stays. What #1898 added is the report below, so the state has a name.
+        // rule. The too-strict direction is half closed. A node that was away while the voters
+        // changed asks the voters that it still knows, and lets a leader through that one of them
+        // follows (#4899, [askWhoLeads]). If none of them is left it still refuses the current
+        // leader's frames forever. What #1898 added is the report below, so the state has a name.
         val voters = state.membershipState.voters
-        if (m.isLeaderToPeer && voters.isNotEmpty() && from !in voters) {
+        if (m.isLeaderToPeer && voters.isNotEmpty() && from !in voters && !vouchedLeader.covers(from, wireTerm)) {
             debug { "onMessage: dropped ${m::class.simpleName} from non-voter $from (§5.2 leader-authority gate) membershipState=${state.membershipState}" }
             refuseFrame(from, m, RefusalGate.LeaderAuthority)
+            askWhoLeads()
             return
         }
         // A leader→peer frame that clears both gates AT OR ABOVE our term ends any refusal run: whatever
@@ -4965,8 +5030,8 @@ internal class RaftEngine(
             "own term (threshold $WEDGE_SUSPECTED_RUN), accepting none and committing nothing in " +
             "between (latest: ${m::class.simpleName} from $from at term=$senderTerm; " +
             "currentTerm=${state.currentTerm}, commitIndex=${_commitIndex.value}, voters=$voters, " +
-            "gate=$gate). This node can no longer be caught up in place, and nothing recovers on its " +
-            "own. Bring it back as a NEW member — a fresh NodeId over EMPTY storage — admitted by an " +
+            "gate=$gate). None of the voters that it knows follows that sender, or none of them answers. " +
+            "If none of them comes back, this node cannot be caught up in place. Bring it back as a NEW member — a fresh NodeId over EMPTY storage — admitted by an " +
             "ordinary single-server membership change. Do NOT wipe storage under the same NodeId: it " +
             "returns having forgotten a term it already voted in and votes again, which is a §5.2 " +
             "Election Safety violation (two leaders in one term). See " +

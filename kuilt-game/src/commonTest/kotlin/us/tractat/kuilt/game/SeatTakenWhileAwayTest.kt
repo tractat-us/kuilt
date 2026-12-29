@@ -123,6 +123,7 @@ class SeatTakenWhileAwayTest {
         h.node.transferLeadership(NodeId("w"))
         test.advance(1.seconds)
         v.link.heal()
+        test.advance(1.seconds) // until then v sends its move to the old leader, and is told to try again
         assertAMoveReaches(by = v, on = listOf(h, v, y, w))
         assertEquals("w", v.node.leader.value?.value, "and w still leads")
     }
