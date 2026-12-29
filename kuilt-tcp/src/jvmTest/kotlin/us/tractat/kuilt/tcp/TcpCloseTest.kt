@@ -5,20 +5,26 @@ import io.ktor.network.sockets.InetSocketAddress
 import io.ktor.network.sockets.ServerSocket
 import io.ktor.network.sockets.Socket
 import io.ktor.network.sockets.aSocket
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: a real socket's close, seen from the far end
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
+import us.tractat.kuilt.core.fabric.Connection
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.test.RealThreadTestScope
 import us.tractat.kuilt.test.assertAll
 import java.io.DataInputStream
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -118,8 +124,35 @@ class TcpCloseTest {
         val read = withTimeoutOrNull(BOUND) { reading.await() }
         assertAll(
             { assertNotNull(closed, "the close returned") },
-            { assertNotNull(read, "`incoming` ended") },
+            { assertEquals(Result.success(Unit), read, "`incoming` ended, and not in a failure") },
             { assertTrue(dialed.socketContext.isActive, "rig: the socket still waits for the far end") },
+        )
+    }
+
+    /** The app is between two reads when the link closes. Its next read is not to push the close's own out of the way. */
+    @Test
+    fun anAppThatReadsOnDoesNotEndTheWait() = real {
+        val link = tcpConnection(dialed, Dispatchers.IO, Lateness(time = 1.minutes))
+        val taken = CompletableDeferred<Unit>()
+        val closed = CompletableDeferred<Unit>()
+        val reading = async {
+            runCatchingCancellable {
+                link.incoming.buffer(Channel.RENDEZVOUS).collect {
+                    taken.complete(Unit)
+                    closed.await()
+                    delay(100.milliseconds)
+                }
+            }
+        }
+        farEnd.getOutputStream().write(byteArrayOf(0, 0, 0, 1, 7))
+        taken.await()
+        link.close()
+        closed.complete(Unit)
+        val read = withTimeoutOrNull(BOUND) { reading.await() }
+        delay(200.milliseconds)
+        assertAll(
+            { assertEquals(Result.success(Unit), read) },
+            { assertTrue(dialed.socketContext.isActive, "the socket still waits for the far end") },
         )
     }
 
@@ -167,6 +200,43 @@ class TcpCloseTest {
         assertAll({ assertTrue(waited, "rig: it was waiting for the far end") }, { assertTrue(closed) })
     }
 
+    /** Ktor closes a socket only once its last byte is out, however long that takes. */
+    @Test
+    fun aFarEndThatNeverReadsHoldsTheSocketForSoLong() = real {
+        val link = tcpConnection(dialed, Dispatchers.IO, Lateness(time = 100.milliseconds, unsent = 1.seconds))
+        link.leaveSomethingUnsent()
+        link.close()
+        delay(600.milliseconds)
+        val heldAtFirst = dialed.socketContext.isActive
+        val closed = closesWithin(BOUND)
+        assertAll({ assertTrue(heldAtFirst, "it was given time") }, { assertTrue(closed) })
+    }
+
+    @Test
+    fun anAbortCutsAClosedLinkThatNobodyReads() = real {
+        val link = tcpConnection(dialed, Dispatchers.IO, Lateness(time = 100.milliseconds, unsent = 1.minutes))
+        link.leaveSomethingUnsent()
+        link.close()
+        delay(500.milliseconds)
+        val waited = dialed.socketContext.isActive
+        link.abort()
+        val closed = closesWithin(BOUND)
+        assertAll({ assertTrue(waited, "rig: something was left to send") }, { assertTrue(closed) })
+    }
+
+    /** The far end reads late, but it reads: the time for that is not the time for its own close. */
+    @Test
+    fun aFarEndThatReadsLateGetsEverything() = real {
+        val link = tcpConnection(dialed, Dispatchers.IO, Lateness(time = 100.milliseconds))
+        val sent = link.leaveSomethingUnsent()
+        link.close()
+        delay(1.seconds)
+        val waited = dialed.socketContext.isActive
+        val input = DataInputStream(farEnd.getInputStream())
+        val got = runCatchingCancellable { repeat(sent) { input.readFrame() } }
+        assertAll({ assertTrue(waited, "rig: something was left to send") }, { assertEquals(Result.success(Unit), got) })
+    }
+
     /** The dispatcher was shut down before the link, so nothing can wait for the far end. The socket is still closed. */
     @Test
     fun aDispatcherThatIsGoneStillFreesTheSocket() = real {
@@ -177,6 +247,30 @@ class TcpCloseTest {
         assertTrue(closesWithin(BOUND))
     }
 
+    /** Sends less than would make a send wait, and more than the kernel takes, so Ktor holds the rest. Returns the frames. */
+    private suspend fun Connection.leaveSomethingUnsent(): Int {
+        val frames = framesUntilASendWaits() - 6
+        repeat(frames) { send(ByteArray(PIECE)) }
+        return frames
+    }
+
+    /** Measured on a second link like this one: how much the kernel takes differs from one system to the next. */
+    private suspend fun framesUntilASendWaits(): Int = coroutineScope {
+        val accepting = async { listener.accept() }
+        java.net.Socket("127.0.0.1", (listener.localAddress as InetSocketAddress).port).use {
+            val link = tcpConnection(accepting.await(), Dispatchers.IO)
+            val sent = AtomicInteger()
+            val sending = launch { runCatchingCancellable { while (true) { link.send(ByteArray(PIECE)); sent.incrementAndGet() } } }
+            do {
+                val before = sent.get()
+                delay(500.milliseconds)
+            } while (sent.get() != before || before == 0)
+            link.abort()
+            sending.join()
+            sent.get()
+        }
+    }
+
     private suspend fun closesWithin(bound: Duration): Boolean = withTimeoutOrNull(bound) { dialed.socketContext.join() } != null
 
     private fun DataInputStream.readFrame(): ByteArray = ByteArray(readInt()).also(::readFully)
@@ -185,6 +279,7 @@ class TcpCloseTest {
 
     private companion object {
         const val FRAMES = 100
+        const val PIECE = 64 * 1024
         val BOUND = 5.seconds
         const val MORE_THAN_KTOR_HOLDS = 1_300_000
     }

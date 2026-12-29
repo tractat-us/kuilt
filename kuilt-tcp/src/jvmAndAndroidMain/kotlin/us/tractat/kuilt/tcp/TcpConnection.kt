@@ -130,6 +130,7 @@ internal fun tcpConnection(
 internal class Lateness(
     val time: Duration = 10.seconds,
     val bytes: Long = DEFAULT_MAX_FRAME_SIZE.toLong(),
+    val unsent: Duration = 60.seconds,
 )
 
 /**
