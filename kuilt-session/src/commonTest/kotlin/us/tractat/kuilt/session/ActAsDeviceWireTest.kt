@@ -36,7 +36,7 @@ import kotlin.time.Instant
  * statement it makes about a member (#4425), `15` since bonded paths greet and number their
  * frames (#4518), `16` since a `:kuilt-nw` hello says how many peers its sender has dropped (#4372), `17` since a mesh link opens with the
  * shared greeting, `1818` since a WebRTC link does, `1819` since a joiner states a range, `181a` since a TCP link between two
- * peers offers to be paced, `181b` since a WebSocket link between two peers opens with a Hello (#4565), `181c` since shared data can be read across versions (#4572), `181d` since a list keeps the place of what it threw away (#4750), `181e` since a relayed message is a byte string (#2747), and `181f` since a `ByteArray` in shared data is one. In CBOR a number from 24 on takes two bytes.
+ * peers offers to be paced, `181b` since a WebSocket link between two peers opens with a Hello (#4565), `181c` since shared data can be read across versions (#4572), `181d` since a list keeps the place of what it threw away (#4750), `181e` since a relayed message is a byte string (#2747), and `181f` since a `ByteArray` in shared data or in an action is one. In CBOR a number from 24 on takes two bytes.
  * Since that range the Hello also ends with `oldestVersion` (`…56657273696f6e1819`, then `181c`, `181d`, `181e` and `181f` since those same steps), and the challenge is version 3 and ends with two fields more: the joiner's range as the host heard it, then the
  * host's own.
  * Version 11 also challenges a current joiner

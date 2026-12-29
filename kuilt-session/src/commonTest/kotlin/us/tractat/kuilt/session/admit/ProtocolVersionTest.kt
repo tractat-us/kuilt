@@ -87,7 +87,7 @@ import kotlin.test.assertEquals
  *
  * v30 (#2747) changes how the servers of a cluster hand on a message. An older client could join and never get the log, so it is refused.
  *
- * v31 (#2747) changes how a `ByteArray` in shared data is written. An older member could join and share no sketch, so it is refused.
+ * v31 (#2747) changes how a `ByteArray` in shared data or in a game's action is written. An older member could join and read neither, so it is refused.
  *
  * A version-less peer predates #1569 and stays locked out, as it has been since v2 (#1994).
  */

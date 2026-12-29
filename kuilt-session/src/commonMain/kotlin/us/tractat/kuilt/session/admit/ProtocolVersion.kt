@@ -435,9 +435,11 @@ import us.tractat.kuilt.identity.VersionRange
  * ## Version 31 — a `ByteArray` in shared data is a byte string (#2747)
  *
  * Nothing in the handshake above changes. What changes is the default format of a `Quilter`: a `ByteArray` in the state is a byte
- * string, where it used to be a list of numbers. Of kuilt's own types a `HyperLogLog` holds one, and an app's value may.
+ * string, where it used to be a list of numbers. Of kuilt's own types a `HyperLogLog` holds one, and an app's value may. The default
+ * format of `:kuilt-game`'s `TurnSequencer` changes in the same way, for a `ByteArray` in an action.
  *
- * An older member joins the room, and the two refuse each other's sketches for as long as both are there. So [MIN_SUPPORTED] moves up
+ * An older member joins the room, and the two refuse each other's sketches for as long as both are there. An action that one of them
+ * cannot read ends its game. So [MIN_SUPPORTED] moves up
  * to 31, and a v30 joiner is refused with [RejectCode.ProtocolMismatch].
  *
  * Every later change to what a joiner must send to be admitted, or must read to be admitted on the
