@@ -25,12 +25,15 @@ import kotlin.time.Duration
  * reading it to the end is the observation. [WeaveCancelledMidDialTest] has one arm on a real Netty
  * route as well, for what a Ktor server hears.
  *
+ * With [stopsReading] it takes nothing off the socket after the upgrade, and holds it open until [close].
+ *
  * It serves exactly one connection, on its own daemon thread.
  */
 internal class HeldHandshakeServer(
     private val observation: Duration,
     private val answersClose: Boolean = true,
     private val hangsUpAfterClose: Boolean = true,
+    private val stopsReading: Boolean = false,
 ) : AutoCloseable {
 
     /** What the far end saw once the upgrade had been answered. */
@@ -115,6 +118,10 @@ internal class HeldHandshakeServer(
                     }
                 } catch (_: IOException) {
                     // The client is already gone, and the read below will say so.
+                }
+                if (stopsReading) {
+                    tornDown.await()
+                    return
                 }
                 verdict.complete(observe(input, socket.getOutputStream()))
                 // Leaving this block hangs up, which is itself a signal the client can act on.

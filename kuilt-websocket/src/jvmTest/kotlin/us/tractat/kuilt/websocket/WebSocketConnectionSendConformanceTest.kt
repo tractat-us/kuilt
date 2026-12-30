@@ -38,6 +38,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.IOException
 import us.tractat.kuilt.conformance.CancelledCallerFixture
 import us.tractat.kuilt.conformance.ConnectionSendConformanceSuite
+import us.tractat.kuilt.conformance.StalledLinkFixture
 import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.fabric.Connection
 import us.tractat.kuilt.core.fabric.Flush
@@ -47,6 +48,7 @@ import us.tractat.kuilt.test.RealThreadTestScope
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import java.net.Socket
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -75,9 +77,11 @@ import io.ktor.client.plugins.websocket.WebSockets as ClientWebSockets
 abstract class WebSocketConnectionSendConformanceRig(
     private val engine: HttpClientEngineFactory<*>,
     private val liveClientAnswer: FlushOutcome = FlushOutcome.Drained,
+    private val queueLimit: Int? = null,
 ) : ConnectionSendConformanceSuite() {
 
     private val rigScope = RealThreadTestScope(Dispatchers.Default)
+    private val stalledPeers = CopyOnWriteArrayList<AutoCloseable>()
     private val serverSessions = Channel<DefaultWebSocketServerSession>(Channel.UNLIMITED)
     private lateinit var server: EmbeddedServer<NettyApplicationEngine, NettyApplicationEngine.Configuration>
     private lateinit var httpClient: HttpClient
@@ -92,7 +96,7 @@ abstract class WebSocketConnectionSendConformanceRig(
         // Loopback, not the wildcard: the address the session dials (#3754; see LOOPBACK_HOST).
         server = embeddedServer(Netty, port = 0, host = LOOPBACK_HOST) {
             forensics.install(this)
-            install(WebSockets)
+            install(WebSockets) { channels { queueLimit?.let { outgoing = bounded(it) } } }
             routing {
                 webSocket(PATH) {
                     serverSessions.send(this)
@@ -103,11 +107,12 @@ abstract class WebSocketConnectionSendConformanceRig(
         }
         server.start(wait = false)
         forensics.serverStarted(runBlocking { server.engine.resolvedConnectors().first() })
-        httpClient = HttpClient(engine) { install(ClientWebSockets) }
+        httpClient = HttpClient(engine) { install(ClientWebSockets) { channels { queueLimit?.let { outgoing = bounded(it) } } } }
     }
 
     @AfterTest
     fun stopServer() {
+        stalledPeers.forEach { it.close() }
         httpClient.close()
         server.stop(gracePeriodMillis = 100, timeoutMillis = 1_000)
         rigScope.close()
@@ -118,6 +123,26 @@ abstract class WebSocketConnectionSendConformanceRig(
         serverEnd: DefaultWebSocketServerSession,
         clientEnd: DefaultClientWebSocketSession,
     ): DefaultWebSocketSession
+
+    /** The server's end, whose client reads nothing after the upgrade. */
+    override suspend fun stalledLink(): StalledLinkFixture = whileNobodyReads(serverOfAClientThatNeverReads())
+
+    /** What a send waits for is room in Ktor's queue, and by default that has no limit. Pacing is what holds a kuilt sender back. */
+    protected fun whileNobodyReads(link: Connection): StalledLinkFixture =
+        if (queueLimit == null) StalledLinkFixture.NeverWaits(link, "Ktor queues every frame, without a limit") else StalledLinkFixture.Waits(link)
+
+    private suspend fun serverOfAClientThatNeverReads(): Connection {
+        val client = clientThatNeverReads().also { stalledPeers += it }
+        check(client.isConnected)
+        return WebSocketConnection(rigScope.async { withTimeout(SESSION_BOUND) { serverSessions.receive() } }.await())
+    }
+
+    /** The client's end, whose server reads nothing after the upgrade. */
+    protected suspend fun clientOfAServerThatNeverReads(): Connection {
+        val far = HeldHandshakeServer(observation = SESSION_BOUND, stopsReading = true).also { stalledPeers += it }
+        far.finishHandshake()
+        return WebSocketConnection(rigScope.async { httpClient.webSocketSession(far.url) }.await())
+    }
 
     /** Every binding here is a channel send, which has a cancellation check on its closed path. */
     override fun cancelledCaller(): CancelledCallerFixture = CancelledCallerFixture.Observes
@@ -241,16 +266,16 @@ abstract class WebSocketConnectionSendConformanceRig(
      * The server's end of a session whose client reads nothing after the upgrade. A raw socket, because Ktor's
      * clients go on reading theirs whatever the app does.
      */
-    protected suspend fun <T> withAPeerThatNeverReads(body: suspend CoroutineScope.(DefaultWebSocketServerSession) -> T): T {
+    protected suspend fun <T> withAPeerThatNeverReads(body: suspend CoroutineScope.(DefaultWebSocketServerSession) -> T): T =
+        clientThatNeverReads().use { rigScope.async { body(withTimeout(SESSION_BOUND) { serverSessions.receive() }) }.await() }
+
+    private suspend fun clientThatNeverReads(): Socket {
         val port = server.engine.resolvedConnectors().first().port
-        return Socket(LOOPBACK_HOST, port).use { socket ->
-            val upgrade = listOf(
-                "GET $PATH HTTP/1.1", "Host: $LOOPBACK_HOST:$port", "Upgrade: websocket", "Connection: Upgrade",
-                "Sec-WebSocket-Version: 13", "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==", "", "",
-            )
-            socket.getOutputStream().write(upgrade.joinToString("\r\n").encodeToByteArray())
-            rigScope.async { body(withTimeout(SESSION_BOUND) { serverSessions.receive() }) }.await()
-        }
+        val upgrade = listOf(
+            "GET $PATH HTTP/1.1", "Host: $LOOPBACK_HOST:$port", "Upgrade: websocket", "Connection: Upgrade",
+            "Sec-WebSocket-Version: 13", "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==", "", "",
+        )
+        return Socket(LOOPBACK_HOST, port).also { it.getOutputStream().write(upgrade.joinToString("\r\n").encodeToByteArray()) }
     }
 
     private data class Aborted(
@@ -336,8 +361,26 @@ class ServerEndAfterLocalCloseSendConformanceTest : WebSocketConnectionSendConfo
     }
 }
 
+class CioClientEndAfterServerCloseSendConformanceTest : CioClientEndSendConformanceRig()
+
+/** An app can limit Ktor's queue. A send then waits for room in it, and [WebSocketConnection.abort] has a send to end. */
+class CioClientEndWithALimitedQueueSendConformanceTest : CioClientEndSendConformanceRig(queueLimit = 4)
+
+/** The same at the hub's end. */
+class ServerEndWithALimitedQueueSendConformanceTest : WebSocketConnectionSendConformanceRig(CIO, queueLimit = 4) {
+    override suspend fun killOneEnd(
+        serverEnd: DefaultWebSocketServerSession,
+        clientEnd: DefaultClientWebSocketSession,
+    ): DefaultWebSocketSession {
+        clientEnd.close()
+        return serverEnd
+    }
+}
+
 /** A CIO client's end after the server closed it. */
-class CioClientEndAfterServerCloseSendConformanceTest : WebSocketConnectionSendConformanceRig(CIO) {
+abstract class CioClientEndSendConformanceRig(queueLimit: Int? = null) : WebSocketConnectionSendConformanceRig(CIO, queueLimit = queueLimit) {
+    override suspend fun stalledLink(): StalledLinkFixture = whileNobodyReads(clientOfAServerThatNeverReads())
+
     override suspend fun killOneEnd(
         serverEnd: DefaultWebSocketServerSession,
         clientEnd: DefaultClientWebSocketSession,
@@ -354,6 +397,11 @@ class CioClientEndAfterServerCloseSendConformanceTest : WebSocketConnectionSendC
  */
 class OkHttpClientEndAfterServerCloseSendConformanceTest :
     WebSocketConnectionSendConformanceRig(OkHttp, liveClientAnswer = FlushOutcome.Unsupported) {
+    override suspend fun stalledLink(): StalledLinkFixture = StalledLinkFixture.NeverWaits(
+        clientOfAServerThatNeverReads(),
+        "OkHttp takes each frame at once into a queue of its own, and drops what goes past 16 MiB there",
+    )
+
     override suspend fun killOneEnd(
         serverEnd: DefaultWebSocketServerSession,
         clientEnd: DefaultClientWebSocketSession,
