@@ -6,6 +6,7 @@ import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -36,8 +37,9 @@ import kotlin.time.TimeSource
  * | `read` | reads for `seconds`. With `frame` and `gap` it also says something that often, as one does under a session's heartbeat |
  * | `burst` | `rounds` times: a new session, `frames` frames at once, and then it leaves. Its last bytes are still on their way |
  * | `gather` | reads for `seconds`, and counts what it got of each round of a `burst` |
+ * | `timers` | says after `seconds` how late waits ended, see [TimerProbe] |
  *
- * `busy=1` keeps every core of a phone at work, and `stopAt=greeting` stops the process itself as its first link has connected and not yet
+ * `busy=1` keeps every core of a phone at work, `busy=5` runs five such coroutines, and `stopAt=greeting` stops the process itself as its first link has connected and not yet
  * been greeted on. Only the script brings it back.
  *
  * The sender prints every broadcast that took longer than [SLOW]. A reader prints every silence longer than
@@ -58,9 +60,18 @@ public class StalledPeerProbe {
             capture.line(line)
             onLine(line)
         }
+        if (run.role == TIMERS) {
+            val scope = CoroutineScope(Dispatchers.Default)
+            say("pid=${getpid()} ${arguments.joinToString(" ")}")
+            repeat(run.busy) { scope.launch { spin() } }
+            return TimerProbe(run.seconds, run.raise, say).start(scope) {
+                scope.cancel()
+                onLine("===PROBE-END===")
+            }
+        }
         if (run.stopAt == GREETING) capture.stopAtTheFirstGreeting(say)
         CoroutineScope(Dispatchers.Default).launch {
-            val work = if (run.busy) List(BUSY) { launch { spin() } } else emptyList()
+            val work = List(run.busy) { launch { spin() } }
             try {
                 say("pid=${getpid()} ${arguments.joinToString(" ")}")
                 run(run, say)
@@ -86,8 +97,9 @@ public class StalledPeerProbe {
         val seconds: Int = number("seconds", 120)
         val rounds: Int = number("rounds", 20)
         val frames: Int = number("frames", 200)
-        val busy: Boolean = number("busy", 0) == 1
+        val busy: Int = number("busy", 0).let { if (it == 1) BUSY else it }
         val flush: Boolean = number("flush", 1) == 1
+        val raise: Boolean = number("raise", 0) == 1
         val stopAt: String? = given["stopAt"]
 
         private fun number(name: String, standard: Int): Int = given[name]?.toInt() ?: standard
@@ -240,6 +252,7 @@ public class StalledPeerProbe {
         const val GATHER = "gather"
         const val GREETING = "greeting"
         const val BEAT = "beat"
+        const val TIMERS = "timers"
         const val SERVICE = "_ksuite8._tcp"
         const val ROOM_KEY = "kuilt-stalled-reader"
         const val HEADER = 12

@@ -54,6 +54,11 @@ contract-violation (a node registered itself as its own remote), not a
 measurement artifact — and the missing mutation site was the self-connection the
 model never considered.
 
+## Running a test on phones
+
+[`spike/README.md`](../spike/README.md) says which app and script to use, how to get the phones ready, and what has looked like a fault of kuilt and was none. Read it before
+you ask a person to pick up a phone.
+
 ## Pulling device telemetry
 
 Rule 2 needs evidence off the phone. **The logs pull automatically — run a script,

@@ -8,7 +8,9 @@ There are two parts, and either can be done without the other: two iPhones, abou
 ## Before you start
 
 - A Mac with Xcode, on the same Wi-Fi as the iPhones. The Android phones need no Mac on their Wi-Fi.
-- Both phones on their cables, unlocked, with the screen lock set to *Never* for as long as this takes.
+- Both phones on their cables **to that Mac**, and unlocked. Set *Settings → Display & Brightness → Auto-Lock* to *Never* for as long as this takes. A phone that locks itself
+  loses all its links at once, and a check then blames kuilt for it.
+- iPhones: *Settings → Privacy & Security → Developer Mode* on.
 - Nobody else runs these checks nearby. Two pairs would find each other.
 - For the Android part: *Developer options* → *USB debugging* on, Bluetooth, Wi-Fi and Location on, and airplane mode off.
 
@@ -26,7 +28,19 @@ python3 spike/phone_checks.py install iphone  <phone A> <phone B>
 python3 spike/phone_checks.py install android <phone A> <phone B>
 ```
 
-On an Android phone this puts two apps, one on this checkout and one on kuilt 0.7.9. On an iPhone, open **nw-spike** once by hand, allow it the local network, and close it.
+On an Android phone this puts two apps, one on this checkout and one on kuilt 0.7.9.
+
+On an iPhone, with Wi-Fi on, open **nw-spike** once by hand, allow it the local network, and close it. Do this after every install:
+
+- iOS may ask Apple whether it can trust the app, and needs the internet for that. Without it the app does not start, and the log says `has not been explicitly trusted by the
+  user`. Turn Wi-Fi on and install it again. If it still does not start, trust the developer in *Settings → General → VPN & Device Management*.
+- Without the local network the app runs and never finds anybody.
+
+### When the phones are on another Mac
+
+The checks run over SSH on the Mac that has the cables, and so does an install of an app that is already signed. **Signing does not:** `codesign` stops with
+`errSecInternalComponent`, because an SSH session cannot use the keychain. Run `install` in a Terminal window on that Mac. The checks that need a hand want that window too, since they wait
+for Enter.
 
 ## Run them
 
@@ -35,7 +49,13 @@ python3 spike/phone_checks.py iphone  <phone A> <phone B>
 python3 spike/phone_checks.py android <phone A> <phone B>
 ```
 
-Phone A is the one that you name first. The script prints `>>>` when it needs you. Until then leave the phones alone and unlocked.
+Phone A is the one that you name first. The script prints `>>>` when it needs you, says which model it means, and waits until you press Enter. There is no hurry: a check that waits for
+you can wait an hour or two. Until it asks, leave the phones alone and unlocked.
+
+The line at the bottom moves for as long as the script is at work. It says which check it is, how many there are, and about how long this one still takes. When it is your turn that line is gone, the
+Terminal beeps, and `YOUR TURN` stands there. After Enter it says `Got it`.
+
+Press the side button of the phone that it names, and of no other. The other one is sending, and when it goes dark the check shows nothing.
 
 To run one check again, put its name behind: `… iphone <phone A> <phone B> sleep last-bytes`.
 
@@ -52,12 +72,13 @@ Each check runs a third peer on the Mac beside the two phones, except where it s
 | `freeze`, `freeze-swapped` | One phone's app is stopped for 25 s while the other sends, and goes on again | it leaves within 15 s, is back within 15 s, and leaves only once. The Mac misses no frame | 2 each | |
 | `greeting-3s`, `greeting-15s` | *Two.* One app is stopped just as its link has connected, for 3 or 15 s | the two meet within 15 s of its waking | 1 each | |
 | `last-bytes`, `last-bytes-swapped` | *Two.* 20 times: a session, 200 frames, a `flush`, and goodbye. The reader is busy | all 200 arrive each time, and each `flush` says `Drained` | 2 each | |
+| `timers` | No links. Each app computes on every core for 10 s | how late a wait of 100 ms ends is measured, for each way to wait | 1 | |
 | `background` | Settings comes to the front of B for 25 s | as `freeze` | 2 | |
-| `sleep`, `sleep-swapped` | B sleeps for 30 s, and then A does | as `freeze` | 2 each | press the side button, and unlock it again |
-| `wifi-off` | | | 1 | switch Wi-Fi off in *Settings*, on both |
+| `sleep`, `sleep-swapped` | B sleeps for 30 s, and then A does | as `freeze` | 2 each | press the side button and then Enter, and later unlock it and press Enter |
+| `wifi-off` | The phones leave their network, and keep the radio | | 1 | tap Wi-Fi in *Control Center*, on both. Not in *Settings*: that switches off the radio that the next checks need |
 | `speed-awdl` to `last-bytes-swapped-awdl` | the first seven again, with the phones talking straight to each other | as above | 11 | |
-| `sleep-awdl` | as `sleep` | as `sleep` | 2 | side button |
-| `wifi-on` | | | 1 | switch Wi-Fi on again |
+| `sleep-awdl` | as `sleep` | as `sleep` | 2 | as `sleep` |
+| `wifi-on` | | | 1 | tap Wi-Fi in *Control Center* again |
 
 `speed-awdl` answers whether 256 KiB on the way is enough without a router. Compare it with `speed`. A tenth or less would mean that it is not.
 
@@ -81,6 +102,48 @@ the link. Nobody knows yet whether it ever does. kuilt ends the session then, be
 
 **If `quit-joining` or `quit-hosting` fails,** a hang-up right behind a request or an accept does not count for Nearby, and a connection stays open that no session has. kuilt can only
 make the two calls in the right order, since Google's library goes on with a call whose caller has gone.
+
+## Reading a failure
+
+Everything is in `phone-checks/<time>/<check>/`, with a folder for each peer: `console.log` is what the app said while it ran, and `run.log` is the file that the phone kept. `devicectl.log` has
+what the Mac asked of the phone. The lines that begin with 13 digits have the time in milliseconds, so lines of different peers can be put side by side.
+
+First see whether the check did what it was to do. These have looked like faults of kuilt, and were none:
+
+| What you see | What it was |
+|---|---|
+| the phones never meet, and `nw.path.update` says `Cellular` or `NotAvailable` | Wi-Fi was off in *Settings*. That switches the radio off, and there is no direct link without it. For the `-awdl` checks it has to be *Control Center*, which only leaves the network |
+| the two phones never meet, but both meet the Mac | the same. Each phone reaches its Mac over the cable |
+| `nw.listen FAILED … code=-65569`, and every link of one phone ends with `code=53` in the same moment | that phone was locked, or locked itself. If it is not the one that was to sleep, run the check again |
+| an empty `console.log`, or `RequestDenied … Security` in it | the app was not trusted (see *Before you start*). The other phone waits in vain |
+| `sent 0`, and then nothing | the sending phone was itself stopped. Its app was not in front |
+| frames missing on the Mac in a check with `sleep`, and the sender's `peers=1` | the sender was alone, and sent to nobody. A frame goes to those who are there |
+
+Then look at the peers, in this order: did they find each other (`nw.api.browse-result`), did they connect (`nw.seam.link … Live`), who left first (`peers=`), and why (`nw.seam.stalled`,
+`nw.api.state.error`).
+
+### When the log does not say enough
+
+Add `println` lines with the time in milliseconds to the code that you suspect, and build the app from that. `println` reaches `console.log`, and the system log does not. Then:
+
+1. Copy the build beside the normal one, so that both stay installable, and keep the lines out of any commit.
+2. Try the new lines on the Mac first: `spike/build/bin/macosArm64/releaseExecutable/spike.kexe gather busy=1 seconds=10`.
+3. Install it on **both** phones, run the one check, and line up the two logs by time.
+4. Install the normal app again.
+
+**A program on a Mac is not an app.** An app starts its work from the main thread, and its work takes over that thread's high priority. A program in a Terminal has one lower priority for everything. So a
+fault that depends on load may show on phones alone, until you give the Mac's peer an app's priority with `app=1`. It also needs more busy coroutines than the Mac has cores:
+`spike.kexe timers app=1 busy=44 seconds=5`. A fault of sleep or of a radio needs phones.
+
+## What the phones have taught us
+
+- **After a `delay`, a coroutine may never go on while the app computes** (30 December 2026, iPhone 17 Pro with iOS 27.3 and iPhone XS with iOS 18.7, six cores each). With up to five coroutines that compute
+  without a pause, it goes on 165 ms late at worst. With seven it did not go on at all in 9 seconds. The timer itself is on time. But what it wakes gets the timer thread's priority, which is lower than
+  that of work an app starts from its main thread. On `Dispatchers.Default` the higher priority goes first, for as long as there is any. Coroutines that other work wakes, such as an arriving frame, are at most
+  40 ms late. `timers` measures all of this.
+- **`last-bytes` fails because of that** ([#4978](https://github.com/tractat-us/kuilt/issues/4978)). The reader has every frame, but the word that it has the last few waits for a 100 ms timer. It goes out 10.7 s later, and the sender lets go after 10 s. In that run
+  no frame of the first 12 rounds was lost.
+- **What two phones do about a pause storm and a stopped reader** is in [link-stall.md](../docs/architecture/link-stall.md) and [nw-send.md](../docs/architecture/nw-send.md).
 
 ## What it proves nothing about
 

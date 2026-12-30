@@ -18,6 +18,8 @@ import shutil
 import signal
 import subprocess
 import sys
+import termios
+import threading
 import time
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -27,6 +29,7 @@ IPHONE_APP = "us.tractat.spike.nw"
 ANDROID_APP = "us.tractat.spike.nearby"
 OLD_KUILT = "0.7.9"
 RESULTS = []
+MODELS = {}
 # Android Studio installs it here, and does not put it on the PATH.
 ADB = shutil.which("adb") or str(pathlib.Path.home() / "Library/Android/sdk/platform-tools/adb")
 
@@ -35,27 +38,116 @@ def now():
     return int(time.time() * 1000)
 
 
+class Progress:
+    """One line at the bottom of the Terminal window that moves for as long as the script does. While it waits for a person, it says that instead."""
+
+    # How long a check takes, without the time a person needs.
+    USUAL = {"speed": 30, "freeze": 75, "greeting": 25, "last-bytes": 115, "timers": 15, "background": 75, "sleep": 75,
+             "meet": 105, "no-flush": 150, "slow-bluetooth": 300, "beside-bluetooth": 135, "dark": 165, "old": 55, "quit": 120, "walk": 330}
+
+    def __init__(self):
+        self.lock = threading.RLock()
+        self.moves = sys.stdout.isatty()
+        self.check = None
+        self.doing = ""
+        self.place = ""
+        self.usual = 60
+        self.spent = 0.0
+        self.since = None
+        self.turn = 0
+
+    def begin(self, check, place):
+        with self.lock:
+            self.check, self.place, self.doing = check, place, "starting the apps"
+            self.usual = next((seconds for name, seconds in self.USUAL.items() if check.startswith(name)), 60)
+            self.spent, self.since = 0.0, time.time()
+        if self.moves and not self.turn:
+            self.turn = 1
+            threading.Thread(target=self.move, daemon=True).start()
+
+    def end(self):
+        self.hold()
+        with self.lock:
+            self.check = None
+
+    def hold(self):
+        """A person's time does not count."""
+        with self.lock:
+            if self.since:
+                self.spent, self.since = self.spent + time.time() - self.since, None
+            self.wipe()
+
+    def go_on(self):
+        with self.lock:
+            self.since = time.time()
+
+    def wipe(self):
+        if self.moves:
+            sys.stdout.write("\r\033[K")
+            sys.stdout.flush()
+
+    def tell(self, text):
+        with self.lock:
+            self.wipe()
+            print(text, flush=True)
+
+    def line(self):
+        spent = self.spent + time.time() - self.since
+        full = min(20, int(20 * spent / self.usual))
+        left = f"about {clock(self.usual - spent)} left" if spent < self.usual else "longer than usual, and still at it"
+        return f"{'|/-' + chr(92)}"[self.turn % 4] + f" {self.place} {self.check} [{'#' * full}{'.' * (20 - full)}] {clock(spent)}, {left}: {self.doing}"
+
+    def move(self):
+        while True:
+            with self.lock:
+                if self.check and self.since:
+                    self.turn += 1
+                    # A line that wraps cannot be wiped.
+                    sys.stdout.write("\r\033[K" + self.line()[:shutil.get_terminal_size().columns - 1])
+                    sys.stdout.flush()
+            time.sleep(0.25)
+
+
+def clock(seconds):
+    return f"{int(seconds) // 60}:{int(seconds) % 60:02}"
+
+
+PROGRESS = Progress()
+
+
+def pause(seconds, doing):
+    PROGRESS.doing = doing
+    time.sleep(seconds)
+
+
 def ask(text):
-    print(f"\n>>> {text}", flush=True)
+    PROGRESS.tell(f"\n>>> {text}")
 
 
-def wait_for_enter(text):
-    ask(f"{text}\n    Then press Enter here.")
+def wait_for_enter(text, when=""):
+    PROGRESS.hold()
+    if sys.stdin.isatty():
+        # An Enter from before this question is no answer to it.
+        termios.tcflush(sys.stdin, termios.TCIFLUSH)
+    # The bell, for somebody who has turned to something else.
+    ask(f"YOUR TURN. {text}\n    Then press Enter here{' ' + when if when else ''}.\a")
     input()
+    PROGRESS.tell("    Got it. You can leave the phones alone until the next >>>.\n")
+    PROGRESS.go_on()
 
 
 def verdict(check, passed, detail):
     """`passed` is None for a measurement, which has no pass or fail."""
     word = "MEASURED" if passed is None else "PASS" if passed else "FAIL"
     RESULTS.append((check, word, detail))
-    print(f"{word:8} {check}: {detail}", flush=True)
+    PROGRESS.tell(f"{word:8} {check}: {detail}")
 
 
 class Peer:
     """One app that runs. Its lines are read from `console` while it runs, and from `log()` afterwards."""
 
     def __init__(self, name, folder):
-        self.name = name
+        self.name = self.label = name
         self.folder = folder / name
         self.folder.mkdir(parents=True, exist_ok=True)
         self.console = self.folder / "console.log"
@@ -64,7 +156,10 @@ class Peer:
     def saw(self, text):
         return self.console.exists() and text in self.console.read_text(errors="replace")
 
+    WAITS = {"READY": "the peers look for each other", "PROBE-END": "the apps are at work", "STOPPING": "the phones connect"}
+
     def wait(self, text, seconds):
+        PROGRESS.doing = self.WAITS.get(text, "waiting")
         until = time.time() + seconds
         while time.time() < until:
             if self.saw(text):
@@ -73,7 +168,8 @@ class Peer:
         return False
 
     def spawn(self, command, **more):
-        self.process = subprocess.Popen(command, stdout=open(self.console, "w"), stderr=subprocess.STDOUT, **more)
+        # Without a keyboard of its own: `devicectl --console` reads it, and takes the Enter that is meant for this script.
+        self.process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=open(self.console, "w"), stderr=subprocess.STDOUT, **more)
 
     def pid(self):
         found = re.search(r"\] pid=(\d+)", self.console.read_text(errors="replace"))
@@ -106,9 +202,11 @@ class IPhone(Peer):
         super().__init__(name, folder)
         self.device = device
         self.launched = None
+        # A person sees a model, and not a letter.
+        self.label = f"{name}, the {MODELS.get(device, 'iPhone')},"
 
     def devicectl(self, *arguments):
-        done = subprocess.run(["xcrun", "devicectl", "device", *arguments, "--timeout", "20"], capture_output=True, text=True)
+        done = subprocess.run(["xcrun", "devicectl", "device", *arguments, "--timeout", "20"], stdin=subprocess.DEVNULL, capture_output=True, text=True)
         with open(self.folder / "devicectl.log", "a") as log:
             log.write(f"{now()} {' '.join(arguments)}\n{done.stdout}{done.stderr}\n")
         return done.returncode == 0
@@ -156,7 +254,7 @@ class Android(Peer):
         self.serial = serial
 
     def adb(self, *arguments):
-        return subprocess.run([ADB, "-s", self.serial, *arguments], capture_output=True, text=True).stdout
+        return subprocess.run([ADB, "-s", self.serial, *arguments], stdin=subprocess.DEVNULL, capture_output=True, text=True).stdout
 
     @property
     def app(self):
@@ -239,36 +337,42 @@ class Rig:
 def stopped(rig, check, way, swap=False, away=25, after=30):
     """One phone talks, the other is stopped for a while, and the Mac goes on reading."""
     talker, reader, mac = rig.peers(check, swap)
+    by_hand = way == "sleep"
+    # A person may be called away between two prompts. So the peers go on until they are ended, and the clocks start when Enter is pressed.
+    lasts = "seconds=7200" if by_hand else "seconds=150"
     try:
-        mac.start("read", "seconds=150")
-        reader.start("read", "seconds=150", console=False)
-        talker.start("send", "gap=100", f"seconds={5 + away + after}")
+        mac.start("read", lasts)
+        reader.start("read", lasts, console=False)
+        talker.start("send", "gap=100", lasts if by_hand else f"seconds={5 + away + after}")
         if not talker.wait("READY", 90):
             return verdict(check, False, "the three never met")
-        time.sleep(5)
+        pause(5, "all have met")
+        if by_hand:
+            wait_for_enter(f"There is no hurry. PRESS THE SIDE BUTTON of phone {reader.label} so that it goes dark.", "at once")
         stop_at = now()
-        if way == "sleep":
-            ask(f"PRESS THE SIDE BUTTON of phone {reader.name} now, so that it goes dark.")
-        else:
+        if not by_hand:
             reader.stop(way)
-        time.sleep(away)
+        pause(away, "one phone is away, and the others go on")
+        if by_hand:
+            wait_for_enter(f"There is no hurry. UNLOCK phone {reader.label} and leave it unlocked.", "at once")
         back_at = now()
-        if way == "sleep":
-            ask(f"UNLOCK phone {reader.name} now.")
+        if by_hand:
+            pause(after, "the phone is back, and catches up")
         else:
             reader.resume(way)
-        talker.wait("PROBE-END", after + 60)
+            talker.wait("PROBE-END", after + 60)
     finally:
         for peer in (talker, reader, mac):
             peer.end()
     log, mac_log = Log(talker), Log(mac)
     Log(reader)
     gone = first(log.rosters(stop_at), lambda size: size < 3)
-    home = first(log.rosters(max(back_at, gone or 0)), lambda size: size == 3) if gone else None
+    # By hand, the phone may be back before Enter is pressed.
+    home = first(log.rosters(gone if by_hand else max(back_at, gone)), lambda size: size == 3) if gone else None
     again = [at for at, size in log.rosters(home) if size < 3] if home else []
     jumps, silence = mac_log.lines("JUMP"), max(mac_log.numbers("SILENCE"), default=0)
     dials = len([1 for at, text in stamped(log.text) if "nw.api.connect.dial" in text and stop_at <= at <= back_at])
-    detail = (f"it left {seconds(gone and gone - stop_at)} after it stopped, and was back {seconds(home and home - back_at)} after it woke. "
+    detail = (f"it left {seconds(gone and gone - stop_at)} after it stopped, and was back {seconds(home and max(0, home - back_at))} after it woke. "
               f"It left again {len(again)} times. {dials} dials meanwhile. The Mac missed {len(jumps)} frames, and its longest silence was {seconds(silence)}")
     verdict(check, bool(gone and home and gone - stop_at <= 15_000 and home - back_at <= 15_000 and not again and not jumps and silence <= 11_000), detail)
 
@@ -287,11 +391,11 @@ def greeting(rig, check, away, swap=False):
     talker, reader, _ = rig.peers(check, swap)
     try:
         talker.start("send", "room=2", "gap=100", "seconds=5")
-        time.sleep(3)
+        pause(3, "starting the apps")
         reader.start("read", "room=2", f"seconds={away + 40}", "stopAt=greeting")
         if not reader.wait("STOPPING", 60):
             return verdict(check, False, "the phones never connected")
-        time.sleep(away)
+        pause(away, "one phone stands still")
         back_at = now()
         reader.resume("freeze")
         talker.wait("READY", 60)
@@ -311,7 +415,7 @@ def last_bytes(rig, check, swap=False):
     talker, reader, _ = rig.peers(check, swap)
     try:
         reader.start("gather", "busy=1", "seconds=100")
-        time.sleep(3)
+        pause(3, "starting the apps")
         talker.start("burst", "room=2", "rounds=20", "frames=200")
         talker.wait("PROBE-END", 95)
         reader.wait("PROBE-END", 110)
@@ -336,11 +440,27 @@ def rounds(check, sent, read, frames, flushed=True):
     verdict(check, len(left) == 20 and not short and not unsure, detail)
 
 
+def timers(rig, check):
+    """No links. How late a coroutine goes on after a wait of 100 ms, while the app computes on every core."""
+    a, b, _ = rig.peers(check)
+    try:
+        for phone in (a, b):
+            phone.start("timers", "busy=1", "seconds=10")
+        for phone in (a, b):
+            phone.wait("PROBE-END", 25)
+    finally:
+        for phone in (a, b):
+            phone.end()
+    said = {phone.name: re.findall(r"TIMER (\S+) ended=(\d+) .*worst=(\d+)ms", phone.console.read_text(errors="replace")) for phone in (a, b)}
+    verdict(check, None if all(said.values()) else False,
+            ". ".join(f"{name}: " + (", ".join(f"{way} {ended} ended, {worst} ms late at worst" for way, ended, worst in ways) or "said nothing") for name, ways in said.items()))
+
+
 def speed(rig, check, swap=False):
     talker, reader, _ = rig.peers(check, swap)
     try:
         reader.start("read", "seconds=45")
-        time.sleep(3)
+        pause(3, "starting the apps")
         talker.start("send", "room=2", "gap=0", "seconds=20")
         reader.wait("PROBE-END", 90)
     finally:
@@ -367,16 +487,17 @@ def iphones(rig, wanted, hands):
         }
 
     checks = all_of()
+    checks["timers"] = lambda name: timers(rig, name)
     if hands:
         checks["background"] = lambda name: stopped(rig, name, "background")
         checks["sleep"] = lambda name: stopped(rig, name, "sleep", away=30)
         checks["sleep-swapped"] = lambda name: stopped(rig, name, "sleep", swap=True, away=30)
         checks["wifi-off"] = lambda name: wait_for_enter(
-            "On BOTH phones: Settings, Wi-Fi, switch it OFF. Not in Control Center. Bluetooth stays on, and both stay on their cables.\n"
-            "    Open the nw-spike app again on both, and leave them unlocked.")
+            "There is no hurry. On BOTH phones: open Control Center and tap Wi-Fi, so that the phone leaves its network. NOT in Settings: that switches the radio\n"
+            "    off, and the phones cannot reach each other without it. Bluetooth stays on, and both stay on their cables and unlocked.")
         checks.update(all_of("-awdl"))
         checks["sleep-awdl"] = lambda name: stopped(rig, name, "sleep", away=30)
-        checks["wifi-on"] = lambda name: ask("Done with the iPhones. Switch Wi-Fi back on, on both.")
+        checks["wifi-on"] = lambda name: ask("Done with the iPhones. Tap Wi-Fi in Control Center again, on both.")
     run(checks, wanted)
 
 
@@ -394,10 +515,10 @@ def nearby_talk(serials, check, talk, read, limit, wifi=True, swap=False, meanwh
     talker, reader = nearby_pair(serials, check, swap)
     for phone in (talker, reader):
         phone.wifi(wifi)
-    time.sleep(5)
+    pause(5, "starting the apps")
     try:
         talker.start("talk", *talk)
-        time.sleep(3)
+        pause(3, "starting the apps")
         reader.start("read", *read)
         if not talker.wait("READY", 60):
             verdict(check, False, "the phones never met")
@@ -440,7 +561,7 @@ def nearby_last_bytes(serials, check, swap=False, flush=True):
     leaver, reader = nearby_pair(serials, check, swap)
     try:
         leaver.start("burst", "rounds=20", "frames=200", f"flush={int(flush)}")
-        time.sleep(3)
+        pause(3, "starting the apps")
         reader.start("gather", "rounds=20", "busy=1")
         reader.wait("PROBE-END", 400)
     finally:
@@ -467,11 +588,11 @@ def nearby_away(serials, check, way):
     marks = {}
 
     def meanwhile():
-        time.sleep(5)
+        pause(5, "starting the apps")
         reader = Android("b", OUT / check, serials[1])
         marks["left"] = now()
         reader.adb("shell", "input", "keyevent", "KEYCODE_HOME" if way == "background" else "KEYCODE_SLEEP")
-        time.sleep(60)
+        pause(60, "phone B is away")
         marks["back"] = now()
         reader.adb("shell", "input", "keyevent", "KEYCODE_WAKEUP")
         if way == "background":
@@ -503,9 +624,9 @@ def nearby_old(serials, check, old_hosts):
     (host if old_hosts else joiner).old = True
     try:
         host.start("talk", "seconds=5")
-        time.sleep(3)
+        pause(3, "starting the apps")
         joiner.start("read", "seconds=5")
-        time.sleep(45)
+        pause(45, "the two look for each other")
     finally:
         for phone in (host, joiner):
             phone.end()
@@ -525,7 +646,7 @@ def nearby_quit(serials, check, hosts):
         first_up, second = (quitter, other) if hosts else (other, quitter)
         for phone in (first_up, second):
             phone.start("quit" if phone is quitter else "stand", f"host={int(phone is first_up)}", "seconds=420")
-            time.sleep(3)
+            pause(3, "starting the apps")
         quitter.wait("PROBE-END", 420)
         other.wait("PROBE-END", 30)
     finally:
@@ -547,13 +668,14 @@ def nearby_walk(serials, check):
         ask("PICK UP PHONE B, unplug it, and walk away from phone A, through walls if you can, until its screen turns RED.\n"
             "    Bring it back and plug it in again. There are five minutes for that.")
 
+    wait_for_enter("The next check is a walk with phone B, and has to be done within five minutes. Wait until you have the time.")
     talker, reader = nearby_pair(serials, check)
     for phone in (talker, reader):
         phone.wifi(False)
-    time.sleep(5)
+    pause(5, "starting the apps")
     try:
         talker.start("talk", "frame=1000", "gap=1000", "seconds=300", "beat=1000")
-        time.sleep(3)
+        pause(3, "starting the apps")
         reader.start("read", "seconds=300", "beat=1000")
         if not talker.wait("READY", 60):
             return verdict(check, False, "the phones never met")
@@ -624,9 +746,14 @@ def run(checks, wanted):
     unknown = set(wanted) - set(checks)
     if unknown:
         sys.exit(f"no such check: {', '.join(sorted(unknown))}. There are: {', '.join(checks)}")
-    for name in wanted or checks:
-        print(f"\n### {name}", flush=True)
-        checks[name](name)
+    names = list(wanted or checks)
+    for number, name in enumerate(names, 1):
+        PROGRESS.tell(f"\n### {number} of {len(names)}: {name}")
+        PROGRESS.begin(name, f"{number}/{len(names)}")
+        try:
+            checks[name](name)
+        finally:
+            PROGRESS.end()
 
 
 def note_phones(kind, phones):
@@ -635,7 +762,11 @@ def note_phones(kind, phones):
         for phone in phones:
             command = (["xcrun", "devicectl", "device", "info", "details", "--device", phone] if kind == "iphone" else
                        [ADB, "-s", phone, "shell", "getprop ro.product.model; getprop ro.build.version.release; dumpsys package com.google.android.gms | grep -m1 versionName"])
-            print(f"== {phone}\n{subprocess.run(command, capture_output=True, text=True).stdout}", file=file)
+            said = subprocess.run(command, capture_output=True, text=True).stdout
+            print(f"== {phone}\n{said}", file=file)
+            model = re.search(r"marketing ?name: (.+)", said, re.IGNORECASE)
+            if model:
+                MODELS[phone] = model[1].strip()
 
 
 def main():
