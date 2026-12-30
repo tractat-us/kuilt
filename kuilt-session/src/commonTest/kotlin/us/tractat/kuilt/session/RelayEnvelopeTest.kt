@@ -114,10 +114,6 @@ class RelayEnvelopeTest {
         )
     }
 
-    /**
-     * Byte-level substring search. Deliberately not `decodeToString().contains(…)`: CBOR bodies are
-     * not valid UTF-8, and a malformed lead byte can swallow the ASCII run that follows it.
-     */
     /** What a later build may add to the envelope or to its destination, as long as this one can do without it (#4572). */
     @Test
     fun `a field nobody knows is skipped in the envelope and in each destination`() {
@@ -130,6 +126,10 @@ class RelayEnvelopeTest {
         )
     }
 
+    /**
+     * Byte-level substring search. Deliberately not `decodeToString().contains(…)`: CBOR bodies are
+     * not valid UTF-8, and a malformed lead byte can swallow the ASCII run that follows it.
+     */
     private fun ByteArray.containsAscii(needle: String): Boolean {
         val target = needle.encodeToByteArray()
         if (target.isEmpty() || target.size > size) return false
