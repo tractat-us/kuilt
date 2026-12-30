@@ -61,7 +61,8 @@ public interface Seam {
      * The others are added when connections complete and removed when they drop. A new seam may have none yet, so wait for
      * one with `peers.first { it.others.isNotEmpty() }`.
      *
-     * From Swift a roster is a plain `Set`: read this peer's id from [selfId] there.
+     * From Swift a roster is a plain `Set`: read this peer's id from [selfId] there. It comes as a string, so it does not equal a
+     * member of the set.
      *
      * ## Membership, not one-hop reachability
      *
