@@ -1,16 +1,32 @@
-@file:OptIn(ExperimentalForeignApi::class)
+@file:OptIn(ExperimentalForeignApi::class, InternalCoroutinesApi::class, ExperimentalCoroutinesApi::class)
 
 package us.tractat.kuilt.core
 
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.autoreleasepool
+import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Delay
+import kotlinx.coroutines.DisposableHandle
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.InternalCoroutinesApi
 import kotlinx.coroutines.Runnable
+import platform.darwin.DISPATCH_SOURCE_TYPE_TIMER
+import platform.darwin.DISPATCH_TIME_FOREVER
+import platform.darwin.DISPATCH_TIME_NOW
 import platform.darwin.dispatch_async
 import platform.darwin.dispatch_queue_attr_make_with_qos_class
 import platform.darwin.dispatch_queue_create
+import platform.darwin.dispatch_resume
+import platform.darwin.dispatch_source_cancel
+import platform.darwin.dispatch_source_create
+import platform.darwin.dispatch_source_set_event_handler
+import platform.darwin.dispatch_source_set_timer
+import platform.darwin.dispatch_time
 import platform.posix.QOS_CLASS_USER_INITIATED
 import kotlin.coroutines.CoroutineContext
+
+private const val NANOS_PER_MILLI = 1_000_000L
 
 internal actual fun timeKeeper(): CoroutineDispatcher? = SerialQueueDispatcher()
 
@@ -20,6 +36,10 @@ internal actual fun timeKeeper(): CoroutineDispatcher? = SerialQueueDispatcher()
  * **Why a queue of its own.** libdispatch gives such a queue a thread though every core is busy, and the global queues only as many threads as there are
  * cores. **Why that priority.** What the queue wakes on a global queue takes it along. Without one it would have that of the coroutine library's timer
  * thread, which is lower than that of work from an app's main thread.
+ *
+ * **Why timers of its own.** That thread is an ordinary one. On a Mac with 36 busy cores it woke up to 91 ms late, and a timer on such a queue at most
+ * 15 ms (2026-12-30, waits of 50 ms). A leader that waits 50 ms between two heartbeats has 100 ms to spare. [Delay] is the coroutines library's own
+ * interface, and marked as internal. Its Swing, JavaFX and Android dispatchers are built on it from outside.
  *
  * Measured on a Mac with 36 cores on 2026-12-30, with 72 blocks of an app's work on the default global queue for 3 s. A timer thread with the default
  * priority handed something over every 100 ms, and this is how late it ran at worst:
@@ -33,7 +53,7 @@ internal actual fun timeKeeper(): CoroutineDispatcher? = SerialQueueDispatcher()
  * | a serial queue with no priority, and from there to the default global queue | not once | not once |
  * | a serial queue with this priority, and from there to the default global queue | 9 ms | not once |
  */
-private class SerialQueueDispatcher : CoroutineDispatcher() {
+private class SerialQueueDispatcher : CoroutineDispatcher(), Delay {
     private val queue = dispatch_queue_create(
         "us.tractat.kuilt.timed",
         dispatch_queue_attr_make_with_qos_class(null, QOS_CLASS_USER_INITIATED, relative_priority = 0),
@@ -42,6 +62,27 @@ private class SerialQueueDispatcher : CoroutineDispatcher() {
     override fun dispatch(context: CoroutineContext, block: Runnable) {
         // A queue empties its own pool only now and then.
         dispatch_async(queue) { autoreleasepool { block.run() } }
+    }
+
+    override fun scheduleResumeAfterDelay(timeMillis: Long, continuation: CancellableContinuation<Unit>) {
+        val timer = after(timeMillis) { with(continuation) { resumeUndispatched(Unit) } }
+        continuation.invokeOnCancellation { timer.dispose() }
+    }
+
+    override fun invokeOnTimeout(timeMillis: Long, block: Runnable, context: CoroutineContext): DisposableHandle = after(timeMillis, block::run)
+
+    /** Runs [then] on the queue once, unless the handle is disposed of before. */
+    private fun after(timeMillis: Long, then: () -> Unit): DisposableHandle {
+        val timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0u, 0u, queue)
+        val wait = timeMillis.coerceIn(0, Long.MAX_VALUE / NANOS_PER_MILLI) * NANOS_PER_MILLI
+        dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, wait), DISPATCH_TIME_FOREVER, leeway = 0u)
+        dispatch_source_set_event_handler(timer) {
+            // Without this the timer would keep itself and [then] for good.
+            dispatch_source_cancel(timer)
+            autoreleasepool(then)
+        }
+        dispatch_resume(timer)
+        return DisposableHandle { dispatch_source_cancel(timer) }
     }
 
     override fun toString(): String = "Dispatchers.Default, keeping time"
