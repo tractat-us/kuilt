@@ -162,7 +162,7 @@ Enforcer: tests, `SlowLinkAdmissionTest`.
 
 ### The version range at admission
 
-Step 9 of [the shared link layer](link-layer.md#5-the-floor) (#4572). A joiner used to name one version, and a host
+This is the rooms' part of [the floor](link-layer.md#the-floor) (#4572). A joiner used to name one version, and a host
 refused any number above its own. So each wire change shut new phones out of older hosts' rooms.
 
 **A joiner says the oldest and the newest version it speaks,** and the host lets it in when that range meets its
