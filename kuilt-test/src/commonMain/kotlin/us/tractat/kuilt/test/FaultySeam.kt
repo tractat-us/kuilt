@@ -21,6 +21,7 @@ import us.tractat.kuilt.core.PayloadTooLarge
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PeerNotConnected
 import us.tractat.kuilt.core.Rendezvous
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Spool
@@ -152,7 +153,7 @@ public class FaultySeam(
 
     override val selfId: PeerId get() = delegate.selfId
 
-    override val peers: StateFlow<Set<PeerId>> get() = delegate.peers
+    override val peers: StateFlow<Roster> get() = delegate.peers
 
     override val state: StateFlow<SeamState> get() = delegate.state
 

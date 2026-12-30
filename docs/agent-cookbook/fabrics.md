@@ -634,14 +634,14 @@ another principal, or as none, until that peer's link ends; see `RoomHubSeam`.
 
 `broadcast` is the loop-back surface; `sendTo` names *another* peer. The refusal is deliberately not `PeerNotConnected` — `selfId` **is** in `peers`, always, so reporting the peer as absent would state something false and push a caller into reconnecting over what is really a bug in its own addressing.
 
-The trap is the uniform loop. `peers` includes you, so `peers.value.forEach { seam.sendTo(it, frame) }` sends to yourself on the first or last iteration, and before #2428 what happened next depended on which fabric you were on — a 2-peer link delivered the frame to the *other* peer and reported success. Filter, or broadcast:
+The trap is the uniform loop. `peers` includes you, so `peers.value.forEach { seam.sendTo(it, frame) }` sends to yourself on the first or last iteration, and before #2428 what happened next depended on which fabric you were on — a 2-peer link delivered the frame to the *other* peer and reported success. Take the `others`, or broadcast:
 
 <!-- verbatim from kuilt-core/src/commonSamples/kotlin/us/tractat/kuilt/core/AgentCookbookSamples.kt#sendToEveryoneElseSample -->
 ```kotlin
 // Wrong — `peers` includes selfId, so this self-sends:
 //     seam.peers.value.forEach { seam.sendTo(it, frame) }
-// Either filter…
-seam.peers.value.filter { it != seam.selfId }.forEach { seam.sendTo(it, frame) }
+// Either take the others…
+seam.peers.value.others.forEach { seam.sendTo(it, frame) }
 // …or just broadcast, which is what "everyone else" means at this layer.
 seam.broadcast(frame)
 ```
@@ -862,9 +862,9 @@ A cancellation is an `IllegalStateException` as well, which is one more reason t
 **Intent:** publish your fabric's `peers` when a transport callback can add a peer while `close()` is emptying the list. The callback that comes last would leave a dead seam naming peers for ever.
 **Primitive:** `RosterGate` (`:kuilt-core`).
 
-A flag beside a `MutableStateFlow<Set<PeerId>>` does not fix it unless both are read and written in one step. An atomic update of the set alone does not either: the callback often comes after the close is done, and then there is nothing to collide with. The gate keeps the roster and "it has ended" in one value, so `peers` is this peer alone by the time anybody sees `Torn`.
+A flag beside a `MutableStateFlow<Roster>` does not fix it unless both are read and written in one step. An atomic update of the roster alone does not either: the callback often comes after the close is done, and then there is nothing to collide with. The gate keeps the roster and "it has ended" in one value, so `peers` is this peer alone by the time anybody sees `Torn`.
 
-`peers` holds a `Roster`: a `Set<PeerId>` that always has your own id in it. `Roster(me, others)` makes one without the gate, for a seam whose roster changes only when it closes. Do not write `others + me` by hand, since the place that forgets it is a seam that does not list itself.
+`peers` holds a `Roster`: a `Set<PeerId>` that always has your own id in it, with everybody else in `others`. `Roster(me, others)` makes one without the gate, for a seam whose roster changes only when it closes. A seam that wraps another passes on the roster it gets, unless it has an id of its own: then `Roster(selfId, inner.others)`.
 
 You say what it means that nobody else is there: nothing for a hub (`EmptyRoster.SaysNothing`), `Weaving` for a room that waits (`Waits`), or the end for a session between peers (`Ends`). `update` answers `ENDED` to the one caller that took the last peer away, and that caller cleans up. If your seam's state follows something else than who is there, keep a `SeamStateGate` for the state and tear the roster first.
 

@@ -19,6 +19,7 @@ import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PlyId
 import us.tractat.kuilt.core.Rendezvous
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
@@ -128,7 +129,7 @@ class CompositeLockTest {
         override suspend fun weave(rendezvous: Rendezvous): Seam {
             val seam = fabric.weave(rendezvous)
             return object : Seam by seam {
-                override val peers: StateFlow<Set<PeerId>>
+                override val peers: StateFlow<Roster>
                     get() = seam.peers.also { if (looking && lookAtRosters) look("a ply's peers") }
 
                 override suspend fun sendTo(peer: PeerId, payload: ByteArray) {

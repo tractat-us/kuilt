@@ -15,6 +15,7 @@ import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.SeamTorn
@@ -187,7 +188,7 @@ class FlakyLifecycleSeamTest {
             val inner = FakeSeam(initialPeers = setOf(PeerId("self"), remote))
             var onRosterRead = {}
             val delegate = object : Seam by inner {
-                override val peers: StateFlow<Set<PeerId>> get() = inner.peers.also { onRosterRead() }
+                override val peers: StateFlow<Roster> get() = inner.peers.also { onRosterRead() }
             }
             val seam = FlakyLifecycleSeam(delegate, backgroundScope)
             seam.enterWeaving()
