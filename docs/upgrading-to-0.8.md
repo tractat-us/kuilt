@@ -41,7 +41,7 @@ Going back is not possible for most of these: what 0.8 has written, 0.7 may not 
 | a `HyperLogLog`, or a type of yours with a `ByteArray` | is read if you go on using the format that you wrote it with. `Quilter` now has `Cbor { alwaysUseByteString = true }` as its default, and that and a plain `Cbor` do not read each other's byte arrays. |
 | the log of a game whose actions have a `ByteArray` | fails with a `SerializationException` at the first such action. Pass `format = Cbor` to `TurnSequencer` to go on reading it. |
 | every other shared type, such as an `ORSet`, a counter or a `MovableTree` | is read |
-| the logs and spans of `:kuilt-otel` | are read. What a device writes gets a new author id if its store was lost. |
+| the logs and spans of `:kuilt-otel` | are read. What a device writes gets a new author id if its store was lost. That id is one more key in the store, `otel.logs.author`, so copy it too if you copy the store by name. |
 | device keys, personas and passes | are read |
 | a `StoreKey` whose name is not well-formed text, with half a surrogate pair in it | throws. Only the in-memory store and the browser ever took one. |
 
@@ -131,6 +131,8 @@ This compiles as before, and does something else.
 - **A write that is too large throws `WriteTooLarge`,** and nothing has changed then. `Quilter` used to keep it on this device and tell nobody. The limit is that of the
   connection, and the last one stays while you are offline. A `JsonCrdt` refuses content more than 100 levels deep with an `IllegalArgumentException`.
 - **`Quilter` writes under a new replica id at each start.** `quilter.replica` is no longer the peer id. Pass `replica` if you need the old behaviour, and then restore your stored state before the first write.
+- **The `binaryFormat` that you pass to `Quilter` has to refuse unknown fields,** as a plain `Cbor` does. With `ignoreUnknownKeys = true`, two devices on different versions of
+  your app can hold the same write with different values, and never agree again. Nothing fails when you pass one. kuilt's own message around the state no longer uses your format.
 - **A write from inside a `mutate` block on the same `Quilter` throws** an `IllegalStateException`. Both writes used to get lost.
 
 ### Leaving, sending and connecting
@@ -139,6 +141,8 @@ This compiles as before, and does something else.
 - **`flush` over nw, Nearby and WebRTC waits for the far end.** An app there that reads slowly can hold it up for minutes. Always name a time limit.
 - **Over nw, `sendTo` and then `close` at once can lose the frame.** Call `flush` between them.
 - **`sendTo` throws `PeerNotConnected` if the link fails before the frame is out,** also `Room.sendTo`. It used to return as if the frame had gone.
+- **`sendTo` can wait before the frame is out, and a frame whose send you cancel then is not sent.** On a mesh or a hub it often went out at once before. So do not
+  cancel a coroutine right after it has begun to send.
 - **A dial that the far end does not let in throws `LinkNotOpenedException`.** A mesh used to hand back a `Seam` that ended at once.
 - **`KtorClientLoom.join` returns once the server's app has woven for it,** and throws after 10 s without that. A WebRTC `weave` returns once the two ends have met, or throws, so nobody sees
   such a `Seam` in the state `Weaving`.
