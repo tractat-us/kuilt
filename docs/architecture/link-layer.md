@@ -209,7 +209,7 @@ channel up and calls `greeted`. These answer for a transport that is not a strea
 - **`Path.Watched` carries the reason, and "not known yet".** The browser reports ICE by a state with a name, and says
   nothing at first (#1712). A yes or no had no room for either.
 
-**TCP and WebSocket between two peers.** `KtorClientLoom` and `KtorServerLoom` hand `greeted` a WebSocket session. `TcpLoom` dials or accepts, and hands `greeted` the framed socket. What is TCP's own:
+**TCP and WebSocket between two peers.** `KtorClientLoom` and `KtorServerLoom` hand `greeted` a WebSocket session. `TcpLoom` dials or accepts, and hands `greeted` the framed socket. A WebSocket `send` never waits either, since Ktor queues every frame, unless the app gave that queue a limit. What is TCP's own:
 
 - **An older or foreign end is served as before.** Its Hello has no flag, so there is no `Open`, and each body is one message.
   `TcpWireV1PeerTest` is such a program, in plain bytes. Nothing limits how long that end may take nothing.
