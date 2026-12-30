@@ -29,8 +29,8 @@ private fun <T : Comparable<T>> Iterable<T>.inOrder(): String = sorted().toStrin
 
 private fun <S : Quilted<S>> S.with(vararg changes: (S) -> Patch<S>): S = changes.fold(this) { state, change -> state.piece(change) }
 
-/** The cases of the types marked `outside` in `api/wire/kuilt-crdt.wire`. Their vectors may change in any release. */
-internal val OUTSIDE_THE_FLOOR = setOf("JsonCrdt")
+/** The cases of the types marked `outside` in `api/wire/kuilt-crdt.wire`. Their vectors may change in any release. There are none now. */
+internal val OUTSIDE_THE_FLOOR = emptySet<String>()
 
 /** One case for each [Quilted] type of this module, and more where a type has more than one tie. */
 internal fun mergeCases(): List<MergeCase<*>> = counters() + sketches() + sets() + registers() + maps() + lists() + documents()
@@ -323,5 +323,40 @@ private fun documents(): List<MergeCase<*>> {
             ),
             { show(it.content) },
         ),
+        // Every tie in the order of a list, and the kinds that the case above leaves out. It is written by hand: few edits lead to these
+        // ties, and no device makes the two elements that differ in their age alone. Keys go by their UTF-16, in which the emoji comes
+        // before the wide `A`. By code points it would come after.
+        MergeCase(
+            "JsonCrdt, every tie", JsonCrdt.serializer(),
+            handWritten(
+                alpha,
+                mapOf("0" to at(), "-1" to at(outwards[0].copy(left = true)), "-3" to at(outwards[2].copy(left = true)), "2" to at(outwards[1]), "4" to at(outwards[3]), "4 newer" to at(outwards[3], age = 4)),
+                mapOf("a list and a value" to { valueNode(it, "hidden") }, "an object and a value" to { valueNode(it, "hidden") }, "\uFF21" to { valueNode(it, "after") }),
+            ),
+            handWritten(
+                zulu,
+                mapOf("-2" to at(outwards[1].copy(left = true)), "-4" to at(outwards[3].copy(left = true)), "1" to at(outwards[0]), "3" to at(outwards[2])),
+                mapOf("a list and a value" to { DocumentNode(lists = DotSet(setOf(it))) }, "an object and a value" to { DocumentNode(objects = DotSet(setOf(it))) }, "\uD83D\uDE00" to { valueNode(it, "before") }),
+            ),
+            { show(it.content) },
+        ),
     )
+}
+
+/** Four turns at one spot, the nearest to it first. The run decides, then its author, then the number. */
+private val outwards = listOf(
+    Hop(left = false, zulu, run = 1, seq = 7), Hop(left = false, alpha, run = 2, seq = 9), Hop(left = false, zulu, run = 2, seq = 5), Hop(left = false, zulu, run = 2, seq = 6),
+)
+
+/** The element at the start of the list, or one beside it. */
+private fun at(vararg turn: Hop, age: Long = 3) = Position(listOf(Hop(left = false, alpha, run = 1, seq = 1)) + turn, age)
+
+private fun valueNode(dot: Dot, text: String) = DocumentNode(values = DotFun(mapOf(dot to JsonValue.Str(text))))
+
+/** A document with a list whose elements stand just where [elements] says, each with its name as its value, and with [fields] beside the list. */
+private fun handWritten(author: ReplicaId, elements: Map<String, Position>, fields: Map<String, (Dot) -> DocumentNode>): JsonCrdt {
+    var seq = 0L
+    val list = DocumentNode(elements = DotMap(elements.entries.associate { (name, position) -> position to valueNode(Dot(author, ++seq), name) }))
+    val all = fields.mapValues { (_, node) -> node(Dot(author, ++seq)) } + ("list" to list)
+    return JsonCrdt(CausalMap.decoded(Causal(DotMap(all), DotContext.fromParts(mapOf(author to seq), emptySet()))))
 }

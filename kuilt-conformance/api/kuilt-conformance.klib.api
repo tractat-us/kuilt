@@ -2579,6 +2579,9 @@ abstract class us.tractat.kuilt.conformance/SeamConformanceSuite { // us.tractat
     final fun joinerBurstToASlowConsumerStillSendingArrivesWhole() // us.tractat.kuilt.conformance/SeamConformanceSuite.joinerBurstToASlowConsumerStillSendingArrivesWhole|joinerBurstToASlowConsumerStillSendingArrivesWhole(){}[0]
 
     // Targets: [apple]
+    final fun loomSaysEveryFeatureItsSeamHas() // us.tractat.kuilt.conformance/SeamConformanceSuite.loomSaysEveryFeatureItsSeamHas|loomSaysEveryFeatureItsSeamHas(){}[0]
+
+    // Targets: [apple]
     final fun membershipDrainDeclarationIsHonest() // us.tractat.kuilt.conformance/SeamConformanceSuite.membershipDrainDeclarationIsHonest|membershipDrainDeclarationIsHonest(){}[0]
 
     // Targets: [apple]
@@ -2733,6 +2736,9 @@ abstract class us.tractat.kuilt.conformance/SeamConformanceSuite { // us.tractat
 
     // Targets: [wasmJs]
     final fun joinerBurstToASlowConsumerStillSendingArrivesWhole(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/SeamConformanceSuite.joinerBurstToASlowConsumerStillSendingArrivesWhole|joinerBurstToASlowConsumerStillSendingArrivesWhole(){}[0]
+
+    // Targets: [wasmJs]
+    final fun loomSaysEveryFeatureItsSeamHas(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/SeamConformanceSuite.loomSaysEveryFeatureItsSeamHas|loomSaysEveryFeatureItsSeamHas(){}[0]
 
     // Targets: [wasmJs]
     final fun membershipDrainDeclarationIsHonest(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/SeamConformanceSuite.membershipDrainDeclarationIsHonest|membershipDrainDeclarationIsHonest(){}[0]

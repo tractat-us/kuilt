@@ -7,7 +7,9 @@ import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.fabric.Connection
+import us.tractat.kuilt.core.fabric.FeatureSupport
 import us.tractat.kuilt.core.fabric.Flush
+import us.tractat.kuilt.core.fabric.LinkFeatures
 import us.tractat.kuilt.core.fabric.LinkTraits
 import us.tractat.kuilt.core.fabric.peerMesh
 import us.tractat.kuilt.test.fabric.HoldableConnection
@@ -83,7 +85,8 @@ abstract class PeerMeshConformance(private val under: (Connection) -> Connection
 
     /** Weaves a [peerMesh] over one [Connection] — a 2-peer peer-mesh (self + the remote it dials). */
     private class PeerMeshLoom(private val self: PeerId, private val conn: Connection) : Loom {
-        override fun capability(): TransportCapability = testCapability()
+        /** A mesh link has every feature of kuilt's own, whatever it runs [under]. */
+        override fun capability(): TransportCapability = testCapability(features = LinkFeatures.of { FeatureSupport.Shared })
 
         override suspend fun weave(rendezvous: Rendezvous): Seam =
             peerMesh(

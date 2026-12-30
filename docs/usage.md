@@ -459,8 +459,6 @@ val received: JsonCrdt = cbor.decodeFromByteArray(JsonCrdt.serializer(), bytes)
 Two values written to one place at once are both kept, until one more write settles it. `set` throws `ElementGoneException`
 if somebody has removed the list element on its path. The `JsonCrdt` KDoc has the rest.
 
-The format of a `JsonCrdt` is not final yet. Until it is, all members of a room that share one must run the same kuilt version, and a stored document may be refused by the next one.
-
 For live presence and awareness (cursors, typing indicators, per-peer ephemeral
 state), use `EphemeralMap` with `EphemeralMapTracker`. For who is nearby in a lobby, where
 devices relay each other, use `LeasedPresence` from `:kuilt-presence` instead.
@@ -799,16 +797,13 @@ after the update. The others can play on meanwhile if one of them can lead. But 
 A newer build reads what a build since 0.8 has stored. The other way round does not work: an older build may refuse
 what a newer one wrote. So keep an app that was set back to an old version from opening the new files, or let it start afresh.
 
-A stored `JsonCrdt` is the exception, and kuilt cannot convert one. An app can
+A `JsonCrdt` that a build from before 0.8 has stored is refused, and kuilt cannot convert it. An app can
 [carry its content over](architecture/json-document.md#what-an-app-has-stored).
 
 ### Where everybody needs the same build
 
-The promise above does not cover these. If a room uses one, all in it run the same version of kuilt:
-
-- **`JsonCrdt`,** until its format is final;
-- **card dealing, fair-share scheduling, reading another device's log, and warp:** `:kuilt-deal`, `:kuilt-heddle`,
-  `:kuilt-otel-tap` and `:kuilt-warp`.
+The promise above does not cover card dealing, fair-share scheduling, reading another device's log, and warp. These are `:kuilt-deal`, `:kuilt-heddle`,
+`:kuilt-otel-tap` and `:kuilt-warp`. If a room uses one, all in it run the same version of kuilt.
 
 A room refuses a build from before 0.8. **A server cluster does not.** Its servers, and the clients that dial them, keep an agreed order of moves without a room, so there an
 old build is only left out, and has to be updated. See

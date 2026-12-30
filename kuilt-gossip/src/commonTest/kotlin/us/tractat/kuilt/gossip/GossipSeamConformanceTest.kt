@@ -21,7 +21,10 @@ import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.fabric.Connection
+import us.tractat.kuilt.core.fabric.FeatureSupport
+import us.tractat.kuilt.core.fabric.LinkFeatures
 import us.tractat.kuilt.core.fabric.Mesh
+import us.tractat.kuilt.core.fabric.Paced
 import us.tractat.kuilt.core.fabric.peerMesh
 import us.tractat.kuilt.test.fabric.connectionPair
 import kotlin.coroutines.ContinuationInterceptor
@@ -286,7 +289,7 @@ internal class GossipLoom(
      * it here would be a false negative, not caution.
      */
     override fun capability(): TransportCapability =
-        testCapability(roles = emptySet(), availability = FabricAvailability.Available, reach = Reach.FLOODED)
+        testCapability(roles = emptySet(), availability = FabricAvailability.Available, reach = Reach.FLOODED, features = FEATURES)
 
     override suspend fun weave(rendezvous: Rendezvous): Seam {
         val scope = testScope ?: error("GossipLoom.weave needs a TestScope — use newLoomPair(testScope)")
@@ -318,3 +321,6 @@ internal class GossipLoom(
         return seam
     }
 }
+
+/** What a [GossipSeam] over a mesh has: the mesh's features, except that it does not pace. */
+private val FEATURES = LinkFeatures.of { if (it == Paced) FeatureSupport.None("a broadcast drops the oldest frames") else FeatureSupport.Shared }

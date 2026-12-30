@@ -41,11 +41,11 @@ A member that has two of three parts acks nothing. A sender's clean-up waits for
 
 ## 3. A type comes into the floor
 
-*The change:* `JsonCrdt` is outside the floor, since its new format (#4799) is not final. It counts from the release that makes it so.
+*The change:* `JsonCrdt` got a new format (#4799) just before 0.8. It was outside the floor until that was final.
 
-If that is 0.8 itself, there is nothing to carry through. The new types get the mark `fixed`, and their merge vectors move out of the exempt group.
+It was final in time for 0.8, so there was nothing to carry through. Its types got the mark `fixed`, and its merge vectors moved out of the exempt group.
 
-If it is a later one, say 0.8.1, it goes like this:
+Say it had been final only in 0.8.1. A later type will come in like that:
 
 | Step | Answer |
 |---|---|
