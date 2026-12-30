@@ -158,6 +158,8 @@ This compiles as before, and does something else.
 
 ### A room
 
+- **Over nw, a phone that is out of range is let go after about 10 s.** The others could list it until it came back before. A room may then report `ReconnectReason.TransportClosed` where it
+  said `LinkTimeout`, so treat both the same way.
 - **A member no longer follows a host that comes back with a new key or a new room id.** Its room ends with `HostLost` once the reconnect window is over, 60 s by default. Join again then.
 
 ### A game and Raft
