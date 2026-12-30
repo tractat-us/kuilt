@@ -276,7 +276,9 @@ independently:
   `-dev.<run_number>` suffix (the CI run number) advances on its own with no PR
   and sorts *below* real releases in semver/Maven order. These are the continuous
   internal builds consumers iterate against; nobody hand-edits them.
-- **Releases → external, deliberate, PATCH by default.** A Maven Central release
+- **Releases → external, off until the maintainer asks for one by version.** Never push a
+  `v*` tag or set the variable `MAVEN_CENTRAL_RELEASE` without that request (`PUBLISHING.md`).
+  PATCH by default. A Maven Central release
   is a `v<x.y.z>` tag on the target commit (the tag drives the version). **Default
   to a PATCH bump** (`v0.7.0` → `v0.7.1`) — no `kuiltVersionLine` change needed. A
   **minor** bump (`kuiltVersionLine` `0.7` → `0.8`, a one-line PR before the tag) is

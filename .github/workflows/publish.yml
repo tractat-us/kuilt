@@ -216,6 +216,7 @@ jobs:
   # with release_to_central=true — NEVER on a plain main push. Uploads signed
   # artifacts to the Portal as a *pending* deployment (automaticRelease=false in
   # the publish convention), which a human then releases at central.sonatype.com.
+  # The job refuses a version that the repository variable MAVEN_CENTRAL_RELEASE does not name.
   # So the first version that ships — and every one after — is a deliberate act.
   # Independent of the Tigris job above (different artifact store, different cadence).
   maven-central:
@@ -276,8 +277,11 @@ jobs:
           fi
           echo "Releasing version to Maven Central: $VERSION"
           echo "PUBLISH_VERSION=$VERSION" >> "$GITHUB_ENV"
-      - name: Preflight — tested beside the floor release (#4572)
+      - name: Preflight — asked for by the maintainer, and tested beside the floor release (#4572)
+        # Releases are off: the variable names the one version that may go out (PUBLISHING.md).
         # A release after the floor needs `oldKuilt`. The floor itself goes out without one.
+        env:
+          MAVEN_CENTRAL_RELEASE: ${{ vars.MAVEN_CENTRAL_RELEASE }}
         run: python3 .github/scripts/release-check.py "$PUBLISH_VERSION"
       - name: Preflight — required secrets present
         # Fail fast with a clear message rather than halfway through a publish.
