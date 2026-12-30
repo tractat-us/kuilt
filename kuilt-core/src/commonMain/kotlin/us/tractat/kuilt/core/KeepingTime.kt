@@ -20,6 +20,7 @@ import kotlin.coroutines.CoroutineContext
  *
  * - **One thing at a time runs there.** So nothing on it may block its thread, or its own timers stop.
  * - **No code of the app's may run there:** no collector of a flow, no callback. Where the work after the wait may call some, only the wait goes there.
+ *   The exception is a transport that the app wrote itself: a link calls its [us.tractat.kuilt.core.fabric.Connection] there.
  *
  * What it wakes on [Dispatchers.Default] gets a turn as well while the app's own work suspends or yields now and then. If that never does, only what stays on
  * the queue goes on.

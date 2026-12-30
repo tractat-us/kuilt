@@ -215,7 +215,7 @@ jobs:
         run: |
           set -euo pipefail
           tasks=()
-          for module in kuilt-core kuilt-nw kuilt-liveness kuilt-raft; do
+          for module in kuilt-core kuilt-nw kuilt-liveness kuilt-presence kuilt-raft; do
             for kind in test-results reports/tests; do
               full="$module/build/$kind/macosArm64Test"
               if [ -d "$full" ]; then mv "$full" "$full-full"; fi
@@ -225,8 +225,8 @@ jobs:
           ./gradlew "${tasks[@]}" --continue --max-workers=1 -Papple.load.tests=true \
             -Dorg.gradle.jvmargs="-Xmx2g -Dfile.encoding=UTF-8" \
             -Dkotlin.daemon.jvmargs="-Xmx3g"
-          for expected in core.KeepingTimeAppLoadTest:5 core.fabric.AppGoesOnAppLoadTest:2 nw.NwAppLoadTest:2 \
-              liveness.HeartbeatAppLoadTest:1 raft.LeaderHeartbeatAppLoadTest:1; do
+          for expected in core.KeepingTimeAppLoadTest:6 core.fabric.AppGoesOnAppLoadTest:2 nw.NwAppLoadTest:2 \
+              liveness.HeartbeatAppLoadTest:1 presence.PresenceAppLoadTest:1 raft.LeaderHeartbeatAppLoadTest:2; do
             suite="us.tractat.kuilt.${expected%:*}"
             rows=$(cat kuilt-*/build/test-results/macosArm64Test/*.xml | grep -c "<testcase [^>]*classname=\"[^\"]*$suite\"" || true)
             echo "While an app computes: $suite rows=$rows" | tee -a "$GITHUB_STEP_SUMMARY"

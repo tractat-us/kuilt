@@ -511,7 +511,8 @@ internal class PacedConnection(
         if (loss !is LinkLoss.SendFailed) {
             lock.withLock { if (failure == null && !closed) failure = PacedLinkException("the link is lost: $loss", loss = loss) }
             // Its own coroutine: nobody is to wait for whatever this transport does in `abort`. First, so that a
-            // write stuck on another thread is freed too.
+            // write stuck on another thread is freed too. On Apple there is none ([us.tractat.kuilt.core.keepingTime]): a transport
+            // whose `send` blocks its thread stops the clock as well, and this is never reached.
             scope.launch { bestEffort { delegate.abort() } }
             writer.cancel()
             reader.cancel()

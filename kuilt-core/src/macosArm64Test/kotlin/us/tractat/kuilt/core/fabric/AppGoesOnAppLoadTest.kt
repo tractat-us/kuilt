@@ -1,3 +1,5 @@
+@file:OptIn(CoreInternalApi::class)
+
 package us.tractat.kuilt.core.fabric
 
 import kotlinx.atomicfu.atomic
@@ -8,6 +10,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import us.tractat.kuilt.core.CoreInternalApi
 import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.test.BusyWork

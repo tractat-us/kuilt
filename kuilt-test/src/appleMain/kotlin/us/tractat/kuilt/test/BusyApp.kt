@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalForeignApi::class, ObsoleteWorkersApi::class)
+@file:OptIn(CoreInternalApi::class, ExperimentalForeignApi::class, ObsoleteWorkersApi::class)
 
 package us.tractat.kuilt.test
 
@@ -16,6 +16,7 @@ import kotlinx.coroutines.yield
 import platform.Foundation.NSProcessInfo
 import platform.posix.QOS_CLASS_USER_INITIATED
 import platform.posix.pthread_set_qos_class_self_np
+import us.tractat.kuilt.core.CoreInternalApi
 import kotlin.native.concurrent.ObsoleteWorkersApi
 import kotlin.native.concurrent.TransferMode
 import kotlin.native.concurrent.Worker
@@ -24,6 +25,7 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
 /** What an app's own work does between two turns. */
+@CoreInternalApi
 public enum class BusyWork {
     /** It yields every millisecond, as a computation split into coroutines does. */
     YIELDS,
@@ -42,6 +44,7 @@ public enum class BusyWork {
  * **It takes the whole machine for as long as [body] runs.** So a test with it is gated, and [body] takes a few seconds at most. The app stops by itself
  * after ten, and then this fails, as it does if the app got no work done.
  */
+@CoreInternalApi
 public fun whileAppIsBusy(work: BusyWork, body: suspend CoroutineScope.() -> Unit) {
     val main = Worker.start(name = "an app's main thread")
     try {
