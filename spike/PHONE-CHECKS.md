@@ -10,7 +10,8 @@ There are two parts, and either can be done without the other: two iPhones, abou
 - A Mac with Xcode, on the same Wi-Fi as the iPhones. The Android phones need no Mac on their Wi-Fi.
 - Both phones on their cables **to that Mac**, and unlocked. Set *Settings → Display & Brightness → Auto-Lock* to *Never* for as long as this takes. A phone that locks itself
   loses all its links at once, and a check then blames kuilt for it.
-- iPhones: *Settings → Privacy & Security → Developer Mode* on.
+- iPhones: *Settings → Privacy & Security → Developer Mode* on. And the Mac has to reach each one over its cable, not over Wi-Fi: `xcrun devicectl device info details --device <phone>` says
+  `Transport Type: wired`. If it says `localNetwork`, reseat the cable or take another, since some only charge.
 - Nobody else runs these checks nearby. Two pairs would find each other.
 - For the Android part: *Developer options* → *USB debugging* on, Bluetooth, Wi-Fi and Location on, and airplane mode off.
 
@@ -113,6 +114,7 @@ First see whether the check did what it was to do. These have looked like faults
 | What you see | What it was |
 |---|---|
 | the phones never meet, and `nw.path.update` says `Cellular` or `NotAvailable` | Wi-Fi was off in *Settings*. That switches the radio off, and there is no direct link without it. For the `-awdl` checks it has to be *Control Center*, which only leaves the network |
+| `The peer is no longer reachable` or `This device is not currently reachable` in a `console.log`, once Wi-Fi is off | the Mac had that phone over Wi-Fi and not over the cable. See *Before you start* |
 | the two phones never meet, but both meet the Mac | the same. Each phone reaches its Mac over the cable |
 | `nw.listen FAILED … code=-65569`, and every link of one phone ends with `code=53` in the same moment | that phone was locked, or locked itself. If it is not the one that was to sleep, run the check again |
 | an empty `console.log`, or `RequestDenied … Security` in it | the app was not trusted (see *Before you start*). The other phone waits in vain |
@@ -141,8 +143,11 @@ fault that depends on load may show on phones alone, until you give the Mac's pe
   without a pause, it goes on 165 ms late at worst. With seven it did not go on at all in 9 seconds. The timer itself is on time. But what it wakes gets the timer thread's priority, which is lower than
   that of work an app starts from its main thread. On `Dispatchers.Default` the higher priority goes first, for as long as there is any. Coroutines that other work wakes, such as an arriving frame, are at most
   40 ms late. `timers` measures all of this.
-- **`last-bytes` fails because of that** ([#4978](https://github.com/tractat-us/kuilt/issues/4978)). The reader has every frame, but the word that it has the last few waits for a 100 ms timer. It goes out 10.7 s later, and the sender lets go after 10 s. In that run
-  no frame of the first 12 rounds was lost.
+- **`last-bytes` failed because of that, and passes now** ([#4978](https://github.com/tractat-us/kuilt/issues/4978)). The reader had every frame, but the word that it had the last few waited for a 100 ms timer. It
+  went out 10.7 s later, and the sender lets go after 10 s. kuilt's reports, its clocks and the end of a closed connection now wait on a queue that gets its turns. On the evening of 30 December the
+  same two phones passed all four `last-bytes` checks. All 16,000 frames of 80 rounds arrived, and the longest time between two flushes was 2.0 s.
+- **A strict timer gains about 1 ms on a phone whose app is in front.** An ordinary one was at most 3.4 ms late, idle or busy. On a virtual Mac with 3 cores the two differ by more than a tenth of a second:
+  [link-stall.md](../docs/architecture/link-stall.md) has the figures. What a strict timer costs in battery is not measured.
 - **What two phones do about a pause storm and a stopped reader** is in [link-stall.md](../docs/architecture/link-stall.md) and [nw-send.md](../docs/architecture/nw-send.md).
 
 ## What it proves nothing about
