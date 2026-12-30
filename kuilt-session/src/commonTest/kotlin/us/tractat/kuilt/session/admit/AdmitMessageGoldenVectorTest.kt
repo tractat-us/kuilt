@@ -3,9 +3,11 @@
 package us.tractat.kuilt.session.admit
 
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.cbor.Cbor
 import kotlinx.serialization.descriptors.elementNames
 import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.identity.VersionRange
+import us.tractat.kuilt.session.assertUnknownFieldsAreSkipped
 import us.tractat.kuilt.session.fieldsLeftOut
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
@@ -105,6 +107,19 @@ class AdmitMessageGoldenVectorTest {
             }.toTypedArray(),
         )
     }
+
+    /** What a later build may add to any message, as long as this one can do without it (#4572). */
+    @Test
+    fun aFieldNobodyKnowsIsSkippedInEveryMessage() = runTest {
+        assertUnknownFieldsAreSkipped(
+            AdmitMessage.serializer(),
+            (full() + short()).keys.map { it.hexToByteArray().withoutPrefix() },
+            strict = Cbor { alwaysUseByteString = true },
+            reread = { AdmitMessage.encode(assertNotNull(AdmitMessage.decode(byteArrayOf(AdmitMessage.PREFIX_BYTE) + it))).withoutPrefix() },
+        )
+    }
+
+    private fun ByteArray.withoutPrefix() = copyOfRange(1, size)
 
     /** Every field of every message away from its default. */
     private suspend fun full(): Map<String, AdmitMessage> = mapOf(

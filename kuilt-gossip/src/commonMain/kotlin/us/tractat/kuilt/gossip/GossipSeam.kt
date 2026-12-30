@@ -32,6 +32,9 @@ import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Spool
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.TransportCapability
+import us.tractat.kuilt.core.fabric.FeatureSupport
+import us.tractat.kuilt.core.fabric.LinkFeatures
+import us.tractat.kuilt.core.fabric.Paced
 import us.tractat.kuilt.core.flushWithin
 import us.tractat.kuilt.core.mapCapability
 import us.tractat.kuilt.core.runCatchingCancellable
@@ -44,6 +47,11 @@ import kotlin.time.Instant
 import us.tractat.kuilt.core.SeamTorn
 
 private val logger = KotlinLogging.logger("us.tractat.kuilt.gossip.GossipSeam")
+
+private fun LinkFeatures.withoutPaced(): LinkFeatures = LinkFeatures.of { feature -> if (feature == Paced) NOT_PACED else this[feature] }
+
+private val NOT_PACED =
+    FeatureSupport.None("a broadcast does not wait for a slow neighbour and drops the oldest frames queued for it; only a sendTo waits")
 
 /**
  * A relaying [Seam] over a [base] seam, exposing **two views
@@ -256,9 +264,15 @@ public class GossipSeam(
 
     override val state: StateFlow<SeamState> get() = base.state
 
-    /** The base's, except that peers pass a [broadcast] on, and never a [sendTo]. */
+    /**
+     * The base's, with two exceptions:
+     *
+     * - [Reach.FLOODED]: peers pass a [broadcast] on, and never a [sendTo].
+     * - No [Paced], also where the base's links have it. A [broadcast] does not wait for a slow neighbour and drops the oldest frames queued
+     *   for it. Only a [sendTo] waits.
+     */
     override val capability: StateFlow<TransportCapability> =
-        base.capability.mapCapability { it.copy(reach = Reach.FLOODED) }
+        base.capability.mapCapability { it.copy(reach = Reach.FLOODED, features = it.features.withoutPaced()) }
 
     /**
      * The base's budget less the relay header this overlay adds (#2058).
