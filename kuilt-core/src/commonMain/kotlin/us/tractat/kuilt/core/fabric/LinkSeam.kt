@@ -46,6 +46,10 @@ import us.tractat.kuilt.core.SeamTorn
 
 /**
  * A byte-transparent 2-peer [Seam] over a [Connection] whose two identities are known.
+ *
+ * **It sends no greeting, so the link has no features.** Both ends must use it. No end learns from the link who the other is or
+ * which kuilt it runs, and a far end that stops reading is not noticed. [greeted] opens a link that has all this.
+ *
  * `broadcast` == `sendTo(remoteId)`. Woven at construction; Torn on conn EOF/error
  * or [close]. Concurrent sends are serialized through one queue and one writer, so wire order matches call order.
  *

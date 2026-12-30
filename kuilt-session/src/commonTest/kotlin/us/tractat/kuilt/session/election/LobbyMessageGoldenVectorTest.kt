@@ -2,7 +2,10 @@
 
 package us.tractat.kuilt.session.election
 
+import kotlin.test.assertNotNull
+import kotlinx.serialization.cbor.Cbor
 import kotlinx.serialization.descriptors.elementNames
+import us.tractat.kuilt.session.assertUnknownFieldsAreSkipped
 import us.tractat.kuilt.session.fieldsLeftOut
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
@@ -75,6 +78,17 @@ class LobbyMessageGoldenVectorTest {
             { assertEquals(emptyList(), fieldsLeftOut(LobbyMessage.serializer(), message), "$message") }
         }.toTypedArray(),
     )
+
+    /** What a later build may add to any message, as long as this one can do without it (#4572). */
+    @Test
+    fun aFieldNobodyKnowsIsSkippedInEveryMessage() = assertUnknownFieldsAreSkipped(
+        LobbyMessage.serializer(),
+        messages.keys.map { it.hexToByteArray().withoutPrefix() },
+        strict = Cbor,
+        reread = { LobbyMessage.encode(assertNotNull(LobbyMessage.decode(byteArrayOf(LobbyMessage.PREFIX_BYTE) + it))).withoutPrefix() },
+    )
+
+    private fun ByteArray.withoutPrefix() = copyOfRange(1, size)
 
     /** The lobby's prefix byte, `9f`, then the tag as a CBOR text string of under 24 bytes. */
     private fun ByteArray.leadingTag(): String = decodeToString(3, 3 + (this[2] - 0x60))

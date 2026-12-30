@@ -13,7 +13,7 @@ name mints the certificate that encrypts its local network connections.
 
 ## Discovery
 
-**Intent:** merge several `PeerDiscoverySource` feeds (mDNS, Multipeer, …) into one live roster for a lobby UI — "who can I currently see?"
+**Intent:** merge several `PeerDiscoverySource` feeds (mDNS, `:kuilt-nw`, your own) into one live roster for a lobby UI — "who can I currently see?"
 **Primitive:** `discoveryRoster(sources, scope)` (`us.tractat.kuilt.core.discovery`). Folds `discoveries()` minus `departures()`, keyed on `Tag.peerKey`, into one `StateFlow<Set<Tag>>`. Don't hand-roll the merge.
 
 It returns only **this peer's current best view** — not an agreement. It is **not** an election input: pick a host from `Seam.peers` once connected, never from this roster. And note the ghost caveat — a source whose `departures()` returns `emptyFlow()` is add-only, so departed peers linger forever. There is no interface default for `departures()`: a source with no leave signal has to write the `emptyFlow()` out, so you can tell which of your sources the caveat applies to by reading them.
@@ -23,7 +23,7 @@ It returns only **this peer's current best view** — not an agreement. It is **
 <!-- verbatim from kuilt-core/src/commonSamples/kotlin/us/tractat/kuilt/core/discovery/DiscoverySamples.kt#sampleDiscoveryRoster -->
 ```kotlin
 // One StateFlow the lobby UI renders directly — no hand-rolled merge.
-val roster = discoveryRoster(listOf(mdns, multipeer), backgroundScope)
+val roster = discoveryRoster(listOf(mdns, ble), backgroundScope)
 runCurrent()
 
 mdnsPeers.emit(InMemoryTag("alice"))
@@ -132,7 +132,7 @@ feature off, for a test that plays an older end.
 A transport that hears of a lost link in a callback also implements `LossSignalled`, so that the seam ends even when the
 app has stopped reading.
 
-If you write your own `Connection`, subclass `ConnectionSendConformanceSuite` (`:kuilt-conformance`) once per way your link can die: it holds `send` to throwing an ordinary exception into a live caller rather than a `CancellationException`, and to leaving a cancelled caller cancelled. `abort()` cuts the link at once and ends a `send` that is waiting, so call your library's hard end there, not its `close`. kuilt calls it on a link whose far end has reported nothing for `MeshLimits.stallBound` (10 s by default).
+If you write your own `Connection`, subclass `ConnectionSendConformanceSuite` (`:kuilt-conformance`) once per way your link can die: it holds `send` to throwing an ordinary exception into a live caller rather than a `CancellationException`, and to leaving a cancelled caller cancelled. Its `stalledLink()` asks for a link whose far end reads nothing. If a send waits there, `abort()` has to end it with an ordinary exception too. `abort()` cuts the link at once and ends a `send` that is waiting, so call your library's hard end there, not its `close`. kuilt calls it on a link whose far end has reported nothing for `MeshLimits.stallBound` (10 s by default).
 
 **The size ceiling is symmetric, and publishing it matters as much as enforcing it.**
 `maxFrameSize` (default `DEFAULT_MAX_FRAME_SIZE`, 16 MiB) is checked in both directions: an oversize

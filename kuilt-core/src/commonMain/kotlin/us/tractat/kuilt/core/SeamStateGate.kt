@@ -71,13 +71,10 @@ import kotlinx.coroutines.flow.asStateFlow
  *
  * ### What being `public` does NOT buy
  *
- * Reachability is not adoption. Nothing here stops the next fabric declaring a bare
- * `MutableStateFlow<SeamState>` and racing it — that needs a *lexical* guard ("a `MutableStateFlow`
- * field in a lock-owning class must be a `SeamStateGate`"), which #1803 records as viable only
- * *after* this packaging step and which is **not yet written**. Until it is, the enforcement for a
- * new fabric is `SeamConformanceSuite.stateStaysTornAfterClose` (a deterministic ordering check,
- * necessary but not sufficient) plus review. Do not read this paragraph as a promise that the class
- * is now closed.
+ * Reachability is not adoption. The root build's `forbidBareSeamStateFlow` refuses a bare `MutableStateFlow<SeamState>` in this repo's
+ * production code, unless a comment beside it gives the reason. It reads text and resolves no types, so an inferred one such as
+ * `MutableStateFlow(SeamState.Weaving)` gets past it, and it sees no fabric outside this repo. For those there is
+ * `SeamConformanceSuite.stateStaysTornAfterClose`, a deterministic ordering check: necessary, but not sufficient.
  *
  * ### When you do NOT need this
  *

@@ -42,13 +42,18 @@ internal class ReferenceDiscoverySource : PeerDiscoverySource {
     }
 }
 
+/** A second kind beside [DiscoveryKind.Mdns], declared as an app declares its own. */
+internal object ReferenceKind : DiscoveryKind {
+    override val id: String = "reference"
+}
+
 /**
  * A fixed-roster source with no leave signal at all — the honest
  * [DepartureFixture.NoLeaveSignal] shape, and the one every silent `emptyFlow()` in this repo
  * *claims* to be.
  */
 internal class NoLeaveSignalDiscoverySource : PeerDiscoverySource {
-    override val kind: DiscoveryKind = DiscoveryKind.Multipeer
+    override val kind: DiscoveryKind = ReferenceKind
 
     private val arrivals = MutableSharedFlow<Tag>(extraBufferCapacity = 8)
 

@@ -179,8 +179,8 @@ self-redial at the backoff ceiling. With `serviceName = selfId.value` the filter
 
 Note this holds *only* for the bare form. The composite form rejected above would **not** fix it: the
 #1709 deferral requires `!identityResolved`, and `BridgeNwApi` hardcodes `identityResolved = true`
-because the ABI does not marshal it. The bridge does reach `Rendezvous.New` (`NwCrossProcessProbe`
-calls `nwHost`), contradicting `BridgeNwApi`'s own comment that it only uses `Existing`. The
+because the ABI does not marshal it. The bridge does reach `Rendezvous.New` (the JVM's `nwHost`
+hosts through it), contradicting `BridgeNwApi`'s own comment that it only uses `Existing`. The
 underlying ABI gaps are #2419.
 
 **Session filtering is unchanged, and still absent.** Every peer of the service type is armed

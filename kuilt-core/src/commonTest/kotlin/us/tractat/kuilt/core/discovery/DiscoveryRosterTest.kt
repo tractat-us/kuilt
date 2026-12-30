@@ -30,18 +30,18 @@ class DiscoveryRosterTest {
     @Test
     fun mergesTwoSourcesKeyedOnPeerKey() = runTest {
         val mdns = MutableSharedFlow<Tag>(extraBufferCapacity = 16)
-        val multipeer = MutableSharedFlow<Tag>(extraBufferCapacity = 16)
+        val radio = MutableSharedFlow<Tag>(extraBufferCapacity = 16)
         val roster = discoveryRoster(
             listOf(
                 FakeSource(DiscoveryKind.Mdns, mdns),
-                FakeSource(DiscoveryKind.Multipeer, multipeer),
+                FakeSource(RadioKind, radio),
             ),
             backgroundScope,
         )
         runCurrent() // let the Eagerly-started fold attach its collectors
 
         mdns.emit(InMemoryTag("alice"))
-        multipeer.emit(InMemoryTag("bob"))
+        radio.emit(InMemoryTag("bob"))
         runCurrent()
 
         assertEquals(setOf("alice", "bob"), peerKeysOf(roster.value))
@@ -72,11 +72,11 @@ class DiscoveryRosterTest {
         // One source announces departures; the other has no leave signal at all (emptyFlow).
         val mdnsDisc = MutableSharedFlow<Tag>(extraBufferCapacity = 16)
         val mdnsDep = MutableSharedFlow<String>(extraBufferCapacity = 16)
-        val mpcDisc = MutableSharedFlow<Tag>(extraBufferCapacity = 16)
+        val radioDisc = MutableSharedFlow<Tag>(extraBufferCapacity = 16)
         val roster = discoveryRoster(
             listOf(
                 FakeSource(DiscoveryKind.Mdns, mdnsDisc, mdnsDep),
-                FakeSource(DiscoveryKind.Multipeer, mpcDisc), // no leave signal: departures() is empty
+                FakeSource(RadioKind, radioDisc), // no leave signal: departures() is empty
             ),
             backgroundScope,
         )
@@ -84,7 +84,7 @@ class DiscoveryRosterTest {
 
         // The same physical peer shows up on both transports under transport-scoped keys.
         mdnsDisc.emit(InMemoryTag("peer-mdns"))
-        mpcDisc.emit(InMemoryTag("peer-mpc"))
+        radioDisc.emit(InMemoryTag("peer-mpc"))
         runCurrent()
         assertEquals(setOf("peer-mdns", "peer-mpc"), peerKeysOf(roster.value))
 
@@ -92,7 +92,7 @@ class DiscoveryRosterTest {
         mdnsDep.emit("peer-mdns")
         runCurrent()
 
-        // The mDNS key is gone; the Multipeer key lingers forever — the documented
+        // The mDNS key is gone; the radio key lingers forever — the documented
         // add-only ghost: a source whose departures() is empty never removes what it added.
         assertEquals(setOf("peer-mpc"), peerKeysOf(roster.value))
     }
