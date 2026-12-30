@@ -64,7 +64,7 @@ What each says:
 | TCP, WebSocket and WebRTC between two peers | `DIRECT` | `Shared` | `None`: one link |
 | a mesh over TCP or WebSocket, `:kuilt-nw`, `:kuilt-nearby` | `DIRECT` | `Shared` | `Shared` |
 | a hub's rooms | `ROUTED` | as its links | `None`: a room writes to the link last heard from |
-| `GossipSeam` | `FLOODED` | as its links | as its links |
+| `GossipSeam` | `FLOODED` | `None`: a `broadcast` does not wait for a slow neighbour, and drops its oldest frames | as its links |
 | `CompositeLoom` | `DIRECT`. It refuses a ply that says `FLOODED`. | the least of its plies | the least of its plies |
 | `InMemoryLoom` | `DIRECT` | `None` (#4513) | `None`: no links |
 | any other seam over a seam: a mux channel, `TieredSeam`, `ManagedSeam` | the furthest of what it wraps | the least of what it wraps | the least of what it wraps |
