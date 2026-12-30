@@ -41,7 +41,7 @@ Going back is not possible for most of these: what 0.8 has written, 0.7 may not 
 | a `HyperLogLog`, or a type of yours with a `ByteArray` | is read if you go on using the format that you wrote it with. `Quilter` now has `Cbor { alwaysUseByteString = true }` as its default, and that and a plain `Cbor` do not read each other's byte arrays. |
 | the log of a game whose actions have a `ByteArray` | fails with a `SerializationException` at the first such action. Pass `format = Cbor` to `TurnSequencer` to go on reading it. |
 | every other shared type, such as an `ORSet`, a counter or a `MovableTree` | is read |
-| the logs and spans of `:kuilt-otel` | are read. What a device writes gets a new author id if its store was lost. |
+| the logs and spans of `:kuilt-otel` | are read. What a device writes gets a new author id if its store was lost. That id is one more key in the store, `otel.logs.author`, so copy it too if you copy the store by name. |
 | device keys, personas and passes | are read |
 | a `StoreKey` whose name is not well-formed text, with half a surrogate pair in it | throws. Only the in-memory store and the browser ever took one. |
 
@@ -51,6 +51,7 @@ Going back is not possible for most of these: what 0.8 has written, 0.7 may not 
 
 `Seam.peers`, `GossipSeam.peers`, `ElectionLobby.peers` and `FaultySeam.peers` are flows of `Roster`, where they were flows of `Set<PeerId>`. A
 `Roster` is such a set, so code that only reads one nearly always compiles as before.
+Code that makes one, a fake `Seam` for example, writes `Roster(self, others)`. The device itself is always in it.
 
 On the JVM, a `Seam` that was built against 0.7 still links. Then it fails with a `ClassCastException` when somebody reads its roster, or, under a `MuxSeam`, shows up as a channel
 that is torn at once.
@@ -131,6 +132,9 @@ This compiles as before, and does something else.
 - **A write that is too large throws `WriteTooLarge`,** and nothing has changed then. `Quilter` used to keep it on this device and tell nobody. The limit is that of the
   connection, and the last one stays while you are offline. A `JsonCrdt` refuses content more than 100 levels deep with an `IllegalArgumentException`.
 - **`Quilter` writes under a new replica id at each start.** `quilter.replica` is no longer the peer id. Pass `replica` if you need the old behaviour, and then restore your stored state before the first write.
+- **The `binaryFormat` that you pass to `Quilter` has to refuse unknown fields,** as a plain `Cbor` does. With `ignoreUnknownKeys = true`, two devices on different versions of
+  your app can hold the same write with different values, and never agree again. Nothing fails when you pass one. kuilt's own message around the state no longer uses your format.
+  [What to do when a value needs a new field](usage.md#when-people-in-a-room-run-different-versions-of-your-app).
 - **A write from inside a `mutate` block on the same `Quilter` throws** an `IllegalStateException`. Both writes used to get lost.
 
 ### Leaving, sending and connecting
@@ -139,9 +143,13 @@ This compiles as before, and does something else.
 - **`flush` over nw, Nearby and WebRTC waits for the far end.** An app there that reads slowly can hold it up for minutes. Always name a time limit.
 - **Over nw, `sendTo` and then `close` at once can lose the frame.** Call `flush` between them.
 - **`sendTo` throws `PeerNotConnected` if the link fails before the frame is out,** also `Room.sendTo`. It used to return as if the frame had gone.
+- **`sendTo` can wait before the frame is out, and a frame whose send you cancel then is not sent.** On a mesh or a hub it often went out at once before. So do not
+  cancel a coroutine right after it has begun to send.
 - **A dial that the far end does not let in throws `LinkNotOpenedException`.** A mesh used to hand back a `Seam` that ended at once.
 - **`KtorClientLoom.join` returns once the server's app has woven for it,** and throws after 10 s without that. A WebRTC `weave` returns once the two ends have met, or throws, so nobody sees
   such a `Seam` in the state `Weaving`.
+- **`KtorClientLoom` refuses a server that is not the one advertised,** with `HelloUnexpectedPeerException`. Nothing compared the two ids before. So give `KtorServerLoom` a `selfPeerId`,
+  and the client the same one as `WebSocketAdvertisement.serverPeerId`. Without `selfPeerId` a server has a random id.
 - **A host's `weave` over TCP throws after 10 s** if somebody connects and says nothing.
 - **A slow reader is kept, and one that has stopped is let go after 10 s,** on every link but `InMemoryLoom`'s. If it stops again within two minutes, a mesh keeps it out for a while.
 - **A hub never gives a peer id that is in use to another principal.** So what your server says a client's principal is has to stay the same when that client reconnects. If it names a session or a token,
@@ -150,6 +158,8 @@ This compiles as before, and does something else.
 
 ### A room
 
+- **Over nw, a phone that is out of range is let go after about 10 s.** The others could list it until it came back before. A room may then report `ReconnectReason.TransportClosed` where it
+  said `LinkTimeout`, so treat both the same way.
 - **A member no longer follows a host that comes back with a new key or a new room id.** Its room ends with `HostLost` once the reconnect window is over, 60 s by default. Join again then.
 
 ### A game and Raft
@@ -172,6 +182,7 @@ This compiles as before, and does something else.
 ### Keys, telemetry and Warp
 
 - **`PersonaStore.open` throws `PersonaKeyStoreUnavailableException`** if the key store cannot be reached at all, on a locked iPhone for example. It used to open with every persona hidden.
+  It is a `RuntimeException` and no `IllegalStateException`, so catch it by name.
 - **A browser key that is stored but cannot be read throws** an `IllegalStateException`. It used to count as no key.
 - **The SDK exporters fail** what is still queued if their scope is cancelled, and `shutdown` says so.
 - **`Draft` refuses node ids** that are not 0, 1, 2 and so on, in order. Warp is outside what later releases keep stable.
