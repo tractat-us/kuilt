@@ -1195,6 +1195,9 @@ public abstract class SeamConformanceSuite {
     /**
      * Each loom says every feature that its seam turns out to have. This suite runs the cases of a feature only where the loom says it, so
      * a loom that says too little would pass with those cases left out. An app that picks a fabric by its features would pass it over.
+     *
+     * A loom over several paths, such as a `CompositeLoom`, says the least that any of them has. So give it paths that all come up here:
+     * a seam that has only the better one says more than the loom, and goes red though the loom is right.
      */
     @Test
     public fun loomSaysEveryFeatureItsSeamHas(): TestResult =
