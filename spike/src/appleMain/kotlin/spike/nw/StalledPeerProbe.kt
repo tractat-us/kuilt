@@ -37,7 +37,7 @@ import kotlin.time.TimeSource
  * | `read` | reads for `seconds`. With `frame` and `gap` it also says something that often, as one does under a session's heartbeat |
  * | `burst` | `rounds` times: a new session, `frames` frames at once, and then it leaves. Its last bytes are still on their way |
  * | `gather` | reads for `seconds`, and counts what it got of each round of a `burst` |
- * | `timers` | says after `seconds` how late waits ended, see [TimerProbe] |
+ * | `timers` | says how late a plain and a strict timer fired, first while the app is idle and then, with `busy`, while it computes: [StrictTimerProbe]. After `seconds` more it says how late waits ended: [TimerProbe] |
  *
  * `busy=1` keeps every core of a phone at work, `busy=5` runs five such coroutines, and `stopAt=greeting` stops the process itself as its first link has connected and not yet
  * been greeted on. Only the script brings it back.
@@ -61,13 +61,8 @@ public class StalledPeerProbe {
             onLine(line)
         }
         if (run.role == TIMERS) {
-            val scope = CoroutineScope(Dispatchers.Default)
             say("pid=${getpid()} ${arguments.joinToString(" ")}")
-            repeat(run.busy) { scope.launch { spin() } }
-            return TimerProbe(run.seconds, run.raise, say).start(scope) {
-                scope.cancel()
-                onLine("===PROBE-END===")
-            }
+            return timers(run, say) { onLine("===PROBE-END===") }
         }
         if (run.stopAt == GREETING) capture.stopAtTheFirstGreeting(say)
         CoroutineScope(Dispatchers.Default).launch {
@@ -85,6 +80,22 @@ public class StalledPeerProbe {
                 capture.close()
             }
             onLine("===PROBE-END===")
+        }
+    }
+
+    private fun timers(run: Run, say: (String) -> Unit, atEnd: () -> Unit) {
+        val scope = CoroutineScope(Dispatchers.Default)
+        val ways = {
+            TimerProbe(run.seconds, run.raise, say).start(scope) {
+                scope.cancel()
+                atEnd()
+            }
+        }
+        val strict = StrictTimerProbe(say)
+        strict.start("idle") {
+            if (run.busy == 0) return@start ways()
+            repeat(run.busy) { scope.launch { spin() } }
+            strict.start("busy", ways)
         }
     }
 

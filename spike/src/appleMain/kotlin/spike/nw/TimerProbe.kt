@@ -12,12 +12,21 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import platform.darwin.DISPATCH_SOURCE_TYPE_TIMER
+import platform.darwin.DISPATCH_TIMER_STRICT
+import platform.darwin.DISPATCH_TIME_FOREVER
 import platform.darwin.DISPATCH_TIME_NOW
 import platform.darwin.dispatch_after
 import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_global_queue
+import platform.darwin.dispatch_queue_attr_make_with_qos_class
 import platform.darwin.dispatch_queue_create
 import platform.darwin.dispatch_queue_t
+import platform.darwin.dispatch_resume
+import platform.darwin.dispatch_source_cancel
+import platform.darwin.dispatch_source_create
+import platform.darwin.dispatch_source_set_event_handler
+import platform.darwin.dispatch_source_set_timer
 import platform.darwin.dispatch_time
 import platform.posix.QOS_CLASS_USER_INITIATED
 import platform.posix.pthread_set_qos_class_self_np
@@ -26,6 +35,7 @@ import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.ZERO
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
 /**
@@ -127,4 +137,50 @@ internal class TimerProbe(private val seconds: Int, private val raise: Boolean, 
             pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0)
         }
     }
+}
+
+/**
+ * How late a dispatch timer fires, plain and strict (#4978). The system may hold back a plain one, though it has a leeway of 0, to wake the processor once for
+ * several. A strict one it should not. Both are on a serial queue like the one that kuilt's own timers have.
+ *
+ * **One kind after the other, and nothing else waits meanwhile.** Any other wake-up would let the held-back timer fire too, and it would look punctual.
+ *
+ * It waits 50 ms, as a Raft leader does between two heartbeats, and 1 s, as a link's clock does.
+ */
+internal class StrictTimerProbe(private val say: (String) -> Unit) {
+    private val queue = dispatch_queue_create("spike.strict", dispatch_queue_attr_make_with_qos_class(null, QOS_CLASS_USER_INITIATED, 0))
+    private val waits = listOf(50.milliseconds to 60, 1.seconds to 6)
+
+    /** [load] says in the lines what else the app does. [atEnd] is called on this probe's queue. */
+    fun start(load: String, atEnd: () -> Unit) {
+        val rounds = waits.flatMap { (wait, times) -> listOf(Round(wait, times, strict = false), Round(wait, times, strict = true)) }
+        run(rounds, load, atEnd)
+    }
+
+    private class Round(val wait: Duration, val times: Int, val strict: Boolean)
+
+    private fun run(rounds: List<Round>, load: String, atEnd: () -> Unit) {
+        val round = rounds.firstOrNull() ?: return atEnd()
+        measure(round, emptyList()) { late ->
+            val sorted = late.sorted()
+            val kind = if (round.strict) "strict" else "plain"
+            say("STRICT-TIMER $load wait=${round.wait.inWholeMilliseconds} $kind median=${sorted[late.size / 2].tenths()}ms worst=${sorted.last().tenths()}ms of ${late.size}")
+            run(rounds.drop(1), load, atEnd)
+        }
+    }
+
+    private fun measure(round: Round, late: List<Duration>, then: (List<Duration>) -> Unit) {
+        if (late.size == round.times) return then(late)
+        val from = TimeSource.Monotonic.markNow()
+        val timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0u, if (round.strict) DISPATCH_TIMER_STRICT.convert() else 0u, queue)
+        dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW.convert(), round.wait.inWholeNanoseconds), DISPATCH_TIME_FOREVER, 0u)
+        dispatch_source_set_event_handler(timer) {
+            val by = from.elapsedNow() - round.wait
+            dispatch_source_cancel(timer)
+            measure(round, late + by, then)
+        }
+        dispatch_resume(timer)
+    }
+
+    private fun Duration.tenths(): String = (inWholeMicroseconds / 100).let { "${it / 10}.${it % 10}" }
 }
