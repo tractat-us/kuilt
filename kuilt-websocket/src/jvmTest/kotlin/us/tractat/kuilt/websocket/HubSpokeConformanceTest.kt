@@ -82,22 +82,21 @@ abstract class HubSpokeConformance(
 
     override fun newLoomPair(): Pair<Loom, Loom> {
         val joiner = spoke(httpClient, Dispatchers.Default, LIMITS)
-        return OnRealTime(HubLoom(source, joiner.capability())) to OnRealTime(joiner)
+        return HubLoom(source, joiner.capability()) to joiner
     }
 
-    /** A mesh's greeting has its time limit on the caller's clock, and the virtual one of `runTest` would run out at once. */
-    private class OnRealTime(private val loom: Loom) : Loom {
-        override fun capability(): TransportCapability = loom.capability()
-
-        override suspend fun weave(rendezvous: Rendezvous): Seam = withContext(Dispatchers.Default) { loom.weave(rendezvous) }
-    }
-
-    /** Both ends are meshes over the same kind of link, so the hub [says] what the spoke does. */
+    /**
+     * Both ends are meshes over the same kind of link, so the hub [says] what the spoke does.
+     *
+     * The greeting of a bare [peerMesh] has its time limit on the caller's clock, and the virtual one of `runTest` would run out at once.
+     */
     private class HubLoom(private val source: ConnectionSource, private val says: TransportCapability) : Loom {
         override fun capability(): TransportCapability = says
 
         override suspend fun weave(rendezvous: Rendezvous): Seam =
-            peerMesh(rendezvous.selfId ?: HUB, listOf(source.accept()), Dispatchers.Default, limits = LIMITS)
+            withContext(Dispatchers.Default) {
+                peerMesh(rendezvous.selfId ?: HUB, listOf(source.accept()), Dispatchers.Default, limits = LIMITS)
+            }
     }
 
     /** The suite skips what a loom says it lacks. So a loom that says too little would pass, with fewer cases run. */

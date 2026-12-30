@@ -68,8 +68,9 @@ import kotlin.random.Random
  *
  * @param dispatcher Scheduler for the mesh spoke's per-link read loop; passed **directly** to
  *   [peerMesh] (which guards its own state with primitives — the dispatcher is scheduling-only,
- *   never a serialization crutch). Production default is [Dispatchers.Default]; tests inject a
- *   dispatcher derived from the test scheduler.
+ *   never a serialization crutch). The greeting's time limit is on its clock. Production default is
+ *   [Dispatchers.Default]; tests inject a dispatcher derived from the test scheduler, or a real one
+ *   where the socket is real.
  * @param selfPeerId The fabric identity this loom presents on every join whose rendezvous chooses
  *   none. Defaults to a random UUID minted once at construction; supply a deterministic value for
  *   stable identity across reconnects.
