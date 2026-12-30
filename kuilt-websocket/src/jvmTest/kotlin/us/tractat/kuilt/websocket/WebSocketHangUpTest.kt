@@ -4,8 +4,10 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.server.application.Application
 import io.ktor.server.engine.EmbeddedServer
+import io.ktor.server.engine.connector
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
+import io.ktor.server.netty.NettyApplicationEngine
 import io.ktor.websocket.CloseReason
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -175,6 +177,27 @@ class WebSocketHangUpTest {
         }
     }
 
+    // ── A session that Ktor ends by itself ───────────────────────────────────
+
+    /** Ktor waits for no answer to a Close of its own, so the handler is over at once and could take the socket with it. */
+    @Test
+    fun aClientLearnsThatItsFrameWasTooLarge() = hearsWhyThoughTheHandlerIsAhead(CloseReason.Codes.TOO_BIG) { it.onlyTheHeaderOf(LARGE.toLong()) }
+
+    @Test
+    fun aClientLearnsThatItBrokeTheProtocol() = hearsWhyThoughTheHandlerIsAhead(CloseReason.Codes.PROTOCOL_ERROR) { it.ofNoKnownType() }
+
+    private fun hearsWhyThoughTheHandlerIsAhead(code: CloseReason.Codes, says: (RawClient) -> Unit) = HandlerAheadOfTheClose().use { order ->
+        serving({ loom(it, LONG) }, order::install) { _, port ->
+            RawClient(port, PATH).use { stranger ->
+                withContext(Dispatchers.IO) { stranger.awaitPong() }
+                says(stranger)
+                val end = stranger.endWithin(FAR_BELOW_LONG)
+                assertEquals(1, order.timesHeld, "rig: the handler was held on the socket's loop")
+                assertEquals(RawClient.End(code.code.toInt(), socketEnded = true), end)
+            }
+        }
+    }
+
     /** The limit is the Hello's own, and it is over with the Hello. */
     @Test
     fun theLargestHelloIsReadAndSoIsALargeFrameAfterIt() = serving({ loom(it, LONG) }) { loom, port ->
@@ -222,10 +245,20 @@ class WebSocketHangUpTest {
         admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(4)),
     )
 
-    private fun serving(mount: (Application) -> KtorServerLoom, body: suspend CoroutineScope.(loom: KtorServerLoom, port: Int) -> Unit) {
+    private fun serving(
+        mount: (Application) -> KtorServerLoom,
+        engine: NettyApplicationEngine.Configuration.() -> Unit = {},
+        body: suspend CoroutineScope.(loom: KtorServerLoom, port: Int) -> Unit,
+    ) {
         lateinit var loom: KtorServerLoom
         // Out here: inside `runBlocking` the server would be its child, and it would wait for the server to stop.
-        val started = embeddedServer(Netty, port = 0, host = LOOPBACK_HOST) { loom = mount(this) }.also { server = it }
+        val started = embeddedServer(
+            Netty,
+            configure = {
+                connector { port = 0; host = LOOPBACK_HOST }
+                engine()
+            },
+        ) { loom = mount(this) }.also { server = it }
         started.start(wait = false)
         runBlocking(Dispatchers.Default) {
             withTimeout(TEST_WEDGE_BACKSTOP) { body(loom, started.engine.resolvedConnectors().first().port) }
