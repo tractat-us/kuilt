@@ -335,13 +335,14 @@ class RoomFlushTest {
         assertFalse(star.joinerB.room.roster.value.any { it.id == star.joinerAId }, "the farewell still arrived")
     }
 
-    /** Two rooms over one real `LinkSeam` pair, whose host-side sends can be held. */
-    private class LinkedRooms(val host: Room, val joiner: Room, val hostEnd: HoldableConnection)
+    /** Two rooms over one real `LinkSeam` pair, whose sends can be held at either end. */
+    private class LinkedRooms(val host: Room, val joiner: Room, val hostEnd: HoldableConnection, val joinerEnd: HoldableConnection)
 
     private suspend fun TestScope.linkedRooms(): LinkedRooms {
         val (hostConnection, joinerConnection) = connectionPair()
         val hostEnd = HoldableConnection(hostConnection)
-        val (hostLoom, joinerLoom) = identifiedLoomPair(hostEnd to HoldableConnection(joinerConnection))
+        val joinerEnd = HoldableConnection(joinerConnection)
+        val (hostLoom, joinerLoom) = identifiedLoomPair(hostEnd to joinerEnd)
         val clock: () -> Instant = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
         val host = SeamRoomFactory(hostLoom, backgroundScope, clock, fakeKeyStore(0), actAs = { ActAs.Device }, deviceId = { "device-0" }, relayHeartbeat).host(Pattern("table"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
         val joiner = SeamRoomFactory(
@@ -355,7 +356,7 @@ class RoomFlushTest {
         ).join(InMemoryTag("table"))
         host.roster.first { it.size == 1 }
         joiner.roster.first { it.size == 1 }
-        return LinkedRooms(host, joiner, hostEnd)
+        return LinkedRooms(host, joiner, hostEnd, joinerEnd)
     }
 
     /** The feature end to end: send a last frame, flush, leave, and the other member has the frame. */
@@ -405,5 +406,38 @@ class RoomFlushTest {
         testScheduler.runCurrent()
         assertTrue(received.isEmpty(), "the leave closed the link under the frame, so it never arrived")
         reader.cancelAndJoin()
+    }
+
+    /**
+     * The same loss for a joiner that leaves with an error (#4534). Its [LeaveReason.Normal] leave drains the
+     * seam behind its own `Goodbye`, which carries an earlier frame out too. An error leave says no `Goodbye`.
+     */
+    @Test
+    fun `a joiner's error leave does not wait and the frame is lost`() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        assertEquals(emptyList(), heardFromAJoinerLeavingWith(LeaveReason.Error("gone")))
+    }
+
+    @Test
+    fun `a joiner's normal leave carries the frame out ahead of its goodbye`() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        assertEquals(listOf("last"), heardFromAJoinerLeavingWith(LeaveReason.Normal))
+    }
+
+    private suspend fun TestScope.heardFromAJoinerLeavingWith(reason: LeaveReason): List<String> {
+        val rooms = linkedRooms()
+        val received = mutableListOf<String>()
+        backgroundScope.launch { rooms.host.incomingFrom(rooms.joiner.selfId).collect { received += it.payload.decodeToString() } }
+        testScheduler.runCurrent()
+
+        rooms.joinerEnd.hold()
+        rooms.joiner.sendTo(rooms.host.selfId, appPayload("last"))
+        testScheduler.runCurrent()
+        assertEquals(1, rooms.joinerEnd.parkedSends, "rig: the frame is stuck at the transport")
+
+        val leaving = launch { rooms.joiner.leave(reason) }
+        testScheduler.runCurrent()
+        rooms.joinerEnd.releaseAll()
+        leaving.join()
+        testScheduler.runCurrent()
+        return received
     }
 }
