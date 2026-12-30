@@ -91,7 +91,8 @@ class FormedLinkTest {
         assertAll(
             { assertEquals(listOf("6b75696c0100010003616e6e"), first) },
             { assertEquals(first + "110004000001000000", opened) },
-            { assertEquals(opened + "1205", far.said()) },
+            // Her report of the one frame she got, and then her own.
+            { assertEquals(opened + listOf("130000000000000001", "1205"), far.said()) },
             { assertEquals(listOf("aa"), received) },
             { assertEquals(0, far.near.aborts) },
         )
