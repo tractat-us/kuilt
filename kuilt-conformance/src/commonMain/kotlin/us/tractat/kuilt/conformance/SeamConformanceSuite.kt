@@ -133,10 +133,11 @@ import kotlin.test.fail
  * ## Continuous contract monitor
  *
  * A [Roster] always lists its own peer. What a seam can still get wrong is whose roster it is: a wrapper with an id of its
- * own can pass on the roster of the seam it wraps. So [connectedPair] checks `peers.value.self == selfId` all through each
- * test, and once more when the seam is over.
+ * own can pass on the roster of the seam it wraps. So [connectedPair] collects `peers` beside each test, and fails
+ * if it sees the roster of another peer on a seam that is not over. [peersCollapseToSelfIdWhenTorn] asks the same of one that is.
  *
- * `peers` is a [kotlinx.coroutines.flow.StateFlow], so a wrong value that is overwritten at once may be missed. And a roster
+ * The collector sees only what is there when it gets to run. A wrong value that is overwritten at once may be missed, and a
+ * test can be over before it has looked: [closeIsIdempotent] does not catch the roster of another peer. And a roster
  * says nothing about the links behind it: see [selfDialIsRejected].
  *
  * This suite is deliberately fixed at **two** Looms (ADR-001) and has no positive
@@ -563,7 +564,7 @@ public abstract class SeamConformanceSuite {
     }
 
     /**
-     * Assert that every roster [seam] shows is its own, for the whole test. It passes over a seam that is over: there
+     * Assert that every roster it sees of [seam] is the seam's own. It passes over a seam that is over: there
      * [peersCollapseToSelfIdWhenTorn] asks the same, with a message of its own.
      */
     private suspend fun monitorRosterIsItsOwn(seam: Seam) {

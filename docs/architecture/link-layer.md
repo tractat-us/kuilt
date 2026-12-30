@@ -453,7 +453,7 @@ The floor also covers the frames that `Quilter` and Raft send through a room, as
 | 9b | `Quilter` across versions is built. Raft is not yet. | `QuiltMessage` |
 | 10 | What is left of the old paths, `extending-fabrics.md`, `usage.md`, the `kuilt-primitives` skill. Then the release that sets the floor. | none |
 
-Steps 7, 8 and 9 do not wait for the mesh, so nw waits only for steps 1 to 3. #3048 can land at any time before step 10. Each move deletes the old
+Steps 7, 8 and 9 do not wait for the mesh, so nw waits only for steps 1 to 3. Each move deletes the old
 class and its guard exemptions in the same PR.
 
 **#4546 is the first feature.** Its rule, numbers, model and test lists in `link-stall.md` stand, and `LinkPace`,
@@ -476,7 +476,7 @@ new link carries data. `NwLoom` keeps the dialling, the redials with their jitte
 | #4526 | Done by `PACED` on every greeted link, so on WebRTC and Nearby. Open for `identified`. |
 | #2439, #2642, #2654 | Steps 1 and 3 |
 | #4277, a roster that cannot lack its own id | Built: `Roster`, see *Current design* |
-| #3048, a type for "this seam is torn" | Not needed here, but it breaks `Seam`, as #4277 does. They ship in the same release, as ruled. |
+| #3048, a type for "this seam is torn" | Built: `SeamTorn` (#4783) |
 | #4481 | The first feature after the floor |
 | #4513, the rest of #1803, `trySendTo` | Separate. None needs a break that this one makes. |
 
@@ -487,8 +487,12 @@ One minor release takes all of it, with #4277 and #3048.
 - *Kotlin:* `Connection.traits` and `abort`, `Seam.flush`, `Seam.capability` and `Loom.capability()` became
   required. `Connection`'s three members and `Seam.relaysBroadcasts` went. `TransportCapability` has five new required
   fields.
-  The suite's `SeamCapabilities` and `capabilityGaps()` went. `Seam.peers` is a flow of
-  `Roster`. Code that only reads it nearly always compiles as before, and a `Seam` of one's own changes the type there. `Quilter`'s constructor takes the state's serializer.
+  The suite's `SeamCapabilities` and `capabilityGaps()` went. `Quilter`'s constructor takes the
+  state's serializer.
+- *Rosters:* `Seam.peers`, `GossipSeam.peers`, `ElectionLobby.peers` and `FaultySeam.peers` are flows of `Roster`. Code
+  that only reads one nearly always compiles as before, and a `Seam` of one's own changes the type there. **Everything
+  has to be compiled anew.** On the JVM an old `Seam` still links. Then it fails with a `ClassCastException` when a roster
+  is read, or, under a `MuxSeam`, shows up as a channel that is torn at once. Nobody has tried an old klib.
 - *Wire:* mesh, nw, WebRTC, Nearby, and WebSocket as ruled. `QuiltMessage`, by step 9b. Not TCP, and not Raft.
 
 The scan that `reach` replaced had ruled out a required member, because it would break every consumer's `Seam` for one

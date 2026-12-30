@@ -41,7 +41,7 @@ import us.tractat.kuilt.test.testCapability
  * snapshots were totally ordered and publishes were not. Two things had to change, and either alone leaves
  * the wedge reachable — hence one test each:
  *
- *  1. **[onlyTheWriterPublishesPeers]** — the publish must be serialised onto one writer, or
+ *  1. **[onlyTheWriterPublishesPeers]** — snapshot and publish must both be the one writer's, or
  *     a caller preempted between its lock release and its write lands an older snapshot **last**. There is no
  *     periodic backstop (the fold fires only on a hello, a ply membership change, or a detach), so that
  *     one inverted publish wedges `peers` for the life of the seam.
@@ -67,12 +67,15 @@ import us.tractat.kuilt.test.testCapability
 class CompositePeersWriterTest {
 
     /**
-     * Whoever asks for a recompute must not publish it. Two of them could take their snapshots in one order and publish in the
-     * other, and then an older one stands for good.
+     * Whoever asks for a recompute neither takes the snapshot nor publishes it: the writer does both. Otherwise two callers could
+     * take their snapshots in one order and have them published in the other, and then an older one stands for good.
      *
-     * So the ply's pump runs here on this very thread, while the writer waits in its dispatcher's queue. Nothing may have
-     * changed when the pump returns. The late write itself cannot be forced: no code of a test's runs between a snapshot and
-     * its publish.
+     * The ply's pump runs here on this very thread, while the writer waits in its dispatcher's queue. Nothing may have
+     * changed when the pump returns.
+     *
+     * **This catches a caller that publishes, and not one that takes the snapshot and leaves the publish to the writer.** No code
+     * of a test's runs between a snapshot and its publish, so nothing here can force that order. Only the stress test
+     * `CompositeWovenConcurrencyTest` has caught it, and not in every run. It needs `-Pconcurrency.stress.tests=true`.
      */
     @Test
     fun onlyTheWriterPublishesPeers() = runTest {

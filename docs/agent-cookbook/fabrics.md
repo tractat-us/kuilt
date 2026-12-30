@@ -862,7 +862,7 @@ A cancellation is an `IllegalStateException` as well, which is one more reason t
 **Intent:** publish your fabric's `peers` when a transport callback can add a peer while `close()` is emptying the list. The callback that comes last would leave a dead seam naming peers for ever.
 **Primitive:** `RosterGate` (`:kuilt-core`).
 
-A flag beside a `MutableStateFlow<Set<PeerId>>` does not fix it unless both are read and written in one step. An atomic update of the set alone does not either: the callback often comes after the close is done, and then there is nothing to collide with. The gate keeps the roster and "it has ended" in one value, so `peers` is this peer alone by the time anybody sees `Torn`.
+A flag beside a `MutableStateFlow<Roster>` does not fix it unless both are read and written in one step. An atomic update of the roster alone does not either: the callback often comes after the close is done, and then there is nothing to collide with. The gate keeps the roster and "it has ended" in one value, so `peers` is this peer alone by the time anybody sees `Torn`.
 
 `peers` holds a `Roster`: a `Set<PeerId>` that always has your own id in it, with everybody else in `others`. `Roster(me, others)` makes one without the gate, for a seam whose roster changes only when it closes. A seam that wraps another passes on the roster it gets, unless it has an id of its own: then `Roster(selfId, inner.others)`.
 
