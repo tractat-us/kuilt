@@ -50,9 +50,9 @@ suspend fun Quilter<JsonCrdt>.storeThenSend(write: JsonEditor.() -> Unit) = oneA
 
 ## When you update kuilt
 
-**The format is not final yet.** Until it is, everybody in a room that shares a document must run the same kuilt version, and the next version may refuse a stored one.
+**From 0.8 on, a newer kuilt reads what an older one stored,** and both can share a document in one room.
 
-**Documents from before the present format are refused,** with an error that says so. Keeping one is your app's own work, as kuilt has no code for it:
+**Documents from before 0.8 are refused,** with an error that says so. Keeping one is your app's own work, as kuilt has no code for it:
 
 1. With the old kuilt, read the document and write it out in a form of your own.
 2. With the new kuilt, let *one* device write that into a new document. If two do it, every list element is there twice.

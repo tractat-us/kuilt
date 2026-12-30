@@ -6,7 +6,7 @@ that it is missing (#3126).
 
 This page is about the document that `JsonCrdt` is now, and about which other maps had the same fault. **"Today" on this page is the `JsonCrdt` before it.**
 
-> **Status.** Accepted by @keddie on 2026-12-28, and built (#3126). `ORMap` is narrowed, and `JsonCrdt` is this document. A search backs it, in the tests of `:kuilt-crdt` under
+> **Status.** Accepted by @keddie on 2026-12-28, and built (#3126). `ORMap` is narrowed, and `JsonCrdt` is this document. Both are in the floor of 0.8. A search backs it, in the tests of `:kuilt-crdt` under
 > `recreate`. [The guide](../../Writerside/topics/crdt-jsoncrdt.md) says how to use it.
 
 ## The problem
@@ -382,11 +382,8 @@ The PRs, in order. Each has tests first.
 | 4b | `edit` becomes the only way to write, so that two writes cannot delete each other. In the same release as 4. **Breaking.** | 100 lines |
 | 6 | The guide, the skill, the cookbook and the samples. | docs |
 
-**0.8 does not wait for this.** `ORMap` is fixed and is in its floor. `JsonCrdt` is outside until a release has the new format ([session.md](session.md)), which is then fixed.
-
-**The last PR before the tag of that release** takes `JsonCrdt` into the floor. In `kuilt-crdt.wire` its mark becomes `fixed`. In `DocumentSerializerTest` the golden vectors get a `// wire vectors:` name.
-In `MergeCases.kt` the set `OUTSIDE_THE_FLOOR` becomes empty, and `updateMergeVectors` then writes its vector among the fixed ones. The sentences that say it is outside go: here, in [session.md](session.md), in [usage.md](../usage.md) and in [the guide](../../Writerside/topics/crdt-jsoncrdt-storing.md).
-From then on none of these bytes can change, and neither can what two documents merge to.
+**All of it is in 0.8, and so `JsonCrdt` is in the floor** ([session.md](session.md#the-floor-covers-quilter-and-raft-too)). From that release on none of these bytes can change, and neither can what two
+documents merge to. A later kuilt can only add a format with a higher number, for documents that use something new.
 
 The document needs no clean-up of removed elements, as it keeps none. So #2177 ends for documents, and so does the need for `DotRga` in #3137.
 That design put the removal and the content in one payload, whose merge could fail and stop a replica. Here the list is made of the
@@ -396,7 +393,7 @@ stores that `:kuilt-crdt` has, and merging does not throw. As in every type here
 
 - **Reset and replace.** A remove takes away all that its author saw, and `set` replaces. @keddie ruled on 2026-11-07.
 - **No migration.** @keddie ruled on 2026-12-28 that the bytes and the API may break, and that refusing an old format by name is enough.
-- **0.8 does not wait.** @keddie ruled on 2026-12-28 that documents stay outside the floor until they are fixed.
+- **In the floor from 0.8 on.** @keddie ruled on 2026-12-28 that 0.8 does not wait, and that documents stay outside the floor until they are fixed. They were fixed before the release, so 0.8 has them.
 - **`ORMap` is narrowed, not removed,** with the note on `GSet`. @keddie, 2026-12-28.
 - **An element that one person removes while another changes it stays, with only what was changed.** Bob changes the price of a venue that Ann removes: the venue comes back with a price and
   no name. Fields work like that too, and the guide will warn of it. An app that wants all or nothing writes the whole element. @keddie, 2026-12-28.

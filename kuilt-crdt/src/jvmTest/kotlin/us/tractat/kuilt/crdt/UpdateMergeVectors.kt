@@ -9,6 +9,7 @@ internal fun main(arguments: Array<String>) {
     fun linesOf(cases: List<MergeCase<*>>) = cases.flatMap { linesOf(it).entries }.joinToString("") { (name, value) ->
         "    \"$name\" to\n        \"$value\",\n"
     }
+    fun exempt(cases: List<MergeCase<*>>) = if (cases.isEmpty()) "" else "    // not wire vectors: types outside the floor\n" + linesOf(cases)
     val (outside, inside) = mergeCases().partition { it.name in OUTSIDE_THE_FLOOR }
     File(arguments.single()).writeText(
         """
@@ -23,6 +24,6 @@ internal fun main(arguments: Array<String>) {
         | */
         |internal val MERGE_VECTOR_BYTES: Map<String, String> = mapOf(
         |
-        """.trimMargin() + linesOf(inside) + "    // not wire vectors: types outside the floor\n" + linesOf(outside) + ")\n",
+        """.trimMargin() + linesOf(inside) + exempt(outside) + ")\n",
     )
 }
