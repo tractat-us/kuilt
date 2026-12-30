@@ -172,7 +172,7 @@ class FlakyLifecycleSeamTearLatchConcurrencyTest {
                 val inner = FakeSeam(me, setOf(me, ann))
                 var recovering = false
                 val delegate = object : Seam by inner {
-                    override val peers: StateFlow<Set<PeerId>>
+                    override val peers: StateFlow<Roster>
                         get() = if (recovering) readBeforeLateCame() else inner.peers
 
                     private fun readBeforeLateCame(): StateFlow<Set<PeerId>> {

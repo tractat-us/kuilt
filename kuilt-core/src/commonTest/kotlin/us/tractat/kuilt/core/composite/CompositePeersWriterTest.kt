@@ -16,6 +16,7 @@ import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PlyId
 import us.tractat.kuilt.core.Rendezvous
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.TransportRole
@@ -350,7 +351,7 @@ class CompositePeersWriterTest {
         // DELIVERED, which is the property these tests turn on.
         private val pumps = mutableListOf<FlowCollector<Set<PeerId>>>()
 
-        override val peers: StateFlow<Set<PeerId>> = object : StateFlow<Set<PeerId>> {
+        override val peers: StateFlow<Roster> = object : StateFlow<Roster> {
             override val value: Set<PeerId> get() = current
             override val replayCache: List<Set<PeerId>> get() = listOf(current)
             override suspend fun collect(collector: FlowCollector<Set<PeerId>>): Nothing {

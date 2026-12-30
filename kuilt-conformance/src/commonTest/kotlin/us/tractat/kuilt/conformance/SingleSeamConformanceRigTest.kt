@@ -76,7 +76,7 @@ class SingleSeamConformanceRigTest {
     @Test
     fun aRosterWithoutSelfIsCaught() = reds("always contain selfId", { runSelfIsAlwaysListed(it) }) { under, scope ->
         object : Seam by under {
-            override val peers: StateFlow<Set<PeerId>> = under.peers.map { it - under.selfId }
+            override val peers: StateFlow<Roster> = under.peers.map { it - under.selfId }
                 .stateIn(scope.backgroundScope, SharingStarted.Eagerly, setOf(under.selfId))
         }
     }

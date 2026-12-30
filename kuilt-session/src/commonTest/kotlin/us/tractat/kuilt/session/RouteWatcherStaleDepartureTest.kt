@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.session.admit.AdmitMessage
@@ -210,7 +211,7 @@ internal class ParkingPeersSeam(private val delegate: Seam) : Seam by delegate {
         gate.complete(Unit)
     }
 
-    override val peers: StateFlow<Set<PeerId>> = object : StateFlow<Set<PeerId>> {
+    override val peers: StateFlow<Roster> = object : StateFlow<Roster> {
         override val value: Set<PeerId> get() = view.value
         override val replayCache: List<Set<PeerId>> get() = view.replayCache
 

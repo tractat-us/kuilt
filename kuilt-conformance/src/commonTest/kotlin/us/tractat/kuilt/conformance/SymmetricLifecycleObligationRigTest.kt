@@ -613,7 +613,7 @@ class SymmetricLifecycleObligationRigTest {
      */
     private class SeamThatKeepsAdvertisingARemotePeerOnceTorn(private val delegate: Seam) : Seam by delegate {
         private val overridden = OverridablePeers(delegate.peers)
-        override val peers: StateFlow<Set<PeerId>> = overridden
+        override val peers: StateFlow<Roster> = overridden
         override suspend fun close(reason: CloseReason) {
             delegate.close(reason)
             overridden.overrideWith(delegate.peers.value + PHANTOM_REMOTE)
@@ -627,7 +627,7 @@ class SymmetricLifecycleObligationRigTest {
      */
     private class SeamWhoseRosterCollapsesTooFar(private val delegate: Seam) : Seam by delegate {
         private val overridden = OverridablePeers(delegate.peers)
-        override val peers: StateFlow<Set<PeerId>> = overridden
+        override val peers: StateFlow<Roster> = overridden
         override suspend fun close(reason: CloseReason) {
             delegate.close(reason)
             overridden.overrideWith(emptySet())

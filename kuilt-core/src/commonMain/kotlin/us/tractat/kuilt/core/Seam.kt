@@ -56,16 +56,12 @@ public interface Seam {
     public val selfId: PeerId
 
     /**
-     * Live set of peers currently connected. Includes [selfId].
+     * Who this seam can reach now: this peer and the others. A [Roster] always lists its own peer, and here that is [selfId].
      *
-     * **Initial value invariant:** The initial value of this `StateFlow` is `{ selfId }` —
-     * this peer is included from the moment a `Seam` is created, even before any remote
-     * peers connect. This makes `peers.value.size > 1` a reliable sentinel for "at least
-     * one remote peer is connected."
+     * The others are added when connections complete and removed when they drop. A new seam may have none yet, so wait for
+     * one with `peers.first { it.others.isNotEmpty() }`.
      *
-     * Every subsequent emission reflects the current connected peer set, always including
-     * this peer's own id. Remote peers are added when connections complete and removed
-     * when connections drop.
+     * From Swift a roster is a plain `Set`: read this peer's id from [selfId] there.
      *
      * ## Membership, not one-hop reachability
      *
@@ -109,7 +105,7 @@ public interface Seam {
      * from inside the `Torn` write itself, and a fabric that latches before collapsing fails it while the
      * TCK obligation stays green.
      */
-    public val peers: StateFlow<Set<PeerId>>
+    public val peers: StateFlow<Roster>
 
     /** The fabric's lifecycle as observed by this peer. */
     public val state: StateFlow<SeamState>
@@ -252,8 +248,8 @@ public interface Seam {
      * [broadcast] is already the loop-back surface for a consumer that wants its own frame back.
      *
      * The exception type is the substance of the rule, not a detail. [PeerNotConnected] means
-     * "absent from [peers]" — and [selfId] is **in** [peers], always, by that property's initial-value
-     * invariant. Reporting it would state something false about the roster, and a caller that
+     * "absent from [peers]" — and [selfId] is **in** [peers], always, as a [Roster] cannot lack it.
+     * Reporting it would state something false about the roster, and a caller that
      * (reasonably) reads it as "that peer has gone" would retry, reconnect, or drop the peer over what
      * is really a programming error in its own addressing. An `IllegalArgumentException` says the one
      * true thing: the *argument* was wrong.

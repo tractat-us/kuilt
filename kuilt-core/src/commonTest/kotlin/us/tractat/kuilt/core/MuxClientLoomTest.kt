@@ -427,7 +427,7 @@ class MuxClientLoomTest {
         val peersFlow: MutableStateFlow<Set<PeerId>> = MutableStateFlow(setOf(selfId))
         val stateFlow: MutableStateFlow<SeamState> = MutableStateFlow(SeamState.Woven)
         override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
-        override val peers: StateFlow<Set<PeerId>> get() = peersFlow
+        override val peers: StateFlow<Roster> get() = peersFlow
         override val state: StateFlow<SeamState> get() = stateFlow
         override val incoming: Flow<Swatch> = MutableSharedFlow()
         override suspend fun broadcast(payload: ByteArray) {}

@@ -12,6 +12,7 @@ import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
@@ -326,7 +327,7 @@ class SymmetricSelfDialObligationRigTest {
             registered = true
         }
 
-        override val peers: StateFlow<Set<PeerId>> get() = if (registered) withSelfLink else delegate.peers
+        override val peers: StateFlow<Roster> get() = if (registered) withSelfLink else delegate.peers
     }
 
     /** The backstop's defect: a self-dial re-drives the weave, so the session never settles. */

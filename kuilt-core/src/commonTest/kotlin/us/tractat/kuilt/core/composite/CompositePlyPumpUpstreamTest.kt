@@ -15,6 +15,7 @@ import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PlyId
 import us.tractat.kuilt.core.Rendezvous
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.TransportCapability
@@ -102,7 +103,7 @@ class CompositePlyPumpUpstreamTest {
      */
     private class FailingPeersSeam(val delegate: FakeSeam) : Seam by delegate {
         @OptIn(ExperimentalForInheritanceCoroutinesApi::class)
-        override val peers: StateFlow<Set<PeerId>> = object : StateFlow<Set<PeerId>> {
+        override val peers: StateFlow<Roster> = object : StateFlow<Roster> {
             override val value: Set<PeerId> get() = delegate.peers.value
             override val replayCache: List<Set<PeerId>> get() = listOf(value)
             override suspend fun collect(collector: FlowCollector<Set<PeerId>>): Nothing {

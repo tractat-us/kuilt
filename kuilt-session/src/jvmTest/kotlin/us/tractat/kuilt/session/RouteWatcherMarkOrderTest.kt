@@ -17,6 +17,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
@@ -139,7 +140,7 @@ class RouteWatcherMarkOrderTest {
             AdmitMessage.decode(payload)?.let { sent.trySend(peer to it) }
         }
 
-        override val peers: StateFlow<Set<PeerId>> = object : StateFlow<Set<PeerId>> {
+        override val peers: StateFlow<Roster> = object : StateFlow<Roster> {
             override val value: Set<PeerId>
                 get() {
                     val now = fake.peers.value
