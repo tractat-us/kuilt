@@ -74,7 +74,8 @@ state, and splits two builds all the same. Merge vectors have to read such a lis
 | Without `needs`? | It would hand the entry to its app as a move, and go on applying retries that the others skip. |
 | What does the dump say? | Nothing changes in it. `LogEntry` stays as it is, and what is in the `command` shows in no dump. So the content gets a golden vector. |
 | When may a leader write one? | Once every voter can read it. A leader hears only whether a voter is too old for the log *so far*. So the release that reads the entry also says in its answers how much it knows, in an optional field ([question 12](#where-the-rules-gave-no-clear-answer)). |
-| So? | **It passes, in two steps.** One release reads the entry and says so. The leader writes it once all voters have said so. |
+| And if a voter is too old all the same? | Say its app was put back to an older build. It can win, and is a caretaker. If it alone cannot reach a voter that can read the log, the others hear it and refuse that voter, so the group waits. The release that writes the entry ends that: a voter that can read the log stands by itself, once it has heard nobody but a caretaker, or nobody at all, for too long. It sends the `RequestVote` of a hand-over, which 0.8 answers (#4943). |
+| So? | **It passes, in two steps.** One release reads the entry and says so. The leader writes it once all voters have said so, and with that comes the rule of the row above. |
 
 Learners do not count for that, so a spectator with an old app can be left behind by such an entry. The leader makes no learner a voter that cannot read it. The price is an app
 that has to be updated, for an entry that nobody needs in a hurry. `closeSession` in a move of the app's own costs nothing of the kind.
