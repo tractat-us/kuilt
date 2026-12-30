@@ -390,48 +390,7 @@ break older builds, and all three are gone:
 
 ### What breaks in 0.8
 
-This is what the shared layer, the floor and the two changes to `Seam` that ship with them break, against v0.7.9. Everybody in a room updates together, this once. Some other parts of kuilt break as well, such as the JSON document
-and lists. They are not in this list.
-
-**On the wire:**
-
-| What | An older build |
-|---|---|
-| a room | is refused by name. The protocol goes from 17 to 38, and 38 is the oldest that 0.8 speaks. |
-| a link of a mesh, a hub, WebRTC, or WebSocket between two peers | is refused at the first frame |
-| a link of `:kuilt-nw` or `:kuilt-nw-sockets` | the same |
-| Nearby | the two do not find each other. The new one puts `.mesh` behind the app's service id, since an older one would list it under a garbled name. |
-| TCP between two peers | still links. Its Hello has a flag that the older one ignores. |
-| `Quilter`'s messages, Raft's, and what a cluster's servers relay | neither reads the other's. Raft's have new tags. Nothing checks a version between two servers, so **the servers of a cluster update together**. |
-
-**In stored data:** Raft's log has a new format. 0.8 reads the old one, and v0.7.9 does not read the new one.
-
-**In Kotlin,** if you:
-
-- **write a `Seam` or a `Loom` of your own:** `Seam.flush`, `Seam.capability`, `Seam.arrivedFrom` and `Loom.capability()` are required. `TransportCapability` has five new required fields. `Seam.peers` is a flow of `Roster`, as below.
-- **write a fabric:** `Connection.traits` and `Connection.abort` are required, and `maxFrameBytes` and the member `flush` are gone, since `traits` says both.
-  `PeerIdentityRegistry` and `PeerIdentityRejectedException` are gone.
-- **run a mesh:** `meshSeam` is gone. Use `peerMesh` or `hubMesh`. They take a `MeshLimits` in place of `drainBound` and `orderingHoldCapacity`, and `onEvent` in place of `onDisplacement`.
-  `Mesh.addLink` used to return nothing. It returns an `AddedLink`, which can say that the peer is kept out for now, and it throws if the link does not open.
-- **use Nearby:** `ChunkCodec` and `DecodedChunk` are gone. A `NearbyApi` of your own has to report `payloadLost`.
-- **use `Quilter`:** its constructor takes the state's serializer, and `QuiltMessage` has no type parameter.
-- **use Raft:** a `RaftStorage` of your own has to store `needs`, with each `LogEntry` and in `SnapshotMeta`. `RaftStorageConformanceSuite` checks it. A `RaftNode` of your own needs `needsUpdate` and
-  `groupWaitsForUpdate`.
-- **run the suites:** `SeamCapabilities` and `capabilityGaps()` are gone. `MeshConformanceSuite` asks for `deadLink()` and `stalledMember()`.
-
-**Rosters.** `Seam.peers`, `GossipSeam.peers`, `ElectionLobby.peers` and `FaultySeam.peers` are flows of `Roster`. Code
-that only reads one nearly always compiles as before, and a `Seam` of one's own changes the type there. **Everything
-has to be compiled anew.** On the JVM an old `Seam` still links. Then it fails with a `ClassCastException` when a roster
-is read, or, under a `MuxSeam`, shows up as a channel that is torn at once. Nobody has tried an old klib.
-
-**What your app sees differently,** though it compiles:
-
-- **Raft: `propose` fails at once with `LogNeedsUpdateException`** on a node that is too old for its own log, and `gameHost` throws it too. Ask the user for an update then.
-  [`session.md`](session.md#raft-a-leader-that-is-too-old-for-its-own-log) has the rest.
-- **Raft: a learner becomes a voter only once it has caught up.** `changeMembership` throws `VoterNotCaughtUpException` before that.
-- **A dial that the far end does not let in throws** `LinkNotOpenedException`. A mesh used to hand back a seam that ended at once.
-- **A host's `weave` over TCP throws after 10 s** if somebody connects and says nothing.
-- **A slow reader is kept, and one that has stopped is let go after 10 s,** on every link here.
+[Upgrading from 0.7 to 0.8](../upgrading-to-0.8.md) lists all that breaks against v0.7.9, in this layer and in the rest of kuilt. Everybody in a room updates together, this once.
 
 ## Future
 
