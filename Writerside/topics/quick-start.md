@@ -22,7 +22,7 @@ Three things to notice:
 ```
 { src="../../kuilt-core/src/commonSamples/kotlin/us/tractat/kuilt/core/LoomSamples.kt" include-symbol="sampleJoinPeerSet" }
 
-`peers` is a `StateFlow<Set<PeerId>>`. Both host and joiner see the same set.
+`peers` is a `StateFlow<Roster>`: a set with your own peer and the `others`. Both host and joiner see the same set.
 When a peer closes, it is removed from every other peer's `peers` set atomically.
 
 ## The interaction pattern (every fabric)

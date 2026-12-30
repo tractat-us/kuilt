@@ -38,6 +38,7 @@ import us.tractat.kuilt.core.PayloadTooLarge
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PeerNotConnected
 import us.tractat.kuilt.core.Rendezvous
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.SeamTorn
@@ -131,18 +132,13 @@ import kotlin.test.fail
  *
  * ## Continuous contract monitor
  *
- * [connectedPair] launches a background collector that asserts `selfId ∈ peers` on a live (not
- * [SeamState.Torn]) seam for the whole test — every obligation test is thereby also a monitor.
- * [peersReportsSelfIdAndAtLeastTwoAfterJoin] only samples the invariant once at the end of a join; the
- * monitor watches it across the whole test. **Honest limit:** `peers` is a [kotlinx.coroutines.flow.StateFlow],
- * so the collector observes the *latest* value at each resumption, not every intermediate write — a
- * **persistent** `selfId ∉ peers` on a live seam (the #1466 failure — a survivor's roster collapsing to
- * {theOtherPeer} while it stays Woven) is reliably caught, but a purely transient sub-scheduling drop that
- * is overwritten before the collector resumes may be missed. There is no stronger primitive against a
- * StateFlow; the monitor raises the floor from "sampled once" to "sampled continuously".
- * It checks the published roster, not the remote bindings: a fabric that always publishes
- * `registry.peers + selfId` satisfies it even if a defect binds self as a remote. See
- * [selfDialIsRejected] for the corresponding roster and state-observation limits.
+ * A [Roster] always lists its own peer. What a seam can still get wrong is whose roster it is: a wrapper with an id of its
+ * own can pass on the roster of the seam it wraps. So [connectedPair] collects `peers` beside each test, and fails
+ * if it sees the roster of another peer on a seam that is not over. [peersCollapseToSelfIdWhenTorn] asks the same of one that is.
+ *
+ * The collector sees only what is there when it gets to run. A wrong value that is overwritten at once may be missed, and a
+ * test can be over before it has looked: [closeIsIdempotent] does not catch the roster of another peer. And a roster
+ * says nothing about the links behind it: see [selfDialIsRejected].
  *
  * This suite is deliberately fixed at **two** Looms (ADR-001) and has no positive
  * N-peer/mesh obligation; roster convergence, sender-attributed broadcast, directed
@@ -522,15 +518,10 @@ public abstract class SeamConformanceSuite {
             val joinerDeferred = async { joinerLoom.weave(joinerRendezvous) }
             val host = hostDeferred.await()
             val joiner = joinerDeferred.await()
-            // Continuous contract monitor (#1490): a LIVE seam must include its own selfId in its roster
-            // for the whole test, not just the single snapshot `peersReportsSelfIdAndAtLeastTwoAfterJoin`
-            // checks. This is the #1466 upgrade — the self-connection bug shrank a survivor's roster to
-            // {theOtherPeer} while it stayed Woven. `peers` is a StateFlow, so the collector catches a
-            // *persistent* self-eviction on a live seam, not necessarily a transient sub-scheduling drop
-            // (see the class KDoc's "Continuous contract monitor" for the honest limit).
+            // Continuous contract monitor (#1490), see the class KDoc.
             val monitors = listOf(
-                launch { monitorSelfAlwaysInPeers(host) },
-                launch { monitorSelfAlwaysInPeers(joiner) },
+                launch { monitorRosterIsItsOwn(host) },
+                launch { monitorRosterIsItsOwn(joiner) },
             )
             try {
                 block(host, joiner)
@@ -573,28 +564,13 @@ public abstract class SeamConformanceSuite {
     }
 
     /**
-     * Assert `selfId ∈ peers` on a live (non-[SeamState.Torn]) [seam] for the whole test. Because `peers`
-     * is a [kotlinx.coroutines.flow.StateFlow], this observes the latest value at each resumption, not
-     * every write — a *persistent* live-seam self-eviction is reliably caught; a transient drop overwritten
-     * before the collector resumes may be missed (see the class KDoc).
-     *
-     * **Scoped to non-Torn, and that scope is now narrower than it looks.** A Torn seam has left the
-     * session, so this monitor says nothing about it — but [peersCollapseToSelfIdWhenTorn] does, and it
-     * requires the *stronger* thing: a torn seam's roster is exactly `{ selfId }`, so `selfId` is in it
-     * there too. What the scope actually buys is only that a fabric whose `peers` is a shared
-     * mesh-registry view may drop the departed member from **other** seams' rosters, and that the two
-     * obligations do not fight over the instant of the tear. (Until #1849 the reference `InMemoryLoom`
-     * dropped `selfId` from its own torn seam's roster and this scope was what tolerated it; it no
-     * longer does.)
+     * Assert that every roster it sees of [seam] is the seam's own. It passes over a seam that is over: there
+     * [peersCollapseToSelfIdWhenTorn] asks the same, with a message of its own.
      */
-    private suspend fun monitorSelfAlwaysInPeers(seam: Seam) {
+    private suspend fun monitorRosterIsItsOwn(seam: Seam) {
         seam.peers.collect { peers ->
             if (seam.state.value !is SeamState.Torn) {
-                assertTrue(
-                    seam.selfId in peers,
-                    "a live seam's peers must ALWAYS contain its own selfId (${seam.selfId.value}); " +
-                        "got ${peers.map { it.value }}",
-                )
+                assertEquals(seam.selfId, peers.self, "peers must be the roster of the seam's own selfId; got ${peers.map { it.value }}")
             }
         }
     }
@@ -792,9 +768,8 @@ public abstract class SeamConformanceSuite {
     // ── (4) peers reports selfId and ≥2 after a join — on BOTH ends ─────────
     //
     // `Seam.peers` is symmetric by contract: a `Seam` is "one peer's *symmetric* view of a session",
-    // there is no client/server split at this layer, and `peers`' own KDoc makes `size > 1` the
-    // reliable sentinel for "at least one remote peer is connected" without qualifying which end is
-    // asking. Until #2591 the `≥ 2` half was asserted on the **host only** — the joiner was checked
+    // and there is no client/server split at this layer, so either end can ask whether anybody else is
+    // there. Until #2591 the `≥ 2` half was asserted on the **host only** — the joiner was checked
     // for its own `selfId`, which a roster of exactly `{ selfId }` passes trivially. So a fabric whose
     // joiner never learns its counterparty *at all* was conformant.
     //
@@ -810,9 +785,7 @@ public abstract class SeamConformanceSuite {
     // real id asynchronously, so `joiner.selfId in host.peers` is simply false at the instant the pair
     // connects. `WebRTC`'s host was that fabric (until #2618 it advertised a locally-minted `peer-…` until
     // the ID exchange completed), measured under #2304 and recorded on `survivorStopsAdvertisingADepartedPeer`
-    // below. Given the `selfId ∈ peers` assertion alongside it, "advertises a non-self peer" is exactly
-    // as strong as `size >= 2` and says what it means; the id-level statement belongs to an obligation
-    // that can await reconciliation, not to this snapshot.
+    // below. The id-level statement belongs to an obligation that can await reconciliation, not to this snapshot.
     //
     // **Where the joiner arm can and cannot fail — read `joinerRosterOrigin()` before trusting a
     // green.** On a harness whose two ends share one in-process backend the joiner's roster is filled
@@ -829,18 +802,18 @@ public abstract class SeamConformanceSuite {
             // sequential run would cost a reader three quarters of the diagnosis: a fabric failing on
             // the host never reaches the joiner assertions that are the point of this obligation.
             assertAll(
-                { assertTrue(host.selfId in host.peers.value, "host peers must include its own selfId") },
-                { assertTrue(joiner.selfId in joiner.peers.value, "joiner peers must include its own selfId") },
+                { assertEquals(host.selfId, host.peers.value.self, "host peers must be the roster of its own selfId") },
+                { assertEquals(joiner.selfId, joiner.peers.value.self, "joiner peers must be the roster of its own selfId") },
                 {
                     assertTrue(
-                        (host.peers.value - host.selfId).isNotEmpty(),
+                        host.peers.value.others.isNotEmpty(),
                         "the HOST must advertise at least one remote peer after a join (peers ≥ 2); got " +
                             "${host.peers.value.map { it.value }}, selfId ${host.selfId.value}",
                     )
                 },
                 {
                     assertTrue(
-                        (joiner.peers.value - joiner.selfId).isNotEmpty(),
+                        joiner.peers.value.others.isNotEmpty(),
                         "the JOINER must advertise at least one remote peer after a join (peers ≥ 2) — " +
                             "Seam.peers is symmetric, so a joiner stuck at { selfId } has not joined " +
                             "anything it can name, however well the host sees it (#2591). It also never " +
@@ -1075,13 +1048,12 @@ public abstract class SeamConformanceSuite {
     // **The preconditions are asserted, not assumed.** A refusal is a *throw*, and a seam that is
     // not live throws for reasons of its own — a `Torn` seam throws `IllegalStateException` from the
     // state check, and a harness whose pair never wove could satisfy this assertion without the
-    // self-check existing at all. Pinning `Woven` and `selfId ∈ peers` first makes the rig prove it
-    // fired.
+    // self-check existing at all. Pinning `Woven` first makes the rig prove it fired.
 
     internal suspend fun runSendToSelfIsRefused(scope: TestScope): Unit =
         scope.connectedPair { host, joiner ->
             // Preconditions FIRST, and separately from the obligation: a green below means the
-            // refusal was reached on a live seam whose roster really does name `selfId`.
+            // refusal was reached on a live seam.
             assertIs<SeamState.Woven>(
                 host.state.first { it is SeamState.Woven },
                 "precondition: the host must be Woven — a Torn seam refuses every send with " +
@@ -1090,23 +1062,6 @@ public abstract class SeamConformanceSuite {
             assertIs<SeamState.Woven>(
                 joiner.state.first { it is SeamState.Woven },
                 "precondition: the joiner must be Woven, for the same reason as the host",
-            )
-            assertAll(
-                {
-                    assertTrue(
-                        host.selfId in host.peers.value,
-                        "precondition: selfId must be IN peers (Seam.peers' initial-value invariant) — " +
-                            "that is what makes this refusal distinct from PeerNotConnected; got " +
-                            "${host.peers.value.map { it.value }}",
-                    )
-                },
-                {
-                    assertTrue(
-                        joiner.selfId in joiner.peers.value,
-                        "precondition: the joiner's selfId must be IN peers too; got " +
-                            "${joiner.peers.value.map { it.value }}",
-                    )
-                },
             )
 
             // Captured rather than wrapped in `assertFailsWith`: [assertAll] takes plain (non-inline,
@@ -2181,9 +2136,8 @@ public abstract class SeamConformanceSuite {
     // actually reads, and it is exactly observable.
     //
     // The two ways a fabric deviates are asserted SEPARATELY, because they have different causes and
-    // different fixes: still advertising a remote peer (a frozen pre-tear roster) versus having dropped
-    // `selfId` (a shared session registry the closing seam removes itself from, or a collapse to
-    // `emptySet()`). A single set-equality assertion would report both as one opaque mismatch.
+    // different fixes: still advertising a remote peer (a frozen pre-tear roster) versus showing the roster of
+    // another peer. A single set-equality assertion would report both as one opaque mismatch.
     //
     // **Both ends are checked (#2601), and this row is what measured the SECOND half of #2372.**
     // `Seam.peers` is symmetric — that is the whole argument #2591 turned on — and the consumer this
@@ -2204,7 +2158,7 @@ public abstract class SeamConformanceSuite {
     // `joiner.peers.size >= 2` before the tear is satisfied by the fixture on any harness declaring
     // [JoinerRosterOrigin.FilledByConstruction], exactly as the joiner arm of
     // [peersReportsSelfIdAndAtLeastTwoAfterJoin] is. What no fixture supplies is the *collapse*: a
-    // seeded roster (`LinkSeam`'s `setOf(selfId, remoteId)` constructor literal) is precisely the
+    // seeded roster (`LinkSeam` starts with its far end in it) is precisely the
     // shape that cannot collapse unless the seam collapses it — so the obligation is strongest
     // exactly where its precondition is weakest.
     //
@@ -2262,24 +2216,19 @@ public abstract class SeamConformanceSuite {
                 {
                     assertEquals(
                         emptySet(),
-                        peers - host.selfId,
+                        peers.others,
                         "a Torn seam must advertise NO reachable remote peer — a torn fabric can reach " +
                             "nobody, and a decorator folding this seam (CompositeSeam) reads what is left " +
                             "here as still reachable until the member is detached",
                     )
                 },
                 {
-                    assertTrue(
-                        host.selfId in peers,
-                        "a Torn seam's collapsed roster is { selfId }, not empty: peers always includes " +
-                            "this peer's own id, so a seam that drops selfId on tear has collapsed too far " +
-                            "(got ${peers.map { it.value }})",
-                    )
+                    assertEquals(host.selfId, peers.self, "a Torn seam's roster is still the one of its own selfId")
                 },
                 {
                     assertEquals(
                         emptySet(),
-                        joinerPeers - joiner.selfId,
+                        joinerPeers.others,
                         "the JOINER must advertise NO reachable remote peer once Torn either (#2601) — a " +
                             "role-split fabric ships a different Seam on each end, and a joiner freezing " +
                             "its pre-tear roster leaves a CompositeSeam on the JOINING device folding a " +
@@ -2287,11 +2236,7 @@ public abstract class SeamConformanceSuite {
                     )
                 },
                 {
-                    assertTrue(
-                        joiner.selfId in joinerPeers,
-                        "the JOINER's collapsed roster is { selfId }, not empty, for the same reason the " +
-                            "host's is (#2601); got ${joinerPeers.map { it.value }}",
-                    )
+                    assertEquals(joiner.selfId, joinerPeers.self, "the JOINER's roster once Torn is still the one of its own selfId (#2601)")
                 },
             )
         }
@@ -2627,16 +2572,14 @@ public abstract class SeamConformanceSuite {
     // The #1466 class as a first-class obligation: a symmetric advertise+browse fabric dials its own
     // advertisement (real Bonjour/mDNS returns a device its own service), so a live seam sees a
     // connection whose remote resolves to `selfId`. The self-connection guard MUST drop it — registering
-    // self is exactly what wedged #1466: `selfId` lands in the registry, and when that self-link later
-    // fails the close-loop evicts *self*, collapsing the survivor's roster to {theOtherPeer} while it
-    // stays Woven (no Torn) — invisible to every consumer keying on `peers`/`host`/`Torn`.
+    // self is exactly what wedged #1466: `selfId` landed in the registry, and when that self-link later
+    // failed the close-loop evicted *self* from the roster. A [Roster] cannot show that any more, so a
+    // link to oneself is found by what it does.
     //
     // A rejected self-dial is probed two complementary ways, because a broken guard can manifest in
     // either of two shapes depending on the fabric:
-    //   (a) **roster self-eviction** — self is registered as a remote, then the self-link fails and its
-    //       close evicts *self* from `peers`, collapsing the survivor's roster to {theOtherPeer} while it
-    //       stays Woven. This is the literal #1466 signature. Caught by the `peers`-unchanged assertion
-    //       below (and independently by [connectedPair]'s continuous monitor).
+    //   (a) **a roster that changes** — the self-link is registered under another name, or its end evicts
+    //       a real peer. Caught by the `peers`-unchanged assertion below.
     //   (b) **live self-loopback** — self is registered AND its link stays live, so the host's own
     //       broadcast is delivered back to it stamped `sender == selfId` (a healthy seam never loops a
     //       peer's own broadcast to itself). Caught by the broadcast-echo assertion below.
@@ -2645,8 +2588,7 @@ public abstract class SeamConformanceSuite {
     // frames are the greeting, consumed as identity and never surfaced to `incoming` — so we
     // broadcast to force a live self-loopback (shape b) to reveal itself. (For the reference `NwSeam`
     // fake a self-dial's two connection ends share one radio link and tear each other, so a broken guard
-    // there surfaces as shape (a), the roster eviction; a fabric whose self-link is a durable loopback
-    // surfaces as shape (b).) The state assertions backstop both by sampling Woven at the end;
+    // there may show nothing at all; a fabric whose self-link is a durable loopback surfaces as shape (b).) The state assertions backstop both by sampling Woven at the end;
     // they cannot rule out an earlier transition that has already returned to Woven.
     //
     // Gated on a HARNESS hook: only a harness that can make a live seam see
@@ -2679,11 +2621,9 @@ public abstract class SeamConformanceSuite {
      * Probe a connected pair for roster changes, broadcast echoes attributed to self, and a final
      * state other than [SeamState.Woven] after [injectSelfDial].
      *
-     * **Roster-union blindness, at either end (#2538).** If a fabric publishes
-     * `registry.peers + selfId` (as `MCSessionLink` does), adding or removing a binding for self alone
-     * leaves that set unchanged. The roster-equality arm cannot distinguish a rejected self-dial
-     * from an incorrectly bound self-peer. [monitorSelfAlwaysInPeers] is blind to that binding too:
-     * the union always includes self. The echo probe can detect a live self-link only if it carries
+     * **Roster blindness, at either end (#2538).** Adding or removing a binding for self alone leaves a
+     * [Roster] unchanged. The roster-equality arm cannot distinguish a rejected self-dial
+     * from an incorrectly bound self-peer. The echo probe can detect a live self-link only if it carries
      * the broadcast back to `incoming`; it does not prove that the registry refused the binding.
      *
      * **No pre-Woven observation.** [connectedPair] supplies seams after hosting and joining, so

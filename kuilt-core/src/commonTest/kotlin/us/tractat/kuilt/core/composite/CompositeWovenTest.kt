@@ -17,6 +17,7 @@ import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PlyId
 import us.tractat.kuilt.core.Rendezvous
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.TransportCapability
@@ -168,8 +169,8 @@ class CompositeWovenTest {
 
     /** Each change of `peers` takes a second to reach whoever collects it. */
     private class SlowRoster(ply: Seam) : Seam by ply {
-        override val peers: StateFlow<Set<PeerId>> = object : StateFlow<Set<PeerId>> by ply.peers {
-            override suspend fun collect(collector: FlowCollector<Set<PeerId>>): Nothing = ply.peers.collect {
+        override val peers: StateFlow<Roster> = object : StateFlow<Roster> by ply.peers {
+            override suspend fun collect(collector: FlowCollector<Roster>): Nothing = ply.peers.collect {
                 delay(1.seconds)
                 collector.emit(it)
             }

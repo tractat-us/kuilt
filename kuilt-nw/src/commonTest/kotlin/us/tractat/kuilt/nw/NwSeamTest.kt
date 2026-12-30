@@ -198,12 +198,14 @@ class NwSeamTest {
         pumpUntilStable { radio.liveLinkCount }
         far.seam.close()
         pumpUntil { here.seam.peers.value.size == 1 }
-        val after = here.seam.peers.value to here.seam.state.value
+        val alone = here.seam.peers.value
+        val state = here.seam.state.value
         backgroundScope.launch { here.seam.incoming.collect { here.received += it } }
         pumpUntil { here.received.size == MORE_THAN_AN_INBOX }
         assertAll(
             { assertTrue(met, "rig: they met") },
-            { assertEquals(setOf(here.peerId) to SeamState.Weaving, after) },
+            { assertEquals(setOf(here.peerId), alone) },
+            { assertEquals(SeamState.Weaving, state) },
             { assertEquals(List(MORE_THAN_AN_INBOX) { it.toByte() }, here.received.map { it.byteAt(0) }, "and the app gets them all") },
         )
     }

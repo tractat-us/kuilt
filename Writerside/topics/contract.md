@@ -105,7 +105,7 @@ every peer holds the same interface.
 ```kotlin
 interface Seam {
     val selfId: PeerId
-    val peers: StateFlow<Set<PeerId>>       // includes selfId
+    val peers: StateFlow<Roster>            // this peer and the others
     val incoming: Flow<Swatch>              // single-collection
     suspend fun broadcast(payload: ByteArray)
     suspend fun sendTo(peer: PeerId, payload: ByteArray)
@@ -158,7 +158,8 @@ When a peer closes, it is removed from every other peer's `peers` set atomically
 
 ## `peers` tracks membership
 
-`peers: StateFlow<Set<PeerId>>` always includes `selfId`. When peers join and leave, the flow emits the updated set on every `Seam` in the session:
+`peers: StateFlow<Roster>` says who the seam can reach. A `Roster` is a `Set<PeerId>` that always has this peer in it, and
+`peers.value.others` is everybody else. When peers join and leave, the flow emits the updated set on every `Seam` in the session:
 
 ```kotlin
 ```

@@ -20,8 +20,7 @@ import kotlin.test.assertTrue
  * - **[FakeSeam.removePeer] applied to `selfId`.** `FakeSeam(selfId = a, initialPeers = setOf(a, b))`
  *   followed by an unchecked `removePeer(a)` left `peers == { b }` with [SeamState.Woven] still latched. The
  *   inversion #2536 exists to prevent fires exactly as it describes: one live remote, and
- *   `peers.value.size > 1` — the contract's documented sentinel for "at least one remote is
- *   connected" — reads `false`, so the seam reads *alone*.
+ *   `peers.value.size > 1` reads `false`, so the seam reads *alone*.
  * - **The caller's own `Set` instance, mutated afterwards.** `_peers` was constructed *around*
  *   `initialPeers` rather than around a copy of it, so a caller holding a [MutableSet] reference
  *   could drop `selfId` a line after the `require` passed, with no [FakeSeam] method called at all.
@@ -78,7 +77,7 @@ class FakeSeamRosterHoleAfterConstructionTest {
             {
                 assertTrue(
                     seam.peers.value.size > 1,
-                    "the sentinel this guard protects: one live remote plus self is size 2. Applying " +
+                    "what this guard protects: one live remote plus self is size 2. Applying " +
                         "the removal would make it 1 and the seam would read as alone",
                 )
             },

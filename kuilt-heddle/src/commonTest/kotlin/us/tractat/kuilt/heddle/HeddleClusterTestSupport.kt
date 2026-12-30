@@ -18,6 +18,7 @@ import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
@@ -455,7 +456,7 @@ internal class GatedSeam(private val delegate: Seam) : Seam {
     val connected = MutableStateFlow(true)
     override val capability: StateFlow<TransportCapability> get() = delegate.capability
     override val selfId: PeerId get() = delegate.selfId
-    override val peers: StateFlow<Set<PeerId>> get() = delegate.peers
+    override val peers: StateFlow<Roster> get() = delegate.peers
     override val state: StateFlow<SeamState> get() = delegate.state
     override val incoming: Flow<Swatch> get() = delegate.incoming.filter { connected.value }
     override suspend fun broadcast(payload: ByteArray) {
@@ -474,7 +475,7 @@ internal class GatedSeam(private val delegate: Seam) : Seam {
 internal class DuplicatingSeam(private val delegate: Seam) : Seam {
     override val capability: StateFlow<TransportCapability> get() = delegate.capability
     override val selfId: PeerId get() = delegate.selfId
-    override val peers: StateFlow<Set<PeerId>> get() = delegate.peers
+    override val peers: StateFlow<Roster> get() = delegate.peers
     override val state: StateFlow<SeamState> get() = delegate.state
     override val incoming: Flow<Swatch>
         get() = delegate.incoming.transform {
