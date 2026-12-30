@@ -71,16 +71,25 @@ Tigris builds require credentials. Pin to an explicit `0.x.y` version (don't use
 
 ## Cutting a Central release
 
+**Releases to Maven Central are off until the maintainer asks for one by version.** The `maven-central` job refuses every version but the one that the repository variable
+`MAVEN_CENTRAL_RELEASE` names, and the variable is not set. A green build, a finished milestone or a passed release check is no such request. An agent neither sets the variable nor
+pushes a `v*` tag without it.
+
 1. Ensure the four repo secrets are present (`MAVEN_CENTRAL_USERNAME`, `MAVEN_CENTRAL_PASSWORD`, `SIGNING_KEY`, `SIGNING_PASSWORD`). See issue [#302](https://github.com/tractat-us/kuilt/issues/302) and [#300](https://github.com/tractat-us/kuilt/issues/300) for setup steps.
-2. Push a version tag:
+2. When the maintainer has asked for this version, let it through:
+   ```bash
+   gh variable set MAVEN_CENTRAL_RELEASE --body 0.5.0
+   ```
+3. Push a version tag:
    ```bash
    git tag v0.5.0
    git push origin v0.5.0
    ```
    The `maven-central` workflow job fires, signs the artifacts, and uploads a **pending** deployment to the [Central Portal](https://central.sonatype.com).
-3. Log in to the Portal and release the pending deployment.
+4. Log in to the Portal and release the pending deployment.
+5. Switch releases off again: `gh variable delete MAVEN_CENTRAL_RELEASE`.
 
-Alternatively, trigger the `publish` workflow manually with `release_to_central = true` and an explicit `version` field — useful for release candidates or re-releases without a tag.
+Alternatively, trigger the `publish` workflow manually with `release_to_central = true` and an explicit `version` field — useful for release candidates or re-releases without a tag. The variable has to name that version too.
 
 `automaticRelease = false` is enforced in the publish convention, so uploads always land as *pending* — there is no path that releases to Central automatically.
 
