@@ -268,6 +268,10 @@ the loom say `None` for `REPLACEABLE`. The rank decides
 where links share a mesh: `hostedMesh`, `hostedOverlay`, and a mesh that an app makes itself. A client gets back in at its first dial at either, but for the
 two cases above, where the next dial does it.
 
+**A roster cannot lack its own peer.** `Seam.peers` is a flow of `Roster` (#4277), which is this peer and the `others`. No
+fabric adds its own id any more, and a wrapper with another id than the seam under it makes a new `Roster` of the
+`others`. The suites check that `peers.value.self` is `selfId`.
+
 **One roster latch, `RosterGate`.** A seam that has ended must not name a peer again, though a transport's callback comes in
 late (#2654). The roster and the end are one value, so a late change is refused, and whoever sees `Torn` finds the
 roster empty. Its setting, `EmptyRoster`, is what an empty roster means:
@@ -449,9 +453,7 @@ The floor also covers the frames that `Quilter` and Raft send through a room, as
 | 9b | `Quilter` across versions is built. Raft is not yet. | `QuiltMessage` |
 | 10 | What is left of the old paths, `extending-fabrics.md`, `usage.md`, the `kuilt-primitives` skill. Then the release that sets the floor. | none |
 
-Steps 7, 8 and 9 do not wait for the mesh, so nw waits only for steps 1 to 3. `RosterGate` will hold #4277's
-roster type inside. `Seam.peers` itself changes after step 6, so nw does not wait for that, and no class that is
-about to go has to change first. #3048 can land at any time before step 10. Each move deletes the old
+Steps 7, 8 and 9 do not wait for the mesh, so nw waits only for steps 1 to 3. #3048 can land at any time before step 10. Each move deletes the old
 class and its guard exemptions in the same PR.
 
 **#4546 is the first feature.** Its rule, numbers, model and test lists in `link-stall.md` stand, and `LinkPace`,
@@ -473,7 +475,8 @@ new link carries data. `NwLoom` keeps the dialling, the redials with their jitte
 | #4546, #4565, #4543 | `PACED`, step 8 and a case of `REPLACEABLE`, all built |
 | #4526 | Done by `PACED` on every greeted link, so on WebRTC and Nearby. Open for `identified`. |
 | #2439, #2642, #2654 | Steps 1 and 3 |
-| #4277, a roster that cannot lack its own id; #3048, a type for "this seam is torn" | Not needed here, but both break `Seam`. They ship in the same release, as ruled. |
+| #4277, a roster that cannot lack its own id | Built: `Roster`, in part 3 |
+| #3048, a type for "this seam is torn" | Not needed here, but it breaks `Seam`, as #4277 does. They ship in the same release, as ruled. |
 | #4481 | The first feature after the floor |
 | #4513, the rest of #1803, `trySendTo` | Separate. None needs a break that this one makes. |
 

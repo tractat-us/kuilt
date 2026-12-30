@@ -128,7 +128,7 @@ public interface ElectionLobby {
     public val selfId: PeerId
 
     /**
-     * Live set of connected peers (includes [selfId]). Join / leave / two-group-merge are all just
+     * Who is here: this peer and the others. Join / leave / two-group-merge are all just
      * set changes. Sourced from [us.tractat.kuilt.core.Seam.peers] — never a discovery roster such
      * as `NwLoom.visiblePeers`, which accumulates and never removes.
      */

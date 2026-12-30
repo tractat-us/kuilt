@@ -767,9 +767,8 @@ public abstract class SeamConformanceSuite {
     // ── (4) peers reports selfId and ≥2 after a join — on BOTH ends ─────────
     //
     // `Seam.peers` is symmetric by contract: a `Seam` is "one peer's *symmetric* view of a session",
-    // there is no client/server split at this layer, and `peers`' own KDoc makes `size > 1` the
-    // reliable sentinel for "at least one remote peer is connected" without qualifying which end is
-    // asking. Until #2591 the `≥ 2` half was asserted on the **host only** — the joiner was checked
+    // and there is no client/server split at this layer, so either end can ask whether anybody else is
+    // there. Until #2591 the `≥ 2` half was asserted on the **host only** — the joiner was checked
     // for its own `selfId`, which a roster of exactly `{ selfId }` passes trivially. So a fabric whose
     // joiner never learns its counterparty *at all* was conformant.
     //

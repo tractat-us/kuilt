@@ -111,7 +111,6 @@ internal class SeamElectionLobby(
 
     override val selfId: PeerId = seam.selfId
 
-    // Seam.peers already includes selfId (documented invariant) — no ∪ {self} needed.
     override val peers: StateFlow<Roster> = seam.peers
 
     // Lobby-scoped history, not per-call: recorded from lobby construction, which is strictly before
