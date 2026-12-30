@@ -5260,6 +5260,8 @@ internal class SeamRoom(
     private fun AnsweredHello?.unusableNow(sender: PeerId): String? = when {
         this == null -> "no challenge from it was answered, or one for a later Hello has been"
         hostPeerId != null && hostPeerId != sender -> "it is not this room's host"
+        // Not only a later Hello: a reconnect that begins forgets the Hello, and [judge] hears nothing of that. So this
+        // line alone keeps out a `Welcome` that was being checked when the link tore.
         latestHelloNonce?.let(::answers) != true -> "its challenge answered an earlier Hello"
         isClosed -> "a Welcome already admitted that Hello"
         else -> null

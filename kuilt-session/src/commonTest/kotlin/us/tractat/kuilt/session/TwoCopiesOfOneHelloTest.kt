@@ -5,6 +5,7 @@
 
 package us.tractat.kuilt.session
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -22,6 +23,8 @@ import us.tractat.kuilt.identity.DeviceKey
 import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.identity.RevocationList
+import us.tractat.kuilt.identity.test.FakeKeyOperation
+import us.tractat.kuilt.identity.test.FakeKeyScheme
 import us.tractat.kuilt.identity.test.fakeDeviceKey
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.identity.test.fakePersonaCache
@@ -38,6 +41,7 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -115,11 +119,11 @@ class TwoCopiesOfOneHelloTest {
 
     private fun Challenge.framed(): ByteArray = AdmitMessage.encode(AdmitMessage.Challenge(wire))
 
-    private suspend fun TestScope.carried(): Carried {
+    private suspend fun TestScope.carried(joinerKeys: DeviceKeyStore = fakeKeyStore(1)): Carried {
         val hostSeam = FakeSeam(hostId, initialPeers = setOf(hostId, bob))
         val joinerSeam = FakeSeam(bob, initialPeers = setOf(hostId, bob))
         val host = hosting(hostSeam, fakeKeyStore(HOST_DEVICE))
-        val joiner = joining(joinerSeam)
+        val joiner = joining(joinerSeam, joinerKeys)
         runCurrent()
         return Carried(this, hostSeam, joinerSeam, host, joiner)
     }
@@ -136,13 +140,13 @@ class TwoCopiesOfOneHelloTest {
         admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()),
     ).also { it.start() }
 
-    private suspend fun TestScope.joining(seam: Seam): SeamRoom = SeamRoom(
+    private suspend fun TestScope.joining(seam: Seam, keys: DeviceKeyStore = fakeKeyStore(1)): SeamRoom = SeamRoom(
         seam = seam,
         role = SessionRole.Joiner,
         memberName = "Bob",
         scope = backgroundScope,
         clock = virtualClock(),
-        device = RoomDevice.of(fakeKeyStore(1), actAs = ActAs.Device),
+        device = RoomDevice.of(keys, actAs = ActAs.Device),
         heartbeatConfig = KEY_SEAT_HEARTBEAT,
     ).also { it.start() }
 
@@ -207,6 +211,32 @@ class TwoCopiesOfOneHelloTest {
             { assertEquals(listOf("first"), c.joiner.roster.value.map { it.identity.displayName }, "the first Welcome admits, and no other counts") },
             { assertEquals(emptyList(), answersToLater, "no challenge for that Hello is answered any more") },
             { assertEquals(listOf("Joined(host)"), c.joinerEvents(), "it joined once") },
+        )
+    }
+
+    /**
+     * The link tears while the joiner checks the host's `Welcome`, and the reconnect forgets the Hello that it
+     * answers. So the `Welcome` admits nobody when the check is done: it came over a link that has gone.
+     */
+    @Test
+    fun aWelcomeStillBeingCheckedWhenTheLinkTearsAdmitsNobody() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val checking = CompletableDeferred<Unit>()
+        val checked = CompletableDeferred<Unit>()
+        val slowCheck = FakeKeyScheme(Random(1)) { op ->
+            if (op is FakeKeyOperation.Verify && "kuilt/welcome" in op.message.decodeToString()) {
+                checking.complete(Unit)
+                checked.await()
+            }
+        }
+        val c = carried(fakeKeyStore(1, slowCheck))
+        c.toJoiner(c.toHost(c.toJoiner(c.toHost(c.hello).single()).single()).single())
+        assertTrue(checking.isCompleted, "rig: the Welcome is being checked")
+        c.joinerSeam.tear()
+        checked.complete(Unit)
+        runCurrent()
+        assertAll(
+            { assertEquals(listOf("HostLost"), c.joinerEvents().map { it.substringBefore('(') }, "it loses the host, and never joined") },
+            { assertEquals(emptyList(), c.joinerHolds(), "nobody is in its room") },
         )
     }
 
