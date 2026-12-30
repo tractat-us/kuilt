@@ -32,6 +32,7 @@ CONSTANTS
     MaxNotices,      \* pauses and unpauses of one admission, before it leaves
     MaxRuns,         \* 1 leaves the host restart out
     MaxHellos,       \* the watcher's Hellos
+    Copies,          \* how often the host may answer one Hello: 2 when it reads a second copy of it
     MaxHeld,         \* statements held for a Welcome
     SignNotices,     \* the host signs Farewell, Paused and Unpaused
     NumberSeats,     \* entries and notices name the admission they are about
@@ -45,7 +46,7 @@ VARIABLES
     run, ctr,        \* the host's run, and how many it has admitted in it
     seats,           \* every admission ever: [r, no, p, n, k]
     said,            \* every entry, notice and Welcome the host ever made
-    answered,        \* the last Hello the host answered
+    answered,        \* the host's answers so far, Copies for each Hello up to the one it last answered
     member,          \* the host holds the watcher, so it enqueues to its lane
     lane, burst,     \* "fifo" only
     w,               \* what the watcher keeps
@@ -212,9 +213,10 @@ Restart ==
     /\ w' = [w EXCEPT !.down = @ \/ w.hello > 0]
     /\ UNCHANGED <<said, answered, hist>>
 
-\* Made in one critical section: the list, the count, and the seats the burst will name.
+\* Made in one critical section: the list, the count, and the seats the burst will name. A second answer to
+\* one Hello is a Welcome and a burst of its own (#4917). The watcher takes the first Welcome that comes.
 Answer ==
-    /\ answered < w.hello
+    /\ answered < Copies * w.hello
     /\ LET now == {s \in seats : Live(s)}
            v == [t |-> "welcome", h |-> w.hello, r |-> run, asof |-> ctr,
                  live |-> {[no |-> s.no, n |-> s.n] : s \in now}, gone |-> IdsGone]
@@ -224,7 +226,7 @@ Answer ==
            /\ burst' = IF Net = "fifo"
                        THEN burst \o <<v>> \o [i \in DOMAIN order |-> [t |-> "todo", r |-> run, no |-> order[i]]]
                        ELSE burst
-    /\ answered' = w.hello /\ member' = TRUE
+    /\ answered' = Max(answered, Copies * (w.hello - 1)) + 1 /\ member' = TRUE
     /\ UNCHANGED <<run, ctr, seats, lane, w, hist>>
 
 ---------------------------------------------------------------------------

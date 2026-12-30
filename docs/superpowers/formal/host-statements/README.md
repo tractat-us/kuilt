@@ -17,6 +17,9 @@ The design is [`host-statements.md`](../../../architecture/host-statements.md).
   or never. In the `fifo` scopes the host behaves as built, with one lane per member and a burst that
   interleaves with it, and a link that drops loses what it carried. The first shows the rules are safe.
   The second shows they refuse nothing an honest host says.
+- **A Hello that the host reads twice,** in the `…Copies` scopes: the host may answer each Hello twice, with a
+  `Welcome` and a burst each time (#4917). The watcher takes the first `Welcome` that comes and refuses the
+  other, in every scope.
 - **The attacker cannot sign.** It forges only where a variant leaves the notices unsigned.
 
 | Property | Says |
