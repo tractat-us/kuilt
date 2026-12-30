@@ -70,7 +70,7 @@ internal class TokenGatedSeam(
     // Verifier-only: peers we have challenged and are awaiting a proof from → the nonce we sent.
     private val pendingNonces = mutableMapOf<PeerId, ByteString>()
 
-    // Verifier-only: peers that have proven the code. Always includes selfId (peers invariant).
+    // Verifier-only: peers that have proven the code.
     private val verified = MutableStateFlow(Roster(inner.selfId))
 
     // Prover-only: the peer we bound to on the first challenge we answered. We answer only
