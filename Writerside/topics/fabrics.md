@@ -97,63 +97,116 @@ see `Loom`/`Seam`.
 
 ## Writing your own fabric
 
-When your transport is not packaged yet, implement `Loom` (and a private `Seam`) and prove it behaves like every other kuilt fabric by subclassing `SeamConformanceSuite`.
+Your devices already have a way to talk that kuilt does not ship: an RPC library, a serial cable, a radio. You write two small classes, and
+a test that runs kuilt's contract over them. The session on top, a `Seam`, you do not write: `greeted()` makes it.
 
-**Why this matters:** conformance tests keep your custom fabric from surprising
-the layers above it.
+**A `Connection` is one link.** It sends and receives whole messages, and says what the link can do. A "no" carries its reason:
 
+<!-- verbatim from kuilt-conformance/src/commonTest/kotlin/us/tractat/kuilt/conformance/rpc/RpcFabric.kt#RpcConnection -->
 ```kotlin
-class MyFabricLoom : Loom {
-    override suspend fun weave(rendezvous: Rendezvous): Seam = when (rendezvous) {
-        is Rendezvous.New -> TODO("host")
-        is Rendezvous.Existing -> TODO("join")
+class RpcConnection(private val session: RpcSession) : Connection {
+    override val traits = LinkTraits(
+        sends = FrameLimit.AtMost(session.maxMessageBytes),
+        receives = FrameLimit.AtMost(session.maxMessageBytes),
+        encrypted = Claim.No("the RPC runs in the clear"),
+        flush = Flush.No("the RPC library does not say when a message has left"),
+        path = Path.No("the RPC library does not watch the network"),
+        native = emptySet(), // it brings no feature that kuilt would otherwise add
+    )
+
+    override val incoming: Flow<ByteArray> = session.messages
+
+    override suspend fun send(frame: ByteArray) {
+        try {
+            session.send(frame)
+        } catch (e: CancellationException) {
+            currentCoroutineContext().ensureActive() // the caller's own cancellation goes on
+            throw IllegalStateException("the RPC session is over", e)
+        }
     }
 
-    // Report what your fabric is and whether it can run right now. This one
-    // method is the source of truth — `availability()` is derived from it, so
-    // you never override `availability()` directly.
-    override fun capability(): TransportCapability =
-        TransportCapability(
-            roles = setOf(TransportRole.Data),   // what your transport does
-            availability =
-                if (myCapabilityPresent()) FabricAvailability.Available
-                else FabricAvailability.Unavailable("my radio is off"),
-            // What every session of yours promises. A no carries its reason.
-            encrypted = Claim.No("my radio sends in the clear"),
-            confirmsFlush = Claim.No("my radio does not say when its queue is empty"),
-            watchesPath = Claim.No("nothing here watches the radio once a session is up"),
-            reach = Reach.DIRECT,
-            features = LinkFeatures.none("my fabric opens its own links"),
-        )
-}
+    override suspend fun close() = session.close()
 
-// In commonTest — this is your contract test. Green means you conform.
-class MyFabricConformanceTest : SeamConformanceSuite() {
-    override fun newLoomPair(): Pair<Loom, Loom> {
-        val loom = MyFabricLoom()
-        return loom to loom   // same instance for in-process radio fabrics
-        // role-split fabrics: return hostLoom to joinerLoom (distinct instances wired together)
+    override suspend fun abort() = session.cancel() // and not close(), which leaves a waiting send where it is
+}
+```
+
+**A `Loom` hosts and joins.** It gets a link, and hands it to `greeted()`:
+
+<!-- verbatim from kuilt-conformance/src/commonTest/kotlin/us/tractat/kuilt/conformance/rpc/RpcFabric.kt#RpcLoom -->
+```kotlin
+class RpcLoom(
+    private val selfId: PeerId,
+    private val dispatcher: CoroutineDispatcher,
+    private val server: RpcServer? = null,
+    private val settings: LinkSettings = LinkSettings(),
+) : Loom {
+    override fun capability() = TransportCapability(
+        roles = ROLES,
+        availability = FabricAvailability.Unknown("nobody has checked for a network"),
+        encrypted = Claim.No("the RPC runs in the clear"),
+        confirmsFlush = Claim.No("only a far end that reports what it has read can tell"),
+        watchesPath = Claim.No("the RPC library does not watch the network"),
+        reach = Reach.DIRECT,
+        features = LinkFeatures.of { feature ->
+            when (feature) {
+                Paced -> FeatureSupport.Shared // `greeted` offers it on every link
+                Replaceable -> FeatureSupport.None("a session of two has one link")
+            }
+        },
+    )
+
+    override suspend fun weave(rendezvous: Rendezvous): Seam {
+        val session = when (rendezvous) {
+            is Rendezvous.New -> requireNotNull(server) { "this loom has no server to host on" }.accept()
+            is Rendezvous.Existing -> (rendezvous.tag as RpcAddress).server.connect()
+        }
+        return greeted(RpcConnection(session), rendezvous.selfId ?: selfId, dispatcher, ROLES, settings = settings)
+    }
+
+    private companion object {
+        val ROLES = setOf(TransportRole.Data)
     }
 }
 ```
 
-`newLoomPair()` returns `(hostLoom, joinerLoom)`. In-process radio fabrics
-return the same instance twice (shared mesh). Role-split fabrics (WebSocket,
-mDNS, WebRTC) return distinct host and joiner instances wired together. The
-suite runs `host()` and `join()` concurrently, which matters for WebSocket-style
-fabrics where `host()` suspends until a client connects.
+**The test makes a pair of looms, and `SeamConformanceSuite` does the rest:** who is listed, order, slow readers, message sizes, what a close does. Green means that rooms, shared data and
+games will run on it.
 
-The suite tests:
-- `weave(Rendezvous.New(...))` returns a `Seam` with a non-empty `selfId`.
-- `broadcast` and `sendTo` deliver frames and stamp `sender`.
-- `peers` tracks membership.
-- `incoming` is single-collection and ordered.
-- `close()` is idempotent.
+<!-- verbatim from kuilt-conformance/src/commonTest/kotlin/us/tractat/kuilt/conformance/rpc/RpcFabricConformanceTest.kt#RpcFabricConformance -->
+```kotlin
+abstract class RpcFabricConformance(private val host: LinkSettings, private val joiner: LinkSettings) : SeamConformanceSuite() {
+    private val server = RpcServer("office")
 
-The suite does not test whether `Loom.availability()` verdicts are justified.
-Check those in your fabric-specific tests.
+    override fun newLoomPair(): Pair<Loom, Loom> = error("this harness needs the test's clock")
 
-Keep real-network smoke tests in a separate test that is opt-in (e.g. `-Pmy.fabric.integration.tests=true`) so the conformance suite stays fast and deterministic.
+    override fun newLoomPair(testScope: TestScope): Pair<Loom, Loom> {
+        val dispatcher = StandardTestDispatcher(testScope.testScheduler)
+        return RpcLoom(PeerId("host"), dispatcher, server, host).saying(host) to
+            RpcLoom(PeerId("joiner"), dispatcher, settings = joiner).saying(joiner)
+    }
+
+    override fun joinTag(): Tag = RpcAddress(server)
+
+    override fun joinerRosterOrigin(): JoinerRosterOrigin =
+        JoinerRosterOrigin.TheJoinPath("the greeting: the joiner reads the host's id off the wire before its seam is made")
+
+    override fun flushFixture(): FlushFixture =
+        if (host === PACED && joiner === PACED) {
+            FlushFixture.CannotHold("the RPC library has no hook that would stop a send halfway")
+        } else {
+            FlushFixture.Unsupported(CapabilityGaps.FLUSH)
+        }
+
+    override fun payloadBudgetGap(): String? = null
+}
+```
+
+Most fabrics have a loom for each end, as here. A radio that lives in one process returns the same loom twice.
+
+The suite does not check that `availability()` is right. Test that yourself, and keep a test over the real network apart from this one, so that this one stays fast.
+
+The guide in the repository, `docs/extending-fabrics.md`, goes through it step by step. It also has byte streams, sockets, and sessions of more than two.
 
 ## `Tag` and custom discovery
 

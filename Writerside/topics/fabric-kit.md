@@ -11,7 +11,7 @@ fabrics](fabrics.md)): a small set of `kuilt-core` primitives that assemble a
 Three pieces, two of them topology builders:
 
 - **`Connection`** — the SPI one duplex link implements.
-- **`identified()`** — one `Connection` → a 2-peer `Seam`.
+- **`greeted()`** — one `Connection` → a 2-peer `Seam`.
 - **`peerMesh()`** — N `Connection`s → one fully-connected N-peer `Seam`.
 
 See [Composing a Seam](composing-a-seam.md) for how these sit alongside
@@ -50,24 +50,32 @@ then hands that to `greeted` for in-band identity negotiation, yielding a
 2-peer `Seam`. The pattern — obtain a socket, call `framed()`, call `greeted` —
 is everything a stream transport needs to become a kuilt fabric.
 
-## `identified()` — a 2-peer link
+## `greeted()` — a 2-peer link
 
-When you already know **both** identities on a single link, `identified()`
-presents it as a 2-peer `Seam`. There is no handshake and no discovery — you
-supply `selfId` and `remoteId` directly. The result is `Woven` at construction,
-`broadcast` is the same as `sendTo(remoteId)`, and it goes `Torn` on the connection's
-EOF/error or on `close()`. When the connection ends by itself, the seam closes it
-for you at once. Frames still waiting to go out are dropped. A clean end tears with `CloseReason.RemoteRequested`, and a read error
-tears with `CloseReason.Error`:
+`greeted()` makes a 2-peer `Seam` of one link. The two ends first say who they are, so you name only yourself:
 
 ```kotlin
-val seam: Seam = identified(connection, selfId = me, remoteId = peer, dispatcher)
+val seam: Seam = greeted(connection, selfId = me, dispatcher, roles = setOf(TransportRole.Data))
 ```
+
+It returns once both ends are in, or it throws and has cut the link. If you know who has to answer, pass that id as `remoteId`,
+and anybody else is refused.
+
+What you get beyond the link itself:
+
+- a slow reader is waited for, and one that has stopped reading is let go
+- a message larger than the transport's own limit goes in pieces
+- the seam ends when the link does: `CloseReason.RemoteRequested` when the other end closed it, and `CloseReason.Error` when it broke
 
 The `dispatcher` is **required** — it is the scope for the seam's read/write
 loops, never a substitute for mutual exclusion. Production passes a real
-dispatcher; tests pass one derived from the test scheduler. Woven-at-construction
-and delivery from the remote, proven by the contract test:
+dispatcher; tests pass one derived from the test scheduler.
+
+### `identified()`, without a greeting
+
+`identified(connection, selfId, remoteId, dispatcher)` says nothing on the link. Use it when both ends already know each other and the other
+one cannot greet. The two ends agree on nothing then, so none of what `greeted()` adds is there: a message larger than the
+transport's limit cannot be sent, and a reader that has stopped is not noticed. The seam is `Woven` at once:
 
 ```kotlin
 ```
@@ -110,8 +118,9 @@ broadcaster as `sender`:
 mesh and returns one `Seam` per peer. Any mesh binding proves itself by
 subclassing `MeshConformanceSuite`.)
 
-A peer that errors or disconnects is dropped from `peers` and the mesh keeps
-running — it stays `Woven` until you call `close()`. A peer that dials in *after*
+A peer that errors or disconnects is dropped from `peers` and the mesh goes on with the others.
+When the last one has gone, a `peerMesh` is over. A host that waits for whoever comes next uses `hubMesh`, which
+ends only when you close it. A peer that dials in *after*
 construction is admitted live with `Mesh.addLink(connection)`, which runs the same
 greeting and dedup before adding it to the roster. It answers what became of the link:
 in use, a duplicate, or turned away and for how long.
