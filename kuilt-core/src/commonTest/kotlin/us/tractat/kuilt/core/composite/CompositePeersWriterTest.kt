@@ -182,7 +182,7 @@ class CompositePeersWriterTest {
     @Test
     fun aPlyWhoseHelloNeverReturnsStillLetsTheMirrorAdvance() = runTest {
         val plyA = ParkingSeam(FakeSeam(selfId = A_LOCAL, initialPeers = setOf(A_LOCAL)))
-        val plyB = FakeSeam(selfId = B_LOCAL, initialPeers = setOf(B_REMOTE))
+        val plyB = FakeSeam(selfId = B_LOCAL, initialPeers = setOf(B_LOCAL, B_REMOTE))
         val composite = CompositeLoom(
             plies = listOf(PlyId(PLY_A) to OnePlyLoom(plyA), PlyId(PLY_B) to OnePlyLoom(plyB)),
             dispatcher = UnconfinedTestDispatcher(testScheduler),
@@ -279,7 +279,7 @@ class CompositePeersWriterTest {
     private class DrivenPeersSeam(
         selfId: PeerId,
         initial: Set<PeerId>,
-        val delegate: FakeSeam = FakeSeam(selfId = selfId, initialPeers = initial),
+        val delegate: FakeSeam = FakeSeam(selfId = selfId, initialPeers = initial + selfId),
     ) : Seam by delegate {
         private var current = Roster(selfId, initial)
         private var lastDelivered: Roster? = null
