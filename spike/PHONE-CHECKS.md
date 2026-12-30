@@ -52,6 +52,9 @@ python3 spike/phone_checks.py android <phone A> <phone B>
 Phone A is the one that you name first. The script prints `>>>` when it needs you, says which model it means, and waits until you press Enter. There is no hurry: a check that waits for
 you can wait an hour or two. Until it asks, leave the phones alone and unlocked.
 
+The line at the bottom moves for as long as the script is at work. It says which check it is, how many there are, and about how long this one still takes. When it is your turn that line is gone, the
+Terminal beeps, and `YOUR TURN` stands there. After Enter it says `Got it`.
+
 Press the side button of the phone that it names, and of no other. The other one is sending, and when it goes dark the check shows nothing.
 
 To run one check again, put its name behind: `… iphone <phone A> <phone B> sleep last-bytes`.

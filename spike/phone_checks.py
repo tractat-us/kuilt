@@ -18,6 +18,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -36,20 +37,106 @@ def now():
     return int(time.time() * 1000)
 
 
+class Progress:
+    """One line at the bottom of the Terminal window that moves for as long as the script does. While it waits for a person, it says that instead."""
+
+    # How long a check takes, without the time a person needs.
+    USUAL = {"speed": 30, "freeze": 75, "greeting": 25, "last-bytes": 115, "timers": 15, "background": 75, "sleep": 75,
+             "meet": 105, "no-flush": 150, "slow-bluetooth": 300, "beside-bluetooth": 135, "dark": 165, "old": 55, "quit": 120, "walk": 330}
+
+    def __init__(self):
+        self.lock = threading.RLock()
+        self.moves = sys.stdout.isatty()
+        self.check = None
+        self.doing = ""
+        self.place = ""
+        self.usual = 60
+        self.spent = 0.0
+        self.since = None
+        self.turn = 0
+
+    def begin(self, check, place):
+        with self.lock:
+            self.check, self.place, self.doing = check, place, "starting the apps"
+            self.usual = next((seconds for name, seconds in self.USUAL.items() if check.startswith(name)), 60)
+            self.spent, self.since = 0.0, time.time()
+        if self.moves and not self.turn:
+            self.turn = 1
+            threading.Thread(target=self.move, daemon=True).start()
+
+    def end(self):
+        self.hold()
+        with self.lock:
+            self.check = None
+
+    def hold(self):
+        """A person's time does not count."""
+        with self.lock:
+            if self.since:
+                self.spent, self.since = self.spent + time.time() - self.since, None
+            self.wipe()
+
+    def go_on(self):
+        with self.lock:
+            self.since = time.time()
+
+    def wipe(self):
+        if self.moves:
+            sys.stdout.write("\r\033[K")
+            sys.stdout.flush()
+
+    def tell(self, text):
+        with self.lock:
+            self.wipe()
+            print(text, flush=True)
+
+    def line(self):
+        spent = self.spent + time.time() - self.since
+        full = min(20, int(20 * spent / self.usual))
+        left = f"about {clock(self.usual - spent)} left" if spent < self.usual else "longer than usual, and still at it"
+        return f"{'|/-' + chr(92)}"[self.turn % 4] + f" {self.place} {self.check} [{'#' * full}{'.' * (20 - full)}] {clock(spent)}, {left}: {self.doing}"
+
+    def move(self):
+        while True:
+            with self.lock:
+                if self.check and self.since:
+                    self.turn += 1
+                    # A line that wraps cannot be wiped.
+                    sys.stdout.write("\r\033[K" + self.line()[:shutil.get_terminal_size().columns - 1])
+                    sys.stdout.flush()
+            time.sleep(0.25)
+
+
+def clock(seconds):
+    return f"{int(seconds) // 60}:{int(seconds) % 60:02}"
+
+
+PROGRESS = Progress()
+
+
+def pause(seconds, doing):
+    PROGRESS.doing = doing
+    time.sleep(seconds)
+
+
 def ask(text):
-    print(f"\n>>> {text}", flush=True)
+    PROGRESS.tell(f"\n>>> {text}")
 
 
 def wait_for_enter(text, when=""):
-    ask(f"{text}\n    Then press Enter here{' ' + when if when else ''}.")
+    PROGRESS.hold()
+    # The bell, for somebody who has turned to something else.
+    ask(f"YOUR TURN. {text}\n    Then press Enter here{' ' + when if when else ''}.\a")
     input()
+    PROGRESS.tell("    Got it. You can leave the phones alone until the next >>>.\n")
+    PROGRESS.go_on()
 
 
 def verdict(check, passed, detail):
     """`passed` is None for a measurement, which has no pass or fail."""
     word = "MEASURED" if passed is None else "PASS" if passed else "FAIL"
     RESULTS.append((check, word, detail))
-    print(f"{word:8} {check}: {detail}", flush=True)
+    PROGRESS.tell(f"{word:8} {check}: {detail}")
 
 
 class Peer:
@@ -65,7 +152,10 @@ class Peer:
     def saw(self, text):
         return self.console.exists() and text in self.console.read_text(errors="replace")
 
+    WAITS = {"READY": "the peers look for each other", "PROBE-END": "the apps are at work", "STOPPING": "the phones connect"}
+
     def wait(self, text, seconds):
+        PROGRESS.doing = self.WAITS.get(text, "waiting")
         until = time.time() + seconds
         while time.time() < until:
             if self.saw(text):
@@ -251,18 +341,18 @@ def stopped(rig, check, way, swap=False, away=25, after=30):
         talker.start("send", "gap=100", lasts if by_hand else f"seconds={5 + away + after}")
         if not talker.wait("READY", 90):
             return verdict(check, False, "the three never met")
-        time.sleep(5)
+        pause(5, "all have met")
         if by_hand:
             wait_for_enter(f"There is no hurry. PRESS THE SIDE BUTTON of phone {reader.label} so that it goes dark.", "at once")
         stop_at = now()
         if not by_hand:
             reader.stop(way)
-        time.sleep(away)
+        pause(away, "one phone is away, and the others go on")
         if by_hand:
             wait_for_enter(f"There is no hurry. UNLOCK phone {reader.label} and leave it unlocked.", "at once")
         back_at = now()
         if by_hand:
-            time.sleep(after)
+            pause(after, "the phone is back, and catches up")
         else:
             reader.resume(way)
             talker.wait("PROBE-END", after + 60)
@@ -296,11 +386,11 @@ def greeting(rig, check, away, swap=False):
     talker, reader, _ = rig.peers(check, swap)
     try:
         talker.start("send", "room=2", "gap=100", "seconds=5")
-        time.sleep(3)
+        pause(3, "starting the apps")
         reader.start("read", "room=2", f"seconds={away + 40}", "stopAt=greeting")
         if not reader.wait("STOPPING", 60):
             return verdict(check, False, "the phones never connected")
-        time.sleep(away)
+        pause(away, "one phone stands still")
         back_at = now()
         reader.resume("freeze")
         talker.wait("READY", 60)
@@ -320,7 +410,7 @@ def last_bytes(rig, check, swap=False):
     talker, reader, _ = rig.peers(check, swap)
     try:
         reader.start("gather", "busy=1", "seconds=100")
-        time.sleep(3)
+        pause(3, "starting the apps")
         talker.start("burst", "room=2", "rounds=20", "frames=200")
         talker.wait("PROBE-END", 95)
         reader.wait("PROBE-END", 110)
@@ -365,7 +455,7 @@ def speed(rig, check, swap=False):
     talker, reader, _ = rig.peers(check, swap)
     try:
         reader.start("read", "seconds=45")
-        time.sleep(3)
+        pause(3, "starting the apps")
         talker.start("send", "room=2", "gap=0", "seconds=20")
         reader.wait("PROBE-END", 90)
     finally:
@@ -420,10 +510,10 @@ def nearby_talk(serials, check, talk, read, limit, wifi=True, swap=False, meanwh
     talker, reader = nearby_pair(serials, check, swap)
     for phone in (talker, reader):
         phone.wifi(wifi)
-    time.sleep(5)
+    pause(5, "starting the apps")
     try:
         talker.start("talk", *talk)
-        time.sleep(3)
+        pause(3, "starting the apps")
         reader.start("read", *read)
         if not talker.wait("READY", 60):
             verdict(check, False, "the phones never met")
@@ -466,7 +556,7 @@ def nearby_last_bytes(serials, check, swap=False, flush=True):
     leaver, reader = nearby_pair(serials, check, swap)
     try:
         leaver.start("burst", "rounds=20", "frames=200", f"flush={int(flush)}")
-        time.sleep(3)
+        pause(3, "starting the apps")
         reader.start("gather", "rounds=20", "busy=1")
         reader.wait("PROBE-END", 400)
     finally:
@@ -493,11 +583,11 @@ def nearby_away(serials, check, way):
     marks = {}
 
     def meanwhile():
-        time.sleep(5)
+        pause(5, "starting the apps")
         reader = Android("b", OUT / check, serials[1])
         marks["left"] = now()
         reader.adb("shell", "input", "keyevent", "KEYCODE_HOME" if way == "background" else "KEYCODE_SLEEP")
-        time.sleep(60)
+        pause(60, "phone B is away")
         marks["back"] = now()
         reader.adb("shell", "input", "keyevent", "KEYCODE_WAKEUP")
         if way == "background":
@@ -529,9 +619,9 @@ def nearby_old(serials, check, old_hosts):
     (host if old_hosts else joiner).old = True
     try:
         host.start("talk", "seconds=5")
-        time.sleep(3)
+        pause(3, "starting the apps")
         joiner.start("read", "seconds=5")
-        time.sleep(45)
+        pause(45, "the two look for each other")
     finally:
         for phone in (host, joiner):
             phone.end()
@@ -551,7 +641,7 @@ def nearby_quit(serials, check, hosts):
         first_up, second = (quitter, other) if hosts else (other, quitter)
         for phone in (first_up, second):
             phone.start("quit" if phone is quitter else "stand", f"host={int(phone is first_up)}", "seconds=420")
-            time.sleep(3)
+            pause(3, "starting the apps")
         quitter.wait("PROBE-END", 420)
         other.wait("PROBE-END", 30)
     finally:
@@ -577,10 +667,10 @@ def nearby_walk(serials, check):
     talker, reader = nearby_pair(serials, check)
     for phone in (talker, reader):
         phone.wifi(False)
-    time.sleep(5)
+    pause(5, "starting the apps")
     try:
         talker.start("talk", "frame=1000", "gap=1000", "seconds=300", "beat=1000")
-        time.sleep(3)
+        pause(3, "starting the apps")
         reader.start("read", "seconds=300", "beat=1000")
         if not talker.wait("READY", 60):
             return verdict(check, False, "the phones never met")
@@ -651,9 +741,14 @@ def run(checks, wanted):
     unknown = set(wanted) - set(checks)
     if unknown:
         sys.exit(f"no such check: {', '.join(sorted(unknown))}. There are: {', '.join(checks)}")
-    for name in wanted or checks:
-        print(f"\n### {name}", flush=True)
-        checks[name](name)
+    names = list(wanted or checks)
+    for number, name in enumerate(names, 1):
+        PROGRESS.tell(f"\n### {number} of {len(names)}: {name}")
+        PROGRESS.begin(name, f"{number}/{len(names)}")
+        try:
+            checks[name](name)
+        finally:
+            PROGRESS.end()
 
 
 def note_phones(kind, phones):
