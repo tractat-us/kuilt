@@ -343,11 +343,11 @@ internal class PacedConnection(
     /** The one coroutine that gives the transport anything. */
     private suspend fun write() {
         while (true) {
-            if (reportIsDue()) {
-                report()
-                continue
-            }
-            if (!sendNextPiece()) {
+            val reported = reportIsDue()
+            if (reported) report()
+            // After each report a piece has its turn. The next report may be due already, and this end's data would wait for as long as the
+            // far end sends.
+            if (!sendNextPiece() && !reported) {
                 if (lock.withLock { closed }) return
                 // The timer that woke this may have been set for a report that has gone out since.
                 remindToReport()

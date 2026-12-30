@@ -140,3 +140,26 @@ piecesRepeat behindGoodbye NeverClosed VIOLATED
 piecesRepeat refused HandoverInBound holds
 # A far end that repeats a report without end is a liar, and holds a sender for as long as it likes.
 piecesRepeat liar HeldForBuffers VIOLATED
+# A report that waits for a timer which may fire late or never (#4978). Batch is a window.
+piecesRepeatTimer oneWay SlowIsKept VIOLATED
+piecesRepeatTimer behind SlowIsKept VIOLATED
+# At once when the room is empty. A slow reader with a backlog is still cut.
+piecesRepeatDrained oneWay SlowIsKept holds
+piecesRepeatDrained behind SlowIsKept holds
+piecesRepeatDrained bothWays SlowIsKept holds
+piecesRepeatDrained bigBothWays SlowIsKept VIOLATED
+piecesRepeatDrained slowNet SlowIsKept VIOLATED
+# Also at once when a piece is counted a tick or more after the last report. Without the empty room the last piece is lost.
+piecesRepeatRateOnly oneWay SlowIsKept VIOLATED
+piecesRepeatRate oneWay SlowIsKept holds
+piecesRepeatRate bothWays SlowIsKept holds
+piecesRepeatRate behind SlowIsKept holds
+piecesRepeatRate behindBig SlowIsKept holds
+piecesRepeatRate behindSlow SlowIsKept holds
+piecesRepeatRate bigBothWays SlowIsKept holds
+piecesRepeatRate bigFrame SlowIsKept holds
+piecesRepeatRate goodbye SlowIsKept holds
+piecesRepeatRate slowNet SlowIsKept holds
+piecesRepeatRate sleeps SlowIsKept holds
+piecesRepeatRate stops NoticedInBound holds
+piecesRepeatRate stops HeldForBound holds

@@ -194,12 +194,44 @@ class LinkPaceTest {
         )
     }
 
+    /** A timer may end too late to matter (#4978), so what the far end waits for hangs on none. */
+    @Test
+    fun aReportIsOwedAtOnceWhenTheRoomIsEmpty() {
+        val idle = pace.reportDueIn(now)
+        arrive(3)
+        repeat(2) { pace.pieceCounted(now) }
+        val withOneLeft = pace.reportDueIn(now)
+        pace.pieceCounted(now)
+        val empty = pace.reportDueIn(now)
+        val count = report()
+        assertAll(
+            { assertNull(idle) },
+            { assertEquals(100.milliseconds, withOneLeft) },
+            { assertEquals(ZERO, empty) },
+            { assertEquals(3, count) },
+            { assertNull(pace.reportDueIn(now)) },
+        )
+    }
+
+    /** The app is slow and never catches up, so the room is never empty. */
+    @Test
+    fun aReportIsOwedAtOnceWhenTheLastIsAHundredMillisecondsOld() {
+        arrive(6)
+        val due = listOf(99, 1, 99, 1, 100).map { later ->
+            now += later.milliseconds
+            pace.pieceCounted(now)
+            pace.reportDueIn(now).also { if (it == ZERO) report() }
+        }
+        assertEquals(listOf<Duration?>(100.milliseconds, ZERO, 100.milliseconds, ZERO, ZERO), due)
+    }
+
     @Test
     fun aReportIsOwedAHundredMillisecondsAfterTheFirstPiece() {
         val idle = pace.reportDueIn(now)
-        take(1)
+        arrive(3)
+        pace.pieceCounted(now)
         now += 60.milliseconds
-        take(1)
+        pace.pieceCounted(now)
         val later = pace.reportDueIn(now)
         now += 40.milliseconds
         val due = pace.reportDueIn(now)
@@ -236,15 +268,17 @@ class LinkPaceTest {
 
     @Test
     fun aReportIsOwedAtOnceForAQuarterWindow() {
-        take(FULL - 65)
+        listOf(FULL - 65, 1, 1).forEach { assertNull(pace.pieceArrived(it, now), "rig: the piece was within the window") }
+        pace.pieceCounted(now)
         val under = pace.reportDueIn(now)
-        take(1)
+        pace.pieceCounted(now)
         assertAll({ assertEquals(100.milliseconds, under) }, { assertEquals(ZERO, pace.reportDueIn(now)) })
     }
 
     @Test
     fun aPieceCountedWhileAReportGoesOutIsOwedAReportOfItsOwn() {
         take(FULL)
+        arrive(1)
         val first = pace.offerReport(now)
         now += 30.milliseconds
         take(1)
@@ -417,6 +451,9 @@ class LinkPaceTest {
         assertNull(pace.pieceArrived(bytes, now), "rig: the piece was within the window")
         pace.pieceCounted(now)
     }
+
+    /** They wait for the app. */
+    private fun arrive(pieces: Int): Unit = repeat(pieces) { assertNull(pace.pieceArrived(1, now), "rig: the piece was within the window") }
 
     private fun report(): Long = pace.offerReport(now).also { pace.handedOver(now) }
 

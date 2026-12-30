@@ -7,6 +7,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -255,29 +256,92 @@ class PacedConnectionTest {
         assertAll({ assertEquals(2, whileHeld.last()) }, { assertEquals(3, far.reports().last()) })
     }
 
+    /** On a busy phone a timer may end after the far end has lost its patience (#4978). So the time stands still here. */
     @Test
-    fun aLoneFrameIsReportedAfterTheDelayAndNotBefore(): TestResult = link { near, far ->
+    fun allOfABurstIsReportedThoughNoTimerEnds(): TestResult = link(room = 4 * ROOM) { near, far ->
         near.read()
-        far.sendFrame(ByteArray(1))
-        advanceTimeBy(90.milliseconds)
-        val early = far.reports()
-        advanceTimeBy(20.milliseconds)
-        assertAll({ assertEquals(emptyList(), early) }, { assertEquals(listOf(1L), far.reports()) })
+        // The first hundred are more than a quarter window, and the last four are less.
+        val reported = listOf(100, 4).map { frames ->
+            repeat(frames) { far.sendFrame(ByteArray(KIB)) }
+            runCurrent()
+            far.reports().lastOrNull()
+        }
+        assertAll({ assertEquals(104, near.got.size, "rig") }, { assertEquals(listOf<Long?>(100, 104), reported) })
     }
 
-    /** The first frame's delay is running when a full piece is reported at once. The third frame gets its own delay. */
+    /** The app has taken two frames within 100 ms, and is still at the third. */
     @Test
-    fun aReportOwedWhileAnEarlierDelayRunsIsNotForgotten(): TestResult = link(room = 4 * ROOM) { near, far ->
-        near.read()
-        far.sendFrame(ByteArray(1))
-        advanceTimeBy(50.milliseconds)
-        far.sendFrame(ByteArray(MAX_PIECE_BYTES))
-        advanceTimeBy(10.milliseconds)
-        far.sendFrame(ByteArray(1))
+    fun aReportWaitsForTheDelayWhileMoreIsInTheRoom(): TestResult = link(room = 4 * ROOM) { near, far ->
+        val takes = Channel<Unit>()
+        near.read { takes.receive() }
+        repeat(3) { far.sendFrame(ByteArray(1)) }
+        runCurrent()
+        repeat(2) { takes.send(Unit) }
         runCurrent()
         val atOnce = far.reports()
         advanceTimeBy(120.milliseconds)
-        assertAll({ assertEquals(listOf(2L), atOnce, "rig") }, { assertEquals(listOf(2L, 3L), far.reports()) })
+        assertAll({ assertEquals(emptyList(), atOnce) }, { assertEquals(listOf(2L), far.reports()) })
+    }
+
+    /** A full piece is reported at once, while the timer of the first frame runs. The app then takes one more, and is still at the next. */
+    @Test
+    fun aReportOwedWhileAnEarlierDelayRunsIsNotForgotten(): TestResult = link(room = 4 * ROOM) { near, far ->
+        val takes = Channel<Unit>()
+        near.read { takes.receive() }
+        listOf(1, MAX_PIECE_BYTES, 1, 1).forEach { far.sendFrame(ByteArray(it)) }
+        runCurrent()
+        val reports = listOf(0, 50, 10).map { later ->
+            advanceTimeBy(later.milliseconds)
+            takes.send(Unit)
+            runCurrent()
+            far.reports()
+        }
+        advanceTimeBy(120.milliseconds)
+        assertAll(
+            { assertEquals(listOf(emptyList(), listOf(2L), listOf(2L)), reports, "rig") },
+            { assertEquals(listOf(2L, 3L), far.reports()) },
+        )
+    }
+
+    @Test
+    fun whatIsCountedWhileAReportGoesOutIsReportedBehindItAtOnce(): TestResult = held { near, far, held ->
+        near.read()
+        held.hold()
+        far.sendFrame(ByteArray(1))
+        runCurrent()
+        val parked = held.parkedSends
+        far.sendFrame(ByteArray(1))
+        runCurrent()
+        held.releaseAll()
+        runCurrent()
+        assertAll({ assertEquals(1, parked, "rig: the first report is stuck") }, { assertEquals(listOf(1L, 2L), far.reports()) })
+    }
+
+    /** The transport takes longer over a report than the far end over its next frame, so another report is always due. */
+    @Test
+    fun reportsLeaveATurnToThisEndsOwnData(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val (nearRaw, farRaw) = steppedConnectionPair(1024 * KIB)
+        val slow = object : Connection by nearRaw {
+            override suspend fun send(frame: ByteArray) {
+                delay(5.milliseconds)
+                nearRaw.send(frame)
+            }
+        }
+        val near = Near(this, slow)
+        val far = Far(farRaw).also { it.collectIn(this) }
+        near.read()
+        val flood = launch { repeat(200) { far.sendFrame(ByteArray(100)); delay(4.milliseconds) } }
+        advanceTimeBy(100.milliseconds)
+        val before = far.reports().size
+        launch { near.link.send(ByteArray(1)) }
+        advanceTimeBy(20.milliseconds)
+        val arrived = far.wholeFrames()
+        assertAll(
+            { assertTrue(before >= 10 && flood.isActive, "rig: a flood of reports") },
+            { assertEquals(listOf(1), arrived) },
+        )
+        far.report(1)
+        flood.join()
     }
 
     /** `bigBoth`: a report does not wait for the end of a large frame going the other way. */
@@ -378,7 +442,7 @@ class PacedConnectionTest {
         advanceTimeBy(BOUND + 1.seconds)
         assertAll(
             { assertEquals(listOf<LinkLoss>(LinkLoss.Stalled), near.losses) },
-            { assertCloseTo(BOUND + 100.milliseconds, near.lostAt) },
+            { assertCloseTo(BOUND, near.lostAt) },
         )
     }
 
@@ -714,6 +778,7 @@ class PacedConnectionTest {
             own = PacedSettings(LinkWindow.DEFAULT, raw.traits.largestPacedFrame),
             dispatcher = StandardTestDispatcher(scope.testScheduler),
             stallBound = BOUND,
+            source = scope.testScheduler.timeSource,
         ) {
             losses += it
             lostAt = scope.now()

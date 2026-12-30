@@ -29,6 +29,7 @@ fi
 
 [ $# -eq 3 ] || { echo "usage: run-tlc.sh <rule> <scope> <property> | --matrix" >&2; exit 2; }
 pieces='"none"' afterbye=FALSE handclock=FALSE openrule='"handshake"' closeonbye=FALSE repeat=FALSE often=FALSE
+pause='"none"'
 case $1 in
     today|report|inline|standstill|window|windowWaits|windowCredit|windowAnyData) rule=$1 slices=TRUE ;;
     # The rule, with its clock read off the wall.
@@ -49,6 +50,13 @@ case $1 in
     piecesRepeat) rule=windowCredit slices=TRUE pieces='"join"' afterbye=TRUE handclock=TRUE repeat=TRUE ;;
     # The same, with no pause between two of them.
     piecesRepeatOften) rule=windowCredit slices=TRUE pieces='"join"' afterbye=TRUE handclock=TRUE repeat=TRUE often=TRUE ;;
+    # piecesRepeat, where a report of less than a window waits for a timer that may fire late or never (#4978).
+    piecesRepeatTimer) rule=windowCredit slices=TRUE pieces='"join"' afterbye=TRUE handclock=TRUE repeat=TRUE pause='"timer"' ;;
+    # The same, and a report also goes out at once when the room holds nothing more for the app.
+    piecesRepeatDrained) rule=windowCredit slices=TRUE pieces='"join"' afterbye=TRUE handclock=TRUE repeat=TRUE pause='"drained"' ;;
+    # The same, and also at once when the last report is a tick old. RateOnly leaves the empty room out.
+    piecesRepeatRate) rule=windowCredit slices=TRUE pieces='"join"' afterbye=TRUE handclock=TRUE repeat=TRUE pause='"rate"' ;;
+    piecesRepeatRateOnly) rule=windowCredit slices=TRUE pieces='"join"' afterbye=TRUE handclock=TRUE repeat=TRUE pause='"rateOnly"' ;;
     *) echo "rule: $1" >&2; exit 2 ;;
 esac
 step=3 a=6 b=0 far='{}' sleep=FALSE net=0 window=2 cap=3 bound=5 sizea=1 sizeb=1 retire=FALSE late=FALSE ahead=0
@@ -131,6 +139,8 @@ CONSTANTS
     Ahead = $ahead
     Gap = $gap
     Repeat = $repeat
+    Pause = $pause
+    Batch = $window
 INVARIANT $3
 CHECK_DEADLOCK FALSE
 CFG

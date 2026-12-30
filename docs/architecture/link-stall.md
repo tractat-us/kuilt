@@ -54,8 +54,9 @@ behind it is.
 
 1. **A report.** An end counts each piece of data once it has passed it on. A report carries that count,
    for the link's whole life. It is sent when something new has been counted: at once when a quarter of
-   the window is unreported, and otherwise 100 ms after the first unreported piece. A writer with data in
-   hand sends an owed report before its next piece. An idle link sends none.
+   the window is unreported, when nothing more waits for the app, or when the last report is 100 ms old.
+   Otherwise it goes 100 ms after the first unreported piece. A writer with data in
+   hand sends an owed report before its next piece, and a piece between two reports. An idle link sends none.
 2. **A window.** A sender keeps at most a *window* unreported on one link: 256 KiB, where each piece
    counts for its payload and 64 bytes. There is no separate limit in frames. A sender with a full window
    waits. Each end names its own window when the link opens, and keeps that much room for the link.
@@ -265,15 +266,28 @@ writer sends it, ahead of any data that is waiting, and between two pieces of a 
 wrote the report itself, two ends with full windows would each wait for the other to read: the model's
 `inline` rule.
 
+**Why a report must not hang on a timer** (#4978). A timer says when a wait is over, and not when the app's code goes on. On a phone
+whose app computes on every core, the code behind a 100 ms wait went on 10.7 s later. The last frames of a burst
+had all arrived, their report was that late, and a healthy link was cut. So a report goes out while the piece that calls for it is being counted.
+Of what is counted, the timer is left with one case: a piece counted soon after the last report, while more waits for the app. If the app goes on, a
+piece it takes later calls for the report. If it does not, the far end is right to let it go.
+
+One sign still goes by a timer: the last report once more, while a frame waits behind those of other peers (#4903). It is sent every few
+seconds, and on such a phone it may come too late.
+
+A report can now be due after every piece. So a piece of this end's own data has its turn after each report. Otherwise that data would wait for as
+long as the far end sends.
+
 **What a report costs.**
 
 | Link | Cost |
 |---|---|
 | idle | Nothing. No report, no timer, no keep-alive. |
-| slow traffic | One report of 9 bytes for each 100 ms in which something arrived. |
-| fast traffic | One report for each quarter window, 64 KiB. |
-| a large frame | One byte more for each piece, so 256 bytes for a frame of 16 MiB. |
-| a phone's radio | A report follows data by 100 ms at most, while the radio is still awake for that data. Nothing wakes it. |
+| slow traffic | One report of 9 bytes for each frame, when the app takes each before the next one arrives. |
+| fast traffic | One report for each quarter window, 64 KiB, and one each time the app has caught up. |
+| both, as measured | Over TCP on one Mac, 60 frames a second of 100 bytes had one report each, where a timer alone made it one for five. A flood of such frames had about three reports for four frames, and took a seventh longer. With frames of 60 KB the speed was the same. |
+| a large frame | One byte more for each piece, so 256 bytes for a frame of 16 MiB. One report for each piece, when the app keeps up. Over Nearby a piece is less than 32 KiB. |
+| a phone's radio | A report follows data at once, or by 100 ms, while the radio is still awake for that data. Nothing wakes it. |
 | speed | At most one window for each round trip of a report. At 100 ms that is 256 KiB each time, about 2.5 MiB a second, for frames of any size. On a local network it is no limit. |
 | memory | One window for each link at the receiver, and the frame being rebuilt. |
 
@@ -668,6 +682,9 @@ goodbye it reads.
 And it has an app that takes the frames of other peers first. Then a healthy end is let go if a report can only name a higher count, and
 kept if the same count again is a sign (#4903).
 
+Last, it has a report that waits for a timer which may end late or never (#4978). A slow reader is then let go. It is kept once a report
+goes out at once for an empty room and for a last report that is a tick old. Either one alone is not enough.
+
 Not modelled: more than one link, so the turns between links, `buildMesh`'s order, and two links to one
 peer; pieces of different sizes, so the slowest pace and the smallest window; the hello; the
 agreement on a TCP link; and a far end that breaks another rule than the one on counts.
@@ -684,7 +701,7 @@ Ruled by @keddie on 2026-12-26, when the design was accepted:
 - **A frame counts when the seam passes it to the app's inbox.**
 - **Arriving data counts, up to a window.** So a far app that sends and never reads stays for up to 50 s.
 - **The numbers:** a window of 256 KiB with no limit in frames, a report each quarter window or 100 ms, and
-  `stallBound` still 10 s. They are starting values.
+  `stallBound` still 10 s. They are starting values. Since #4978 a report also goes at once in two more cases (*Why a report must not hang on a timer*).
 
 Ruled by @keddie later the same day, after the check against the code. The rulings are on #4546.
 

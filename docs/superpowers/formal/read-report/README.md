@@ -182,6 +182,22 @@ What each failure is:
   out behind them, so it reaches this end late, and the far end's clock for that frame runs out.
 - **`piecesRepeat liar`.** This is the price. A peer that takes one frame every nine seconds can hold a sender as long.
 
+**A report timer that fires late, or never** (2026-12-30, #4978). In the rules above a report goes out as soon as one is owed. In these rules it
+goes out at once only for a reason that an event shows, and otherwise waits for a timer that nothing holds to a time.
+A whole window unreported is always such a reason, and so is a repeat that is due.
+
+| Rule | Also at once when | A slow reader | With a backlog (`slowNet`, `bigBothWays`) |
+|---|---|---|---|
+| `piecesRepeatTimer` | never | **cut**: the last piece is never reported | – |
+| `piecesRepeatDrained` | the room holds nothing more for the app | kept | **cut** |
+| `piecesRepeatRateOnly` | a piece is counted a tick or more after the last report | **cut**: the last piece again | – |
+| `piecesRepeatRate` | either | kept | kept |
+
+- **`piecesRepeatDrained slowNet`.** The app is slow and steady, so the room is never empty, and a window takes longer than a bound to count.
+- **What it does not show.** A unit is a whole piece, which the code reports at once. The timer matters for frames far smaller than a piece,
+  and `Batch` stands for those. A repeated report is never late here, though in the code it goes by a timer. And a report is handed over in no
+  time, so the model cannot show reports that crowd out this end's own data. `PacedConnectionTest` has that case.
+
 The largest run is `windowCredit slowDeaf`, 37,173,723 states, and `pieces slowDeaf` is next with 34,847,332.
 `holds` means none within the scope, not a proof.
 
@@ -214,8 +230,8 @@ it. A `VIOLATED` run leaves its trace in the log under `OUT`.
 - **The inbox.** A frame counts as read when the app takes it. The proposal counts it when the seam passes
   it to the inbox, which is earlier. So the model is the stricter of the two. Its slow app stands for an
   inbox that is full, and an app that frees one place at a time.
-- **The pause before a report.** A report is written as soon as one is owed. The 100 ms, and the quarter
-  window, are not modelled.
+- **The pause before a report.** In most rules a report is written as soon as one is owed. The `piecesRepeatTimer` group has a pause of any
+  length. The 100 ms, and the quarter window, are not modelled.
 - **More than one link, and a third peer.** So the turns between links on `:kuilt-nw` have no model. Dedup, a replaced link and the composite are in
   [`nw-link-loss`](../nw-link-loss/README.md) and [`composite-order`](../composite-order/README.md).
 - **A path that is out,** and `:kuilt-nw`'s clock that stands still for it.

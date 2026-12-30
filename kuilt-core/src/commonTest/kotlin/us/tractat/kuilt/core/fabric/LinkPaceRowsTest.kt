@@ -103,8 +103,8 @@ class LinkPaceRowsTest {
         advanceTimeBy(20.seconds + 500.milliseconds)
         b.freeze()
         advanceTimeBy(30.seconds)
-        // The last frame was taken at 20 s, and its report was due 100 ms later.
-        assertAll({ assertTrue(b.taken >= 20, "rig") }, { assertEquals(30.seconds + 100.milliseconds, a.cutAt) })
+        // The last frame was taken at 20 s, a second after the one before, so its report went out at once.
+        assertAll({ assertTrue(b.taken >= 20, "rig") }, { assertEquals(30.seconds, a.cutAt) })
     }
 
     /** The far app sends and never reads: at the slowest pace that counts, a window of its data and one bound. */
@@ -273,7 +273,7 @@ class LinkPaceRowsTest {
         advanceTimeBy(20.seconds)
         assertAll(
             { assertEquals(1, waiting, "rig: the report was held") },
-            { assertEquals(BOUND + 100.milliseconds, a.cutAt) },
+            { assertEquals(BOUND, a.cutAt) },
         )
         a.freeze()
     }

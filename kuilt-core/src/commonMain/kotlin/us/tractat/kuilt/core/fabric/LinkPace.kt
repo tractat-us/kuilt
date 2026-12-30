@@ -74,6 +74,11 @@ internal sealed interface StallClock {
  * the clock: anything that arrives, by its [pieceWeight], 64 KiB for one [stallBound]. A report can wait behind at most one
  * [ownWindow] of the far end's own data, so between two reports no more than that buys time.
  *
+ * **When this end reports.** A timer may end after the far end has lost its patience: on a phone whose app computes on every core, nothing goes
+ * on after a wait (#4978). So [reportDueIn] asks for a report at once wherever an event shows the need: a quarter window is untold, the
+ * room is empty, or a piece is counted 100 ms or more after the last report. Of what is counted, the timer alone
+ * tells nothing that the far end has to know. [repeatReport] is asked for by its caller, and that one does go by a timer.
+ *
  * **While the path is out** ([path]) that clock stands still, and it goes on from there when the path is back. If it
  * began again, a path that comes and goes would keep a dead link for ever. A clock of its own times each outage, in the
  * same slices and on an idle link too, up to [pathBound].
@@ -134,6 +139,10 @@ internal class LinkPace(
     /** The next report goes out at once, and whether or not there is something new to say. */
     private var repeatOwed = false
 
+    /** What has been counted is told at once, and waits for no timer. */
+    private var tellAtOnce = false
+    private var toldAt: Duration? = null
+
     // The clock.
     private var seen: Duration? = null
     private var elapsed = ZERO
@@ -186,6 +195,8 @@ internal class LinkPace(
         begin(HandOver.Report(untoldWeight), now)
         countedSinceReport = null
         repeatOwed = false
+        tellAtOnce = false
+        toldAt = now
         took
     }
 
@@ -251,6 +262,8 @@ internal class LinkPace(
         }
         if (owedSince == null) owedSince = now
         if (countedSinceReport == null) countedSinceReport = now
+        val lastTold = toldAt ?: start ?: now
+        if (uncounted.isEmpty() || now - lastTold >= REPORT_DELAY) tellAtOnce = true
     }
 
     /** This end's app goes on, though it has no room yet for what has arrived. The far end is to hear that ([reportArrived]). */
@@ -261,7 +274,7 @@ internal class LinkPace(
         val since = owedSince
         when {
             handOver is HandOver.Report -> null
-            repeatOwed -> ZERO
+            repeatOwed || tellAtOnce -> ZERO
             since == null -> null
             untoldWeight >= ownWindow.bytes / REPORTS_PER_WINDOW -> ZERO
             else -> (since + REPORT_DELAY - now).coerceAtLeast(ZERO)

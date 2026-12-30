@@ -347,8 +347,7 @@ class MeshBackOffTest {
                 mesh.broadcast(byteArrayOf(1))
                 scope.runCurrent()
             }
-            // The last report is on its way for up to 100 ms.
-            scope.advanceTimeBy(quietFor + if (readsOnFor.isPositive()) 200.milliseconds else Duration.ZERO)
+            scope.advanceTimeBy(quietFor)
             link.onSend = { NEVER.await() }
             mesh.broadcast(byteArrayOf(1))
             scope.advanceTimeBy(stallBound)
