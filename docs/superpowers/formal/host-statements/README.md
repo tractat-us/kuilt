@@ -17,6 +17,9 @@ The design is [`host-statements.md`](../../../architecture/host-statements.md).
   or never. In the `fifo` scopes the host behaves as built, with one lane per member and a burst that
   interleaves with it, and a link that drops loses what it carried. The first shows the rules are safe.
   The second shows they refuse nothing an honest host says.
+- **A Hello that the host reads twice,** in the `…Copies` scopes: the host may answer each Hello twice, with a
+  `Welcome` and a burst each time (#4917). The watcher takes the first `Welcome` that comes and refuses the
+  other, in every scope.
 - **The attacker cannot sign.** It forges only where a variant leaves the notices unsigned.
 
 | Property | Says |
@@ -46,9 +49,10 @@ The design is [`host-statements.md`](../../../architecture/host-statements.md).
 | `design`, the `Never…` rows | VIOLATED, as wanted | controls: a member back under its old peer id, an entry off the list, an ended pause and a new run are all reached |
 
 Scopes are two or three admissions, up to two pauses or unpauses of each, two Hellos and at most two
-runs. `holds` means none within the scope, not a proof. The largest, `design attacker Safe`, has 5.5
+runs. `holds` means none within the scope, not a proof. The largest, `design fifoCopies AtRest`, has 6.3
 million states. `fifoWide` (two peer ids and two notices together, 7.5 million states) held for `AtRest`
-too, and is left out of the matrix because it takes a minute and a half.
+too, and is left out of the matrix because it takes a minute and a half. So did `fifoTwoCopies` (14.5
+million, three minutes) on 2026-12-30, when the `…Copies` scopes were added.
 
 ## Running it
 
@@ -62,7 +66,7 @@ docs/superpowers/formal/host-statements/run-tlc.sh ruling2 attacker NoGhost
 docs/superpowers/formal/host-statements/run-tlc.sh --matrix
 ```
 
-The matrix takes about four minutes with two runs at once, on two workers each. Neither Gradle nor CI
+The matrix took about four minutes with two runs at once, on two workers each. The `…Copies` rows add a minute or two. Neither Gradle nor CI
 runs it. A `VIOLATED` run leaves its trace in the log under `OUT`.
 
 ## What it leaves out

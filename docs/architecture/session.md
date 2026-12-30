@@ -139,6 +139,24 @@ there, the deadline stands. So the app's `AdmissionPolicy` has 30 s at most
 to decide, as before. The host flushes the seam once for each challenge, so N strangers on a mesh of N links cost N × N small waits.
 Enforcer: tests, `SlowLinkAdmissionTest`.
 
+### One Hello that the host reads twice
+
+A joiner broadcasts its `Hello`, and sends the same one to each peer that its seam lists later (#4536). A host can get both. A hub that
+hosts a room as a chosen id does: it tells the joiner its new id in answer to the first copy, and the joiner sees somebody it has not greeted.
+The host challenges each copy, holds only the challenge it opened last, and signs them side by side. So the two can
+arrive in either order, and either can be the one that the `Welcome` closes (#4917).
+
+**The joiner keeps the challenges it answered for its latest `Hello`, and the `Welcome` names the one it closes.** The host needs no
+change for that, so it works with an older host too.
+
+- **One `Hello` admits once.** After the first `Welcome`, another for the same `Hello` is refused unread, and no further challenge for it
+  is answered. The host may have given the seat back over the second proof meanwhile. That is the same admission, and nobody is told anything.
+- **It keeps the newest 8 for each sender.** Whoever can write the host's peer id can sign challenges for a `Hello` that he has seen, and 8 of them push
+  out the host's. Before #4917 one was enough. He gains nothing by it: one unsigned `Reject` ends the join too.
+- **After the first `Welcome` the host is pinned**, so a challenge with another key or room is neither kept nor answered (#4427).
+
+Enforcer: tests, `TwoCopiesOfOneHelloTest`.
+
 ### A return on a slow link
 
 **A large frame of the host's costs a returning joiner nothing (#3620).** Its Hello goes ahead, the host gives the seat back, and the

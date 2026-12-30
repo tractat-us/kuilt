@@ -40,7 +40,7 @@ case $1 in
     noResend) resend=FALSE ;;
     *) echo "variant: $1" >&2; exit 2 ;;
 esac
-hellos=2 held=2
+hellos=2 held=2 copies=1
 case $2 in
     attacker) net=attacker peers='{x}' seats=3 notices=2 runs=1 ;;
     attackerTwo) net=attacker peers='{x, y}' seats=3 notices=1 runs=1 held=1 ;;
@@ -49,6 +49,9 @@ case $2 in
     fifoTwo) net=fifo peers='{x, y}' seats=2 notices=1 runs=1 held=9 ;;
     fifoWide) net=fifo peers='{x, y}' seats=2 notices=2 runs=1 held=9 ;;
     fifoChurn) net=fifo peers='{x, y}' seats=3 notices=0 runs=1 held=9 ;;
+    attackerCopies) net=attacker peers='{x}' seats=2 notices=2 runs=1 copies=2 ;;
+    fifoCopies) net=fifo peers='{x}' seats=2 notices=2 runs=1 held=9 copies=2 ;;
+    fifoTwoCopies) net=fifo peers='{x, y}' seats=2 notices=1 runs=1 held=9 copies=2 ;;
     fifoRestart) net=fifo peers='{x}' seats=2 notices=1 runs=2 held=9 ;;
     *) echo "scope: $2" >&2; exit 2 ;;
 esac
@@ -68,6 +71,7 @@ CONSTANTS
     MaxNotices = $notices
     MaxRuns = $runs
     MaxHellos = $hellos
+    Copies = $copies
     MaxHeld = $held
     SignNotices = $sign
     NumberSeats = $seat

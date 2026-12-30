@@ -88,6 +88,7 @@ import us.tractat.kuilt.identity.PublishedRevocations
 import us.tractat.kuilt.session.admit.AdmissionDecision
 import us.tractat.kuilt.session.admit.AdmissionRequest
 import us.tractat.kuilt.session.admit.AdmitMessage
+import us.tractat.kuilt.session.admit.AnsweredHello
 import us.tractat.kuilt.session.admit.CheckedGoodbye
 import us.tractat.kuilt.session.admit.CheckedWelcome
 import us.tractat.kuilt.session.admit.DepartedMembers
@@ -124,6 +125,7 @@ import us.tractat.kuilt.session.admit.StatementCheck
 import us.tractat.kuilt.session.admit.SupersededIds
 import us.tractat.kuilt.session.admit.Vetting
 import us.tractat.kuilt.session.admit.asNews
+import us.tractat.kuilt.session.admit.closedBy
 import us.tractat.kuilt.session.admit.decideClaim
 import us.tractat.kuilt.session.admit.endsUnseatedExchange
 import us.tractat.kuilt.session.admit.newcomerRequest
@@ -1885,42 +1887,36 @@ internal class SeamRoom(
     private val judge = HostStatementJudge(selfId)
 
     /**
-     * **Joiner only.** Each fabric sender whose challenge this joiner verified, and the challenge it
-     * answered last from it, whose [Challenge.hostKey] is the key that sender proved. A direct
+     * **Joiner only.** Each fabric sender whose challenge this joiner verified, and the challenges it
+     * answered from it for the latest Hello it did so for ([AnsweredHello]), each naming in
+     * [Challenge.hostKey] a key that sender proved. A direct
      * `Welcome` is accepted only from a sender here. Nothing taken after a `Welcome` is checked against
      * this record: a pass, on the `Welcome` or renewed, is checked against [welcomedChallenges], and
      * [judge] holds a roster entry and a notice to the key the `Welcome` proved, since before the first
      * `Welcome` a challenge is anyone's to sign (#4123, #4429, #4433). After it, only one naming the same host key and room is recorded here (#4427).
      * Guarded by [lock].
      *
-     * The challenge is also the exchange the direct `Welcome` from that sender must be signed over
-     * ([KeyAdmission.checkWelcome], personas Task 5.3), and it names the Hello it answered
-     * ([Challenge.joinerNonce]), so a record left from an earlier Hello admits nothing under a later
+     * A challenge is also the exchange the direct `Welcome` from that sender must be signed over
+     * ([KeyAdmission.checkWelcome], personas Task 5.3). A record is of one Hello ([AnsweredHello.answers]),
+     * so one left from an earlier Hello admits nothing under a later
      * one ([takeDirectWelcome]). One map, not a key map beside a challenge map, so the proven key and
      * the exchange cannot drift apart.
+     *
+     * Single use belongs to the Hello: once a `Welcome` over any of its challenges was taken, the record is closed
+     * ([AnsweredHello.isClosed]). Any later direct `Welcome` for that Hello is refused before a byte of it is decoded
+     * (personas Task 5.3), and no further challenge for it is answered, so a replayed one cannot open the record again.
      *
      * Several senders can be here on a flat fabric: a co-joiner's stray challenge is answered too, since
      * it costs nothing, and proves only that the co-joiner holds some key. [hostPeerId] is still the
      * first sender here whose `Welcome` arrives.
      */
-    private val answeredChallenges = mutableMapOf<PeerId, AnsweredChallenge>()
-
-    /**
-     * One answered [challenge], and whether a direct `Welcome` over it has been [welcomed] already:
-     * an exchange admits once, so any later direct `Welcome` for it is refused before a byte of it is
-     * decoded (personas Task 5.3). A record a Welcome admitted is never replaced by a challenge for
-     * the same Hello ([answerChallenge]), so a replayed challenge cannot reset [welcomed]: single use
-     * belongs to the Hello. Guarded by [lock], as the map holding it is.
-     */
-    private class AnsweredChallenge(val challenge: Challenge) {
-        var welcomed: Boolean = false
-    }
+    private val answeredHellos = mutableMapOf<PeerId, AnsweredHello>()
 
     /**
      * **Joiner only.** For each sender, the challenge of the exchange whose direct `Welcome` this
      * joiner last took from it ([takeDirectWelcome]): the host key and room a pass from that sender is
-     * checked against. Not [answeredChallenges]' record,
-     * whose challenge no `Welcome` has yet closed. Only a `Welcome` that checked moves it.
+     * checked against. Not [answeredHellos]' record,
+     * whose challenges no `Welcome` may have closed yet. Only a `Welcome` that checked moves it.
      *
      * **Its host key and room id never change once set (#4427):** [answerChallenge] records no later
      * challenge from that sender naming another, and a `Welcome` is taken only over a recorded one. So
@@ -4251,6 +4247,10 @@ internal class SeamRoom(
      *
      * It is the same Hello, with the same nonce, so whichever copy the host answers is the latest. A peer that leaves and
      * comes back is told again: what it had of this joiner went with its link.
+     *
+     * A host can get both the broadcast and this, as one does that takes another id on the channel in answer to the first
+     * (a hub that hosts as a chosen id). It challenges each copy, and the joiner takes the `Welcome` over either
+     * ([AnsweredHello], #4917).
      */
     private suspend fun sayHelloToNewcomers(hello: ByteArray, listed: Set<PeerId>) = coroutineScope {
         val telling = launch {
@@ -4970,8 +4970,9 @@ internal class SeamRoom(
                 return
             }
         }
-        // Single use belongs to the Hello, not to the record (personas Task 5.3): a challenge for a
-        // Hello this sender's Welcome already admitted, the host's own replayed, is not answered again,
+        // Single use belongs to the Hello, not to one challenge (personas Task 5.3): a challenge for a
+        // Hello this sender's Welcome already admitted, the host's own replayed or the one for a second
+        // copy of the Hello (#4917), is not answered,
         // so it cannot make the exchange new and have the same Welcome taken twice. A late answer to
         // an earlier Hello is dropped too, rather than replace a newer record. Both are read under the
         // lock at the write, since the latest Hello can move while the challenge is verified.
@@ -4979,16 +4980,15 @@ internal class SeamRoom(
         // The host is pinned here too (#4427), and nowhere else has to check it: what is not recorded is
         // not answered, and a direct `Welcome` is taken only over a recorded challenge.
         val unanswerable = lock.withLock {
-            val held = answeredChallenges[sender]
+            val held = answeredHellos[sender]?.takeIf { it.answers(answer.challenge.joinerNonce) }
             val pinned = welcomedChallenges[sender]
             when {
                 !answersLatestHello(answer.challenge.joinerNonce) -> "it answers an earlier Hello"
                 pinned != null && !answer.challenge.signsAsTheSameHost(pinned) ->
                     "it names another host key or room than the host this room was admitted by, so it is a forgery, or that host restarted"
-                held != null && held.welcomed && held.challenge.joinerNonce.contentEquals(answer.challenge.joinerNonce) ->
-                    "a Welcome from it already admitted that Hello"
+                held != null && held.isClosed -> "a Welcome from it already admitted that Hello"
                 else -> {
-                    answeredChallenges[sender] = AnsweredChallenge(answer.challenge)
+                    (held ?: AnsweredHello(answer.challenge.joinerNonce).also { answeredHellos[sender] = it }).answered(answer.challenge)
                     judge.answered(answer.challenge.roomId, answer.challenge.hostKey)
                     null
                 }
@@ -5192,13 +5192,13 @@ internal class SeamRoom(
      * **Joiner only.** The direct `Welcome` naming this joiner: it admits the room, or closes a reconnect
      * ([closeReconnect]).
      *
-     * It must pass [KeyAdmission.checkWelcome] against the challenge from [sender] this joiner answered
-     * (personas Task 5.3): a signature by the challenge key over the exchange (ProVerif finding F3), checked
+     * It must pass [KeyAdmission.checkWelcome] against the challenge from [sender] it names, one of those this joiner
+     * answered for its latest Hello ([AnsweredHello], personas Task 5.3): a signature by the challenge key over the exchange (ProVerif finding F3), checked
      * before any host statement is read, and, from a host acting as a persona, statements that hold that key
      * valid for it now.
      *
-     * It fails closed, before anything in the `Welcome` is decoded, unless [sender]'s challenge
-     * answered this joiner's **latest** Hello and no direct `Welcome` over it has been taken yet. So a
+     * It fails closed, before anything in the `Welcome` is decoded, unless [sender] challenged
+     * this joiner's **latest** Hello and no direct `Welcome` for that Hello has been taken yet. So a
      * signed `Welcome` from an earlier exchange, replayed under a later Hello's nonce, admits nothing,
      * and once one `Welcome` has admitted a Hello, a copy carrying a heavy statement list cannot hold
      * the incoming collector up decoding it again (#4084). A refused `Welcome` is logged and dropped, never
@@ -5213,27 +5213,28 @@ internal class SeamRoom(
      */
     private suspend fun takeDirectWelcome(sender: PeerId, welcome: AdmitMessage.Welcome) {
         val (answered, unusable) = lock.withLock {
-            val answered = answeredChallenges[sender]
+            val answered = answeredHellos[sender]
             answered to if (answersLatestHello(welcome.answers)) answered.unusableNow(sender) else "it answers an earlier Hello"
         }
         if (answered == null || unusable != null) {
             logger.info { "room.welcome.refused from=${sender.value}: $unusable" }
             return
         }
+        val challenge = lock.withLock { answered.challenges }.closedBy(welcome.hostWelcome?.let(HostWelcomeV3::decode))
         val checked = checkedOrNull(sender, "welcome") {
-            KeyAdmission.checkWelcome(welcome, answered.challenge, device.key.id, device.persona, device.scheme)
+            KeyAdmission.checkWelcome(welcome, challenge, device.key.id, device.persona, device.scheme)
         } ?: return
         val dropped = mutableListOf<DetachedMember>()
         val (flight, verdict) = lock.withLock {
             // Again, since the lock was let go for the check.
-            val stale = answeredChallenges[sender].takeIf { it === answered }.unusableNow(sender)
+            val stale = answeredHellos[sender].takeIf { it === answered }.unusableNow(sender)
             val verdicts = if (stale == null) judge.welcomed(checked) else listOf(HostVerdict.Refused(stale))
             val seated = verdicts[0] as? HostVerdict.Seated ?: run {
                 logger.info { "room.welcome.refused from=${sender.value}: ${verdicts[0]}" }
                 return
             }
-            answered.welcomed = true
-            welcomedChallenges[sender] = answered.challenge
+            answered.close()
+            welcomedChallenges[sender] = challenge
             hostPeerId = sender
             _hostId.value = sender
             // Write-once, and from this frame alone: it was checked against the exchange it closes (#1594, #4427).
@@ -5249,18 +5250,20 @@ internal class SeamRoom(
         // Fresh: it names the latest Hello, so the pass on it is never a replay (#3221). Kept detached, as a
         // Reject's failure is handled: checking and keeping it suspend.
         welcome.grant?.let { wire ->
-            val pass = IssuedPass(sender, wire, answered.challenge.hostKey, answered.challenge.hostPersona, fresh = true)
+            val pass = IssuedPass(sender, wire, challenge.hostKey, challenge.hostPersona, fresh = true)
             scope.launch { keepPass(pass) }
         }
         flight?.complete(verdict)
     }
 
-    /** **Joiner only; under [lock].** Why a direct `Welcome` from [sender] over this challenge is not to be taken now, or `null`. */
-    private fun AnsweredChallenge?.unusableNow(sender: PeerId): String? = when {
-        this == null -> "no challenge from it was answered, or a newer one has been"
+    /** **Joiner only; under [lock].** Why a direct `Welcome` from [sender] for this Hello is not to be taken now, or `null`. */
+    private fun AnsweredHello?.unusableNow(sender: PeerId): String? = when {
+        this == null -> "no challenge from it was answered, or one for a later Hello has been"
         hostPeerId != null && hostPeerId != sender -> "it is not this room's host"
-        !answersLatestHello(challenge.joinerNonce) -> "its challenge answered an earlier Hello"
-        welcomed -> "a Welcome already admitted that Hello"
+        // Not only a later Hello: a reconnect that begins forgets the Hello, and [judge] hears nothing of that. So this
+        // line alone keeps out a `Welcome` that was being checked when the link tore.
+        latestHelloNonce?.let(::answers) != true -> "its challenge answered an earlier Hello"
+        isClosed -> "a Welcome already admitted that Hello"
         else -> null
     }
 
@@ -5286,7 +5289,7 @@ internal class SeamRoom(
      * seated it, which it does only on a proof that answered its challenge.
      */
     private suspend fun hearHost(sender: PeerId, kind: String, read: suspend () -> StatementCheck<HostClaim>) {
-        val listening = lock.withLock { hostPeerId?.let { it == sender } ?: (sender in answeredChallenges) }
+        val listening = lock.withLock { hostPeerId?.let { it == sender } ?: (sender in answeredHellos) }
         if (!listening) {
             logger.info { "room.$kind.refused from=${sender.value}: it is not this room's host" }
             return
@@ -5366,7 +5369,7 @@ internal class SeamRoom(
      * **Joiner only.** A pass renewed by the host while this member is connected (#3221). Taken only
      * from the identified host, and checked against the key, and the persona,
      * named by the challenge of the exchange whose direct `Welcome` this member last took from it
-     * ([welcomedChallenges]). Not the challenge it answered last ([answeredChallenges]), which no
+     * ([welcomedChallenges]). Not one it answered since ([answeredHellos]), which no
      * `Welcome` has closed yet (#4433).
      */
     private fun handleGrantRenewal(sender: PeerId, renewal: AdmitMessage.GrantRenewal) {
@@ -7954,7 +7957,10 @@ internal class SeamRoom(
     /**
      * Who is to be told, and of what: this room's host, of the seat it gave; or, before the first `Welcome`,
      * each sender whose challenge for the latest Hello was answered, since any of them may be about to seat
-     * this joiner. Nobody, when no challenge has been answered: there is no host key to say it to yet.
+     * this joiner. Nobody, when no challenge has been answered: there is no host key to say it to yet. A `Goodbye`
+     * names a room, a host key and a Hello, and no challenge. So the challenges of one host for two copies of a Hello
+     * (#4917) need only one, which it takes whichever of them it seated this joiner over. One that somebody else
+     * signed under the host's peer id gets its own, which the host refuses, and does not cost the host its.
      *
      * Each names a Hello, so the host can tell it from one said before this device came back. A joiner that has
      * said Hello again since its last `Welcome` cannot know which of the two its seat now belongs to: the host
@@ -7966,9 +7972,11 @@ internal class SeamRoom(
         val nonce = saidHelloNonce ?: return emptyList()
         val host = hostPeerId
         val to = if (host != null) {
-            welcomedChallenges.filterKeys { it == host }
+            welcomedChallenges.filterKeys { it == host }.toList()
         } else {
-            answeredChallenges.mapValues { it.value.challenge }.filterValues { it.joinerNonce.contentEquals(nonce) }
+            answeredHellos.filterValues { it.answers(nonce) }.flatMap { (peerId, hello) ->
+                hello.challenges.distinctBy { it.hostKey to it.roomId }.map { peerId to it }
+            }
         }
         to.flatMap { (peerId, challenge) ->
             val hellos = if (challenge.joinerNonce.contentEquals(nonce)) listOf(nonce) else listOf(nonce, challenge.joinerNonce)

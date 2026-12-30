@@ -131,6 +131,8 @@ has said `Hello` again since its last `Welcome`. Then the host may have seated i
 the later `Hello`, and the member cannot tell which. The host takes the one that is true. The other gains
 nothing for whoever holds it back: the member had said both, so it is gone from either exchange (`BOTH_BYES`
 in the model).
+Before its first `Welcome` it has no host yet, so it says one for each key and room whose challenge it
+answered. A host refuses one that names another key or room.
 
 **A frame is refused before its signature is checked, when it would be refused anyway.** Rules 1 to 4 compare
 what the frame claims, which costs a read. Only a claim that passes them is worth a signature check, and it is
@@ -146,6 +148,10 @@ member drops them and says `Hello` again, since the next list makes them unneces
 three times in one join, and then the admit deadline ends the join. A stranger can still fill the space by
 signing a challenge of its own that the member answers. Somebody who can do that can end the join anyway,
 with an unsigned `Reject`.
+
+**A `Hello` that the host read twice gets a second `Welcome` and a second burst,** when the first proof was taken before the second copy came. The
+member takes the `Welcome` that comes first and refuses the other ([`session.md`](session.md#one-hello-that-the-host-reads-twice)).
+The second burst only repeats what rules 2 and 3 judge anyway (the `…Copies` scopes of the model).
 
 **The burst sends each listed member's entry, then its last notice, if it has one.** Both are already
 signed. So a newcomer is told who is paused. Without that it shows them as connected, with no attacker
