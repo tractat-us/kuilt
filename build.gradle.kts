@@ -1237,10 +1237,9 @@ object RunTestWrapperTimeoutScanner {
 // Every in-process fabric must deliver inbound frames through a bounded buffer, which is the `Spool` primitive
 // or the `AppInbox` of a mesh, which counts bytes too;
 // a raw `Channel<Swatch>(... UNLIMITED ...)` reintroduces the unbounded inbound backlog that
-// caused the #655 OOM. The single sanctioned exception is `FaultySeam` (deterministic loss
-// injection — a test fixture, not a capacity policy). Type-scoped to `Channel<Swatch>` so it
-// catches delivery buffers without flagging legitimate non-delivery channels. Line-based
-// (matches the idiomatic single-line declaration).
+// caused the #655 OOM. No file is exempt: `FaultySeam` was, until it moved to a `Spool`.
+// Type-scoped to `Channel<Swatch>` so it catches delivery buffers without flagging legitimate
+// non-delivery channels. Line-based (matches the idiomatic single-line declaration).
 val forbidUnboundedSwatchDelivery by tasks.registering {
     group = "verification"
     description = "Fails if any source declares an unbounded Channel<Swatch> — use a bounded Spool<Swatch>."
@@ -1248,17 +1247,15 @@ val forbidUnboundedSwatchDelivery by tasks.registering {
     inputs.files(sources).withPropertyName("kotlinSources")
         .withPathSensitivity(PathSensitivity.RELATIVE)
     // See "Guard plumbing" above: the stamp is what makes UP-TO-DATE possible (#1827). The verdict
-    // is a function of file NAMES (the allowlist) and file CONTENTS only, both of which a RELATIVE
-    // fingerprint captures — so a cache hit genuinely means "this exact source was verified green".
+    // is a function of file CONTENTS only, which a RELATIVE fingerprint captures — so a cache hit
+    // genuinely means "this exact source was verified green".
     val stamp = layout.buildDirectory.file("verification/forbid-unbounded-swatch-delivery.ok")
     outputs.file(stamp)
     outputs.cacheIf { true }
     val rootPath = rootDir
-    val allowlist = setOf("FaultySeam.kt")
     doLast {
         val ctor = Regex("""Channel<Swatch>\s*\(""")
         val offenders = sources.files.sortedBy { it.invariantSeparatorsPath }.asSequence()
-            .filter { it.name !in allowlist }
             .flatMap { file ->
                 file.readLines().asSequence().withIndex()
                     .filter { (_, line) -> ctor.containsMatchIn(line) && "UNLIMITED" in line }
@@ -1267,7 +1264,7 @@ val forbidUnboundedSwatchDelivery by tasks.registering {
         if (offenders.isNotEmpty()) {
             error(
                 "Unbounded Swatch delivery channel(s) found — deliver through a bounded Spool<Swatch> " +
-                    "instead (FaultySeam is the only allowed exception):\n  " + offenders.joinToString("\n  "),
+                    "instead:\n  " + offenders.joinToString("\n  "),
             )
         }
         val out = stamp.get().asFile
@@ -3181,7 +3178,6 @@ val forbidUncitedDocCodeBlock by tasks.registering {
         // check-then-set state write. Neither can cite a compiled sample: they exist to show the
         // bug, and a sample that contained them would be a sample of broken code. See #2630.
         "docs/architecture.md" to 1,
-        "docs/extending-fabrics.md" to 2,
         "docs/fabric-delivery-backpressure-design.md" to 2,
         "docs/fabric-delivery-backpressure-plan.md" to 10,
         "docs/gamehosted-bootstrap-design.md" to 4,
@@ -3207,7 +3203,7 @@ val forbidUncitedDocCodeBlock by tasks.registering {
         "Writerside/topics/crdt-quilter.md" to 1,
         "Writerside/topics/crdt-rga.md" to 1,
         "Writerside/topics/fabric-kit.md" to 6,
-        "Writerside/topics/fabrics.md" to 5,
+        "Writerside/topics/fabrics.md" to 4,
         "Writerside/topics/game-bootstrap.md" to 6,
         "Writerside/topics/getting-started.md" to 10,
         "Writerside/topics/install.md" to 4,
@@ -6744,10 +6740,8 @@ val forbidCoroutineLaunchDuringConstruction by tasks.registering {
     // class the stamps were made safe against. Counts are as of #2465, from this scanner — regenerate
     // after a sweep by reading the failure, never by hand.
     val propertyBaseline = mapOf(
-        "kuilt-cluster/src/commonMain/kotlin/us/tractat/kuilt/cluster/RoutedRaftTransport.kt" to 1,
         "kuilt-cluster/src/commonMain/kotlin/us/tractat/kuilt/cluster/RoutedUnicastRouter.kt" to 1,
         "kuilt-liveness/src/commonMain/kotlin/us/tractat/kuilt/liveness/SoloDeadlineDetector.kt" to 1,
-        "kuilt-session/src/commonMain/kotlin/us/tractat/kuilt/session/election/SeamElectionLobby.kt" to 1,
     )
     // The #2482 shape, counted separately for the reason above. Every entry here is an `init { }` whose
     // launched body reads only state declared ABOVE it — i.e. correct today, and correct POSITIONALLY,
@@ -10587,7 +10581,7 @@ val verifyTestResultParity by tasks.registering {
 // type argument is therefore anchored — `<SeamState>` exactly, optionally qualified — rather than
 // "mentions SeamState somewhere".
 //
-// ── The population was TEN, and is SEVEN ─────────────────────────────────────────────────────────
+// ── The population was TEN, and is FIVE ──────────────────────────────────────────────────────────
 // Derived by running this guard with no markers in the tree — which is the only way to derive it,
 // since a scanner that matches nothing produces a baseline identical to one that works. #2627
 // predicted six and all six are real; the four it missed were `DelayedWovenSeam`, `FakeRoom`,
@@ -10605,14 +10599,15 @@ val verifyTestResultParity by tasks.registering {
 // `leave` began tearing the seam too, so it became a gate and the population was EIGHT. `NwSeam` left
 // differently (#4395), and the difference is the guard's own blind spot, so it is stated: its lifecycle
 // is the shared mesh's now (#4572), and the mesh works it out from its `RosterGate`, so no
-// `<SeamState>` token is there for this scan to see. The population this scan sees is SEVEN. Every
-// remaining member's argument is one of the five below. **Do not read that as a floor to defend.**
+// `<SeamState>` token is there for this scan to see. The other fabrics followed it onto the shared
+// layer, and the population this scan sees is FIVE; the stamp file prints the current number. Every
+// remaining member's argument is one of those the message lists. **Do not read it as a floor to defend.**
 // The exemptions are individually reviewable claims, not a quota; if another one stops being true,
 // sweep it and drop this number by one.
 //
 // ── The exemption is a marker in the source, and that is load-bearing ────────────────────────────
 // `forbidProductionDispatcherInTests`' mechanism, for its reason plus one this guard cares about
-// more. The reason is that a reasonless exemption is worthless: the ten flows it marks are each
+// more. The reason is that a reasonless exemption is worthless: the flows it marks are each
 // legitimately not a gate, and it is the *argument* — not the entry — that a reviewer needs. The
 // extra reason is COUPLING. A baseline held in this file is a claim about source in files this PR
 // does not touch, so a sibling PR adding a site lands green against its own base and reds `main`
@@ -10707,9 +10702,9 @@ val forbidBareSeamStateFlow by tasks.registering {
                 }
                 if (reasonless.isNotEmpty()) {
                     append("\n\n  An `// ALLOW-bareSeamState:` marker with an EMPTY reason is itself a ")
-                    append("violation — the reason IS the exemption. Seven flows in this repo are ")
-                    append("legitimately not gates and each says which of the five arguments it is ")
-                    append("relying on; a blank one says only that somebody wanted the build green:\n  ")
+                    append("violation — the reason IS the exemption. Each marked flow ")
+                    append("in this repo says which of the arguments above makes it safe without a ")
+                    append("gate; a blank one says only that somebody wanted the build green:\n  ")
                     append(reasonless.joinToString("\n  "))
                 }
                 if (stale.isNotEmpty()) {
@@ -10735,8 +10730,7 @@ val forbidBareSeamStateFlow by tasks.registering {
                     "      override val state: StateFlow<SeamState> = stateGate.state\n" +
                     "      stateGate.update(rolled)   // a derived/rollup publish; never `Torn`\n" +
                     "      stateGate.tear(reason)     // the close decision, latched single-shot\n" +
-                    "  Worked examples in tree: `LinkSeam`, `MeshSeam`, `RoomHubSeam`, `TieredSeam`, " +
-                    "`CompositeSeam`, `MCSessionLink`, `BridgePeerLink`.\n" +
+                    "  Worked examples in tree: `LinkSeam`, `MuxSeam`, `TieredSeam`, `CompositeSeam`.\n" +
                     "  If this flow genuinely cannot lose a write — every write under one shared lock, " +
                     "an atomic `update {}` CAS, a single-threaded target, a single writer behind a " +
                     "close-once latch, or a constant nothing retains a handle to — keep it and say " +

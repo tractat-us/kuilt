@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.filter
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.FlushOutcome
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.PeerId
@@ -35,7 +36,7 @@ internal class FilteredSeam(
 ) : Seam {
     override val capability: StateFlow<TransportCapability> get() = delegate.capability
     override val selfId: PeerId get() = delegate.selfId
-    override val peers: StateFlow<Set<PeerId>> get() = delegate.peers
+    override val peers: StateFlow<Roster> get() = delegate.peers
     override val state: StateFlow<SeamState> get() = delegate.state
     override val incoming: Flow<Swatch> = sharedIncoming.filter { it.sender == filteredSender }
 

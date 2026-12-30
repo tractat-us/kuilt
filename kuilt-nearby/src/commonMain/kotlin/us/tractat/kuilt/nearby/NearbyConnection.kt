@@ -6,13 +6,18 @@ import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock as withMutex
 import kotlinx.coroutines.withContext
@@ -87,6 +92,9 @@ internal class NearbyConnection(
     /** Whether the radio has said that the endpoint is gone. */
     private val isGone = atomic(false)
 
+    /** Complete as soon as this end closes, before the radio has hung up. Ends the sends that wait. */
+    private val closing = Job()
+
     /** Held while the radio hangs up, so that a second caller waits for the first. */
     private val hangingUp = Mutex()
     private var hungUp = false
@@ -152,9 +160,33 @@ internal class NearbyConnection(
     /** Lost, and not only ended. An app that has stopped reading would keep the mesh from seeing it. */
     override suspend fun awaitLoss(): Throwable = loss.await()
 
-    /** A send that fails, or is cancelled once it has a number, leaves a hole. The next payload shows that to the far end. */
-    override suspend fun send(frame: ByteArray): Unit = sending.withMutex {
+    /**
+     * A send that fails, or is cancelled once it has a number, leaves a hole. The next payload shows that to the far end.
+     *
+     * [close] and [abort] end one that waits, for the radio or for another send. The radio does not promise to do that when it hangs up. They
+     * do not take the payload back: if the radio has it already, it may still go out.
+     */
+    override suspend fun send(frame: ByteArray): Unit = try {
+        coroutineScope {
+            // Undispatched, so that it takes its place among the sends before this suspends.
+            val sent = async(start = CoroutineStart.UNDISPATCHED) { sendInTurn(frame) }
+            select {
+                sent.onAwait { }
+                closing.onJoin {
+                    sent.cancel()
+                    throw NearbySendFailedException("this end closed the link during a send of ${frame.size} bytes")
+                }
+            }
+        }
+    } catch (failure: Throwable) {
+        // A caller that was cancelled as the link closed has to hear of that, and not of the link.
+        currentCoroutineContext().ensureActive()
+        throw failure
+    }
+
+    private suspend fun sendInTurn(frame: ByteArray): Unit = sending.withMutex {
         if (isGone.value) throw NearbySendFailedException("the endpoint is gone")
+        if (closing.isCompleted) throw NearbySendFailedException("this end has closed the link")
         try {
             api.sendBytesPayload(endpointId, numbered(nextOut++, frame))
         } catch (cancelled: CancellationException) {
@@ -170,6 +202,7 @@ internal class NearbyConnection(
      */
     override suspend fun close() {
         ended()
+        closing.complete()
         withContext(NonCancellable) {
             hangingUp.withMutex {
                 if (hungUp) return@withMutex
@@ -185,7 +218,7 @@ internal class NearbyConnection(
         }
     }
 
-    /** [close] neither flushes nor waits for the far end. */
+    /** [close] neither flushes nor waits for the far end, and it ends a send that waits. */
     override suspend fun abort(): Unit = close()
 
     override fun toString(): String = "NearbyConnection($endpointId)"

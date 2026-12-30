@@ -2,6 +2,7 @@ package us.tractat.kuilt.session.election
 
 import kotlinx.coroutines.flow.StateFlow
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.session.Room
 import us.tractat.kuilt.session.admit.HostAdmission
@@ -127,11 +128,11 @@ public interface ElectionLobby {
     public val selfId: PeerId
 
     /**
-     * Live set of connected peers (includes [selfId]). Join / leave / two-group-merge are all just
+     * Who is here: this peer and the others. Join / leave / two-group-merge are all just
      * set changes. Sourced from [us.tractat.kuilt.core.Seam.peers] — never a discovery roster such
      * as `NwLoom.visiblePeers`, which accumulates and never removes.
      */
-    public val peers: StateFlow<Set<PeerId>>
+    public val peers: StateFlow<Roster>
 
     /**
      * The election priority each peer has announced, this peer's own included. The lobby tells every

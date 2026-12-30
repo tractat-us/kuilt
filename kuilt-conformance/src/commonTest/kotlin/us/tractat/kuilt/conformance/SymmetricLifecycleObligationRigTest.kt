@@ -374,30 +374,19 @@ class SymmetricLifecycleObligationRigTest {
     }
 
     /**
-     * The other half of the collapse: a joiner that drops its **own** `selfId` has collapsed too
-     * far, and the two deviations have different causes and different fixes — which is why the
-     * obligation asserts them separately rather than as one set equality. Without this arm the
-     * `selfId ∈ peers` assertion would be a GREEN mutation row, i.e. an unproven assertion.
+     * The other half of the collapse: the torn joiner has nobody else in its roster, but the roster is another peer's.
      *
-     * Both roster decorators lie on `peers.value` and leave `peers.collect` delegating to the real
-     * flow — stated because it is a real limit on what they demonstrate, not a detail. It keeps
-     * `connectedPair`'s continuous `selfId ∈ peers` monitor reading the honest values, so the red is
-     * attributable to the one named assertion instead of racing a monitor that would reach the same
-     * defect an instant earlier and report it under a different message. A genuinely broken seam
-     * would of course be wrong on both surfaces; what these rigs prove is that the obligation's own
-     * assertion catches it, not that it is the only thing that would.
+     * Both roster decorators lie on `peers.value` and leave `peers.collect` to the real flow. So `connectedPair`'s monitor
+     * reads the honest values, and the red comes from the one named assertion.
      */
     @Test
-    fun aJoinerThatDropsItsOwnSelfIdFailsTheCollapseObligation(): TestResult = runTest {
-        val failure = assertFailsWith<AssertionError>(
-            "a joiner whose torn roster is empty rather than { selfId } must FAIL — peers always " +
-                "includes this peer's own id",
-        ) {
-            harnessOver(DecoratingJoinerLoom(InMemoryLoom(), ::SeamWhoseRosterCollapsesTooFar))
+    fun aTornJoinerThatShowsAnothersRosterFailsTheCollapseObligation(): TestResult = runTest {
+        val failure = assertFailsWith<AssertionError>("a joiner whose torn roster is another peer's must FAIL") {
+            harnessOver(DecoratingJoinerLoom(InMemoryLoom(), ::SeamThatShowsAnothersRosterOnceTorn))
                 .runPeersCollapseToSelfIdWhenTorn(this)
         }
         assertAll(
-            { assertRedOn("the JOINER's collapsed roster is { selfId }, not empty", failure) },
+            { assertRedOn("the JOINER's roster once Torn is still the one of its own selfId", failure) },
             { assertArmCount(1, failure) },
         )
     }
@@ -613,44 +602,43 @@ class SymmetricLifecycleObligationRigTest {
      */
     private class SeamThatKeepsAdvertisingARemotePeerOnceTorn(private val delegate: Seam) : Seam by delegate {
         private val overridden = OverridablePeers(delegate.peers)
-        override val peers: StateFlow<Set<PeerId>> = overridden
+        override val peers: StateFlow<Roster> = overridden
         override suspend fun close(reason: CloseReason) {
             delegate.close(reason)
-            overridden.overrideWith(delegate.peers.value + PHANTOM_REMOTE)
+            overridden.overrideWith(Roster(delegate.selfId, delegate.peers.value.others + PHANTOM_REMOTE))
         }
     }
 
     /**
-     * A joiner whose torn roster collapses to `emptySet()` rather than to `{ selfId }` — the *other*
-     * deviation `peersCollapseToSelfIdWhenTorn` names, and the one a single set-equality assertion
-     * would have folded into the first.
+     * A joiner whose torn roster is another peer's, with nobody else in it — the *other* deviation
+     * `peersCollapseToSelfIdWhenTorn` names.
      */
-    private class SeamWhoseRosterCollapsesTooFar(private val delegate: Seam) : Seam by delegate {
+    private class SeamThatShowsAnothersRosterOnceTorn(private val delegate: Seam) : Seam by delegate {
         private val overridden = OverridablePeers(delegate.peers)
-        override val peers: StateFlow<Set<PeerId>> = overridden
+        override val peers: StateFlow<Roster> = overridden
         override suspend fun close(reason: CloseReason) {
             delegate.close(reason)
-            overridden.overrideWith(emptySet())
+            overridden.overrideWith(Roster(PHANTOM_REMOTE))
         }
     }
 
     /**
      * A [StateFlow] that reports [overrideWith]'s value from `value` once set, and delegates
      * everything else — `collect` included — to the real flow. See
-     * [aJoinerThatDropsItsOwnSelfIdFailsTheCollapseObligation] for why `collect` is deliberately
+     * [aTornJoinerThatShowsAnothersRosterFailsTheCollapseObligation] for why `collect` is deliberately
      * left honest.
      */
     @OptIn(ExperimentalForInheritanceCoroutinesApi::class)
     private class OverridablePeers(
-        private val delegate: StateFlow<Set<PeerId>>,
-    ) : StateFlow<Set<PeerId>> by delegate {
-        private var override: Set<PeerId>? = null
-        fun overrideWith(value: Set<PeerId>) {
+        private val delegate: StateFlow<Roster>,
+    ) : StateFlow<Roster> by delegate {
+        private var override: Roster? = null
+        fun overrideWith(value: Roster) {
             override = value
         }
 
-        override val value: Set<PeerId> get() = override ?: delegate.value
-        override val replayCache: List<Set<PeerId>> get() = listOf(value)
+        override val value: Roster get() = override ?: delegate.value
+        override val replayCache: List<Roster> get() = listOf(value)
     }
 
     // `assertRedOn` / `assertArmCount` are shared with [SymmetricDeliveryObligationRigTest]; see
