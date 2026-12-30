@@ -26,16 +26,12 @@ import kotlin.random.Random
  * [join] opens a WebSocket to the [WebSocketAdvertisement] URL and returns a mesh spoke
  * [Seam]: it exchanges the in-band greeting
  * ([us.tractat.kuilt.core.fabric.MeshSeam]'s Hello) so both ends learn each other's
- * [PeerId] over the wire. This is exactly what a `MuxServerLoom` hub requires — it
- * handshakes every accepted connection as a mesh spoke — and it is why this loom exists:
- * pointing a [KtorClientLoom] at a `MuxServerLoom` hub silently never completes admit
- * (a [KtorClientLoom] returns a 2-peer [WebSocketSeam] with **no** in-band handshake, so
- * the hub's preamble is never satisfied). Before this loom, every consumer hand-rolled the
- * `peerMesh(selfId, listOf(WebSocketConnection(session)), dispatcher)` base itself.
+ * [PeerId] over the wire. A `MuxServerLoom` hub needs a mesh spoke at the other end. A [KtorClientLoom]
+ * greets too, but offers only what a session of two needs, so the hub refuses it and its `join` throws
+ * [us.tractat.kuilt.core.fabric.LinkNotOpenedException].
  *
- * **Pairing:** `KtorMeshClientLoom` ↔ [us.tractat.kuilt.core.MuxServerLoom] hub — hub-spoke
- * mesh with a greeting. Contrast [KtorClientLoom] ↔ [KtorServerLoom]/[KtorRoomHost] —
- * a 2-peer relay with no in-band handshake.
+ * **Pairing:** `KtorMeshClientLoom` ↔ [us.tractat.kuilt.core.MuxServerLoom] hub, for a mesh of many.
+ * [KtorClientLoom] ↔ [KtorServerLoom]/[KtorRoomHost], for a session of two.
  *
  * **PeerId discovery:**
  *  - This spoke's own [PeerId] is the one the rendezvous chooses ([Rendezvous.selfId]), or else

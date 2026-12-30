@@ -74,8 +74,14 @@ for the design rationale.
 ## Transport SPI (`Connection`)
 
 `Connection` is the point-to-point SPI a stream-based transport implements: a
-duplex, message-framed link between exactly two peers. It is not a `Seam`.
-`peerMesh()` weaves a list of `Connection`s into a fully-connected N-peer `Seam`
-via a greeting that exchanges peer identities and deduplicates
-simultaneous dials. See `:kuilt-stream` for the `framed()` adapter that wraps a
+duplex, message-framed link between exactly two peers. It is not a `Seam`. Its
+`LinkTraits` say what the link can do. One of these makes a `Seam` of it, and brings
+the greeting, the roster and the handling of slow peers:
+
+- `greeted()`: one link, two peers.
+- `peerMesh()`: a list of links, one to each peer. If two peers dial each other at once, one link stays.
+- `hubMesh()`: the same for a server, which may be empty between its clients.
+- `fabricMesh()`: the same for a radio that finds and connects its peers by itself.
+
+See `:kuilt-stream` for the `framed()` adapter that wraps a
 byte-stream source/sink as a `Connection` with 4-byte length-prefix framing.

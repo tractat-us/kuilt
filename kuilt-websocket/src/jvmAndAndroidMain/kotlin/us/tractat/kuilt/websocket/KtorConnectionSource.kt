@@ -27,9 +27,8 @@ import kotlin.time.Duration
  * which accept object the server installs on the route.
  *
  * **Pairing:** feed this source to a [us.tractat.kuilt.core.MuxServerLoom] hub, and have spokes
- * join it with [KtorMeshClientLoom] — both sides speak the in-band greeting. A
- * [KtorClientLoom] is the wrong client here: it returns a 2-peer [WebSocketSeam] with no in-band
- * handshake, so admit against this hub never completes. ([KtorClientLoom] pairs with the relay
+ * join it with [KtorMeshClientLoom]. A [KtorClientLoom] is the wrong client here: it offers only what a
+ * session of two needs, so the hub refuses it. ([KtorClientLoom] pairs with the relay
  * topology — [KtorServerLoom]/[KtorRoomHost] — instead.)
  *
  * Two constructors decide what a link carries. One attests each link from its upgrade request

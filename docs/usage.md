@@ -76,7 +76,7 @@ seam.close()
 > throws the queue away. Call `seam.flush(timeout)` between a last `broadcast` or `sendTo` and `close`.
 
 > **Keep collecting `incoming`.** To the other peers, an app that stops looks like one that has gone
-> away. On `:kuilt-nw` they drop it after about 10 seconds.
+> away. Over a network they drop it after about 10 seconds.
 
 > **Collect `incoming` once.** It is a single-collection flow — all peers' frames
 > arrive on it in order, delivered to one collector. A second concurrent collector
@@ -128,7 +128,7 @@ val room: Room = factory.host(
 // The roster holds admitted members only — never raw, unidentified peers.
 scope.launch { room.roster.collect { members -> render(members) } }
 
-// Membership transitions: Joined / Left / Partitioned / Recovered / WindowOpened / Resumed / Readmitted / HostLost.
+// What changed, one event at a time: Joined, Left, Partitioned, Resumed, HostLost and more (see MembershipEvent).
 scope.launch { room.events.collect { event -> handle(event) } }
 
 // Frames from admitted members, tagged with the sender. Single-collection, like Seam.incoming.
@@ -152,30 +152,35 @@ mints a new id sends the new one. The host records it as the member's
 `MemberIdentity.deviceId`. A device that only hosts, such as a server, builds a
 `SeamHostRoomFactory` instead. It takes no device id and cannot join.
 
-**Host loss is terminal — there is no auto-election.** When a joiner's link to
-the host drops permanently, the room emits `MembershipEvent.HostLost` and
-`broadcast`/`sendTo` become silent no-ops. The room does not promote a new host;
-the consumer decides what to do (tear down, start a new session, etc.). A room of either role that
-can no longer read its seam ends the same way, with `Left(self, LeaveReason.Error(…))`: treat that as
-terminal too.
+**A room ends when its host is gone for good.** Nobody else becomes the host by itself. A joiner gets
+`MembershipEvent.HostLost`, and `broadcast` and `sendTo` do nothing from then on. Your app decides what
+comes next, such as a new room. A room of either role that can no longer read its seam ends too, with
+`Left(self, LeaveReason.Error(…))`.
 
-**Reconnect/resume.** Keep the existing room after a transport tear. A
-`SeamRoomFactory` joiner says Hello again automatically within the host's reconnect
-window, and the device key its Hello proves restores the held seat, unless the
-device was revoked since it was admitted (then the host's `AdmissionPolicy` decides
-it afresh at that Hello); there is no token and nothing to call. The loom must heal the same seam instance with the same
-`selfId`; `MuxClientLoom` and `NwLoom` provide this. A loom that returns a new seam
-leaves the old room torn and reconnect ends in `HostLost`. So does a host that
-restarts under its old peer id with a new device key or a new `Room.roomId`: a room
-is pinned to the host that first admitted it, so join again with a fresh one. A rebuilt room needs
-no token: its `Hello` proves the device key, and a host still holding the seat under
-the same peer id restores it. Under a new peer id it takes over a held seat of its
-key whose member is partitioned, and the old member leaves with
-`LeaveReason.Superseded`; beside a connected seat it gets a seat of its own. Peer ids
-are per-process: while the successor holds the seat, a Hello under the superseded id,
-is refused with `RejectCode.Superseded`. The replaced process ends `Left(self, Superseded(by))`,
-and a new one reusing the id ends in `AdmissionFailed`, so never reuse one. See the
-[resume recipe](agent-cookbook/session.md#rejoin--reconnect).
+**After a lost link, keep the room.** A joiner of a `SeamRoomFactory` says Hello again by itself. Its device
+key proves who it is, and it gets its seat back if it comes within the host's reconnect window. You call
+nothing and store no token. If the device was revoked in the meantime, the host's `AdmissionPolicy` decides
+afresh.
+
+That needs a loom that brings the **same** `Seam` back to life when it is woven again. `MuxClientLoom` and
+`NwLoom` do. A loom that makes a new `Seam` for each `join`, such as `KtorClientLoom`, does not. Then the room ends in
+`HostLost`, and you join again.
+
+**Joining again with a new room works too, after an app was killed as well.** Take a new peer id for each
+process, as the looms do by default. The device key does the rest:
+
+| The host still has the old seat, and | You get |
+|---|---|
+| you come with the same peer id | the seat back |
+| you come with a new peer id, and the old link is known to be lost | the seat, and the old member leaves with `LeaveReason.Superseded` |
+| you come with a new peer id, and the old link still counts as up | a seat of your own beside it |
+
+An id whose seat was taken over is used up. A Hello under it is refused with `RejectCode.Superseded`, so never give
+it to a new process.
+
+A room is also tied to the host that first let it in. If that host starts again with a new device key or a new
+`Room.roomId`, the old room ends in `HostLost`, and you join again. The [resume recipe](agent-cookbook/session.md#rejoin--reconnect)
+has the rest.
 
 `SeamRoomFactory` takes an injectable `clock: () -> Instant` and a
 `HeartbeatConfig`; tests pass virtual time and tight intervals, production uses
@@ -236,9 +241,8 @@ and `serverPeerId` for the device: a client told any other id refuses the host.
 ### Per-dial credentials
 
 Suppose your server wants a fresh, single-use auth ticket on every connection.
-You could bake one into the `url` above — but kuilt reconnects transparently
-behind your back when a link drops, and it re-dials the *same* advertisement, so
-that one-shot ticket is already spent by the first reconnect. What you want is a
+You could bake one into the `url` above. But a room that comes back after a lost link
+dials the *same* advertisement again, and by then that one-shot ticket is spent. What you want is a
 way to mint a *new* ticket for each dial. That's a **weft**: a small function
 kuilt calls right before every connection attempt, including every reconnect.
 
@@ -269,8 +273,12 @@ ticket-in-query is the honest ceiling there.
 
 A client of a hub (`KtorMeshClientLoom`, or `KtorHubLinkLoom` for a persona) gets a new `Seam` with each `join`.
 Say your phone sleeps and its socket dies. The hub may not have noticed, and still
-holds the dead link when you dial. You are back in at the first dial all the same, also with a new loom or after your app has started again.
-In [two rare cases](extending-fabrics.md#n-peer-cluster-meshseam) a hub with one mesh for everybody takes a second dial.
+holds the dead link when you dial. You are back in at the first dial all the same.
+In [two rare cases](extending-fabrics.md#dialling-again) a hub with one mesh for everybody takes a second dial.
+
+**Keep your loom, or give the new one the same `selfId`.** A loom without one makes up an id when it is built. With a new id the
+others see a second person, until the hub lets go of the old link.
+In a room the device key settles it, [as above](#the-membership-layer-kuilt-session).
 
 - **`MuxServerLoom` writes to the link it last heard you on,** so your new one takes over as soon as your room says its
   first word there. It holds an id only
@@ -413,51 +421,11 @@ local, so a peer holding the same channel name is not told about it.
 
 ## Writing your own fabric
 
-Implement `Loom` (and a private `Seam`), then **prove it conforms** by
-subclassing `SeamConformanceSuite`:
+You have a transport that kuilt does not know, such as an RPC library or a radio. You write a `Connection` for one link, a `Loom`
+that hands it to `greeted()` or to a mesh, and a test class that runs `SeamConformanceSuite` over the two. You do not write a `Seam`.
+[Writing a fabric](extending-fabrics.md) goes through it with an example that runs.
 
-```kotlin
-class MyFabricLoom : Loom {
-    override suspend fun weave(rendezvous: Rendezvous): Seam = when (rendezvous) {
-        is Rendezvous.New -> TODO("host")
-        is Rendezvous.Existing -> TODO("join")
-    }
-    // Override capability(), never availability() — the latter is derived from it.
-    // A fabric that has checked nothing says Unknown, with the reason, and never Available:
-    // an app turns this into guidance for the person holding the device.
-    override fun capability(): TransportCapability = TransportCapability(
-        roles = setOf(TransportRole.Data),
-        availability =
-            if (myRadioPresent()) FabricAvailability.Available
-            else FabricAvailability.Unavailable("my radio is off"),
-        // A no carries its reason. Say yes only where every seam you weave will.
-        encrypted = Claim.No("my radio sends in the clear"),
-        confirmsFlush = Claim.No("my radio does not say when its queue is empty"),
-        watchesPath = Claim.No("nothing here watches the radio once a session is up"),
-        reach = Reach.DIRECT,
-        features = LinkFeatures.none("my fabric opens its own links"),
-    )
-}
-
-// In commonTest — this is your contract test. If it's green, you conform.
-// Return the same Loom instance twice for in-process radio fabrics (shared mesh),
-// or distinct host/joiner Looms for role-split fabrics.
-class MyFabricConformanceTest : SeamConformanceSuite() {
-    override fun newLoomPair(): Pair<Loom, Loom> {
-        val loom = MyFabricLoom()
-        return loom to loom  // adjust for role-split fabrics: hostLoom to joinerLoom
-    }
-}
-```
-
-Things the suite will hold you to (see [architecture.md](architecture.md) for the
-full list): `weave(Rendezvous.New(...))` returns a usable `Seam` with a non-empty
-`selfId`; `broadcast`/`sendTo` deliver and stamp `sender`; `peers` tracks
-membership; `incoming` is single-collection and ordered; `close` is idempotent.
-Keep any real-network smoke tests in a separate, `-P`-gated test so the conformance
-suite stays fast and deterministic.
-
-## Provide your own `Tag` for discovery
+### Your own `Tag`
 
 `Tag` is an open interface, not sealed, so each fabric defines its own
 (`WebSocketAdvertisement`, `MDNSAdvertisement`, …). A custom fabric supplies its
@@ -557,7 +525,9 @@ scope.launch {
         val committed = node.propose("set x=1".encodeToByteArray())
         println("committed at index ${committed.index}")
     } catch (e: LeadershipLostException) {
-        // retry with idempotent key
+        // It may be committed or not. To try again safely, see "Exactly-once proposals" below.
+    } catch (e: LogNeedsUpdateException) {
+        // The log holds something that only a newer kuilt can read. Ask for an update, and don't retry.
     }
 }
 ```
@@ -644,11 +614,10 @@ dropped AppendEntries.
 ### Client side
 
 The `CoroutineScope.clusterClient()` extension is the whole client: it joins the
-server relay room, wires the **player relay transport** (the client speaks the
-same `RaftRelay` dialect as the server both ways, so a plain `SeamRaftTransport`
-no longer interoperates — every Raft send is wrapped as a `RaftRelay(dest =
-leader)` addressed to the single relay server, and what the server relays back
-arrives under the name of the node that sent it, `RaftRelay.origin`), runs an
+server relay room, wires the **player relay transport** (every Raft send goes to
+the one relay server as a `RaftRelay(dest = leader)`, and what the server relays
+back arrives under the name of the node that sent it, `RaftRelay.origin`; a plain
+`SeamRaftTransport` does not speak this), runs an
 automatic reconnect loop over a swappable `ManagedSeam`, and returns a
 `ClusterClient`. The one alignment rule: construct the client's loom with its
 `selfPeerId` pinned to the client `NodeId`, so the wire identity the server
@@ -734,14 +703,11 @@ Duplicates are skipped where you fold `ClientSessionTable.shouldApply` into your
 apply loop, not by the transport. `ClientIdentity.Durable`'s KDoc says what a floor
 behind the truth gets, and a clean boot does not rule one out.
 
-### Current scope
+### What has been tested
 
-- M=3 voter mesh is proven under simulation; M=1 is proven over real sockets
-  (`ServerClusterE2ETest`, S3b-3 of #513). Real-socket M>1 E2E is #545.
-- Failover/resume across an entry-server change is unit-tested and
-  sim-proven; the production `clusterClient(loom, …)` reconnect path is
-  pending a stable client identity on the loom (see #544). Use
-  `clusterClientWithNode()` for caller-managed transport in the meantime.
+One server and three servers both run over real sockets, and so does a client that moves to another
+server when its own goes away: `ServerClusterE2ETest`, `ServerClusterM3E2ETest` and
+`ClusterClientFailoverE2ETest` in `examples/`.
 
 See `docs/architecture.md#server-cluster-topology` for the topology design and
 safety rationale.

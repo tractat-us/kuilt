@@ -103,7 +103,8 @@ link, something a customer insists on — and you want a kuilt room on top of it
 reconnect, shared state. You are about to write a length prefix, a read loop that
 reassembles it, and a small "who are you?" exchange so each end learns the other's name.
 
-**Intent:** turn a byte stream you already have into a `Seam`.
+**Intent:** turn a byte stream you already have into a `Seam`. If your transport carries whole messages, skip `framed` and write a
+`Connection` of your own. Never write a `Seam`. [Writing a fabric](../extending-fabrics.md) has all of it, with an example that runs.
 **Primitive:** `framed(source, sink)` (`:kuilt-stream`), then `greeted(connection, selfId, dispatcher, roles)`
 (`:kuilt-core`). Between them that is the whole bridge; the only transport-specific code left is your
 own connect/accept. `framed` wraps a kotlinx-io `Source`/`Sink` as a `Connection` with a 4-byte
@@ -131,16 +132,15 @@ feature off, for a test that plays an older end.
 A transport that hears of a lost link in a callback also implements `LossSignalled`, so that the seam ends even when the
 app has stopped reading.
 
-If you write your own `Connection`, subclass `ConnectionSendConformanceSuite` (`:kuilt-conformance`) once per way your link can die: it holds `send` to throwing an ordinary exception into a live caller rather than a `CancellationException`, and to leaving a cancelled caller cancelled. Its `stalledLink()` asks for a link whose far end reads nothing. If a send waits there, `abort()` has to end it with an ordinary exception too. `abort()` must not flush or wait for the peer, whatever `close()` does: a mesh calls it on a link that has not taken a frame within `stallBound` (10 s by default, a parameter of `peerMesh` and `hubMesh`).
+If you write your own `Connection`, subclass `ConnectionSendConformanceSuite` (`:kuilt-conformance`) once per way your link can die: it holds `send` to throwing an ordinary exception into a live caller rather than a `CancellationException`, and to leaving a cancelled caller cancelled. Its `stalledLink()` asks for a link whose far end reads nothing. If a send waits there, `abort()` has to end it with an ordinary exception too. `abort()` cuts the link at once and ends a `send` that is waiting, so call your library's hard end there, not its `close`. kuilt calls it on a link whose far end has reported nothing for `MeshLimits.stallBound` (10 s by default).
 
 **The size ceiling is symmetric, and publishing it matters as much as enforcing it.**
 `maxFrameSize` (default `DEFAULT_MAX_FRAME_SIZE`, 16 MiB) is checked in both directions: an oversize
 `send` throws `FrameTooLargeException` before writing a byte, and a hostile length prefix on the wire
-throws *before anything is allocated for it*. The same number then travels upward as
-`LinkTraits.sends` and surfaces as `Seam.maxPayloadBytes` — the budget
-[Payload limits](#payload-limits) tells callers to chunk to. A fabric that says `Unknown` leaves
-that whole mechanism inert, which is why TCP is the in-tree fabric held to the number rather than
-declaring the gap away.
+throws *before anything is allocated for it*. The same number is the link's `LinkTraits.sends`. On a
+link with no features it is also `Seam.maxPayloadBytes`, the budget that [Payload limits](#payload-limits)
+tells callers to keep to. On a paced link a larger frame goes in pieces, so there the budget can be more than
+one message of the transport.
 
 <!-- verbatim from kuilt-stream/src/commonTest/kotlin/us/tractat/kuilt/stream/FramedTest.kt#rejectsOversizePrefixWithoutAllocating -->
 ```kotlin
@@ -914,7 +914,7 @@ internal class HubDialer(private val dial: suspend () -> Connection, private val
 became of yours (`AddedLink`): in use, a duplicate, or turned away and for how long.
 
 Never dial like that each time discovery sights the peer, since every such dial replaces the link. Go on dialling a peer that is not in `peers`: in
-[two rare cases](../extending-fabrics.md#n-peer-cluster-meshseam) the first dial can still lose to the dead link, and the next one wins.
+[two rare cases](../extending-fabrics.md#dialling-again) the first dial can still lose to the dead link, and the next one wins.
 
 This is about two links in one mesh: `hostedMesh`, `hostedOverlay`, or a mesh of your own. A `MuxServerLoom` gives each link a mesh
 of its own, and writes to the link it last heard the peer on. So a new link takes over with its first frame.

@@ -602,6 +602,15 @@ fun tapPrice(price: Int): Boolean =
 
 The guide is `Writerside/topics/crdt-jsoncrdt.md`, with a page each on sharing (`crdt-jsoncrdt-sharing.md`) and on storing (`crdt-jsoncrdt-storing.md`).
 
+## A new version of your app in a shared room
+
+**Intent:** ship a version of your app that shares something new, such as another field in a value, another word in its enum or another kind of move, while some people in the room still run the old one.
+**Primitive:** none. kuilt looks after its own messages, and carries your values without reading them. So put what is new beside the old value, never inside it: under a new key, if the old app ignores a key that it does not know and can read the value there, and otherwise in a second `Quilter` on a channel of its own. Release the reading first, and the writing some weeks later.
+
+An old app that meets a value it cannot read loses that whole change, and everything its author writes after it. Your code hears nothing: the only trace is one warning in that phone's log. Setting `ignoreUnknownKeys` is worse. The old phone then keeps the value without the new field and hands that on, and the copies never agree again. In a game, a move that the old app cannot read stops the game there on that phone.
+
+Don't put a kuilt version into the shared state for this. `Quilter.peersAhead` and `RaftNode.needsUpdate` already say when somebody runs a kuilt that this one cannot follow, and they say nothing about your own values. [When people in a room run different versions of your app](../usage.md#when-people-in-a-room-run-different-versions-of-your-app) has the whole list.
+
 ## Scaling to many peers
 
 Everyone-talks-to-everyone is fine for a card game and stops working for a room of a hundred:
