@@ -393,7 +393,7 @@ measured, and may give other times.
 
 `MeshConformanceSuite.aMemberThatStopsReading` asks every mesh for what this page says: a
 member that stops reading does not keep the others from hearing, and is let go. A harness whose fabric falls
-short says in which way, and the test checks that claim. What was measured on 2026-12-25, but for WebSocket, which is as of step 3 of
+short says in which way, and the test checks that claim. What was measured on 2026-12-25, but for WebSocket, which was measured on the shared mesh of
 [`link-layer.md`](link-layer.md):
 
 | Mesh | Others go on hearing | The member is let go |

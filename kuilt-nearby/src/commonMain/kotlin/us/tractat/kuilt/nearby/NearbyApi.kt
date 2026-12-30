@@ -81,7 +81,10 @@ public interface NearbyApi {
 
     // ── data ─────────────────────────────────────────────────────────────────
 
-    /** Send a raw bytes payload to [endpointId]. */
+    /**
+     * Send a raw bytes payload to [endpointId], and return once the radio has it. A session that hangs up cancels a send that has not returned.
+     * So this must end when it is cancelled, whether or not the payload still goes out.
+     */
     public suspend fun sendBytesPayload(endpointId: String, bytes: ByteArray)
 
     // ── event flows ──────────────────────────────────────────────────────────

@@ -5,6 +5,8 @@ package us.tractat.kuilt.nearby
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
@@ -13,9 +15,11 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import us.tractat.kuilt.core.fabric.Flush
 import us.tractat.kuilt.core.fabric.FrameLimit
 import us.tractat.kuilt.core.fabric.Path
+import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -244,6 +248,79 @@ class NearbyConnectionTest {
             { assertIs<Path.No>(link.traits.path) },
             { assertEquals(emptySet(), link.traits.native) },
         )
+    }
+
+    /** One waits for the radio, and one behind it for its turn. The radio itself says nothing (#4951). */
+    private fun assertEndsTheSendsThatWait(end: suspend (NearbyConnection) -> Unit) = runTest {
+        api.onSend = { awaitCancellation() }
+        val hungUp = CompletableDeferred<Unit>()
+        api.onDisconnect = { hungUp.await() }
+        val sends = List(2) { async(start = CoroutineStart.UNDISPATCHED) { runCatchingCancellable { link.send(byteArrayOf(1)) } } }
+        assertTrue(sends.none { it.isCompleted }, "rig: both wait")
+
+        val ending = launch { end(link) }
+        runCurrent()
+        val outcomes = sends.map { if (it.isCompleted) it.await().exceptionOrNull() else null }
+        assertTrue(ending.isActive, "rig: the radio is still hanging up")
+        hungUp.complete(Unit)
+        sends.forEach { it.cancel() }
+
+        outcomes.forEach { assertIs<NearbySendFailedException>(it) }
+    }
+
+    @Test
+    fun anAbortEndsTheSendsThatWait() = assertEndsTheSendsThatWait { it.abort() }
+
+    @Test
+    fun aCloseEndsTheSendsThatWait() = assertEndsTheSendsThatWait { it.close() }
+
+    /** Whichever comes first, and also while the radio is still giving the send up. A caller that is told of a failure instead would carry on. */
+    @Test
+    fun aCallerCancelledAsTheLinkClosesHearsOfItsOwnCancellation() = runTest {
+        suspend fun heard(cancelAndClose: suspend (Job, NearbyConnection) -> Unit): Throwable {
+            val givenUp = CompletableDeferred<Unit>()
+            val api = OneEndpointApi().apply { onSend = { withContext(NonCancellable) { givenUp.await() } } }
+            val link = NearbyConnection(ENDPOINT, api)
+            val outcome = CompletableDeferred<Throwable>()
+            val sending = launch(start = CoroutineStart.UNDISPATCHED) {
+                try {
+                    link.send(byteArrayOf(1))
+                } catch (failure: Throwable) {
+                    outcome.complete(failure)
+                    throw failure
+                }
+            }
+            cancelAndClose(sending, link)
+            givenUp.complete(Unit)
+            sending.join()
+            return outcome.await()
+        }
+        val cancelledFirst = heard { sending, link -> sending.cancel(); link.abort() }
+        val closedFirst = heard { sending, link -> link.abort(); sending.cancel() }
+        val closedAWhileBefore = heard { sending, link -> link.abort(); runCurrent(); sending.cancel() }
+        assertAll(
+            { assertIs<CancellationException>(cancelledFirst, "cancelled first") },
+            { assertIs<CancellationException>(closedFirst, "closed first") },
+            { assertIs<CancellationException>(closedAWhileBefore, "closed a while before") },
+        )
+    }
+
+    /** So sends that are started in order go out in order, with no other coroutine in between. */
+    @Test
+    fun aSendIsWithTheRadioBeforeItsCallerFirstWaits() = runTest {
+        var started = 0
+        api.onSend = { started++; awaitCancellation() }
+        val sending = launch(start = CoroutineStart.UNDISPATCHED) { link.send(byteArrayOf(1)) }
+        val atOnce = started
+        sending.cancelAndJoin()
+        assertEquals(1, atOnce)
+    }
+
+    @Test
+    fun aSendAfterTheCloseFailsAndTheRadioHearsNothing() = runTest {
+        link.close()
+        assertFailsWith<NearbySendFailedException> { link.send(byteArrayOf(1)) }
+        assertEquals(emptyList(), api.sent)
     }
 
     private class OneEndpointApi : SilentNearbyApi() {
