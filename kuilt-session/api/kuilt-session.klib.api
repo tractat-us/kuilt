@@ -192,7 +192,7 @@ abstract interface us.tractat.kuilt.session.election/ElectionLobby { // us.tract
     abstract val host // us.tractat.kuilt.session.election/ElectionLobby.host|{}host[0]
         abstract fun <get-host>(): kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.core/PeerId> // us.tractat.kuilt.session.election/ElectionLobby.host.<get-host>|<get-host>(){}[0]
     abstract val peers // us.tractat.kuilt.session.election/ElectionLobby.peers|{}peers[0]
-        abstract fun <get-peers>(): kotlinx.coroutines.flow/StateFlow<kotlin.collections/Set<us.tractat.kuilt.core/PeerId>> // us.tractat.kuilt.session.election/ElectionLobby.peers.<get-peers>|<get-peers>(){}[0]
+        abstract fun <get-peers>(): kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.core/Roster> // us.tractat.kuilt.session.election/ElectionLobby.peers.<get-peers>|<get-peers>(){}[0]
     abstract val priorities // us.tractat.kuilt.session.election/ElectionLobby.priorities|{}priorities[0]
         abstract fun <get-priorities>(): kotlinx.coroutines.flow/StateFlow<kotlin.collections/Map<us.tractat.kuilt.core/PeerId, kotlin/Int>> // us.tractat.kuilt.session.election/ElectionLobby.priorities.<get-priorities>|<get-priorities>(){}[0]
     abstract val selfId // us.tractat.kuilt.session.election/ElectionLobby.selfId|{}selfId[0]

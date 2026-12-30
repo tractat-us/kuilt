@@ -87,10 +87,9 @@ API and a `@Test` that reads a gate and returns early reports **passed**, not `s
   quantity. Clamping a quantity into range is fine; truncating or padding a wrong-width nonce
   launders the proof of a malformed or forged frame into a valid-looking value, and the forger
   simply receives whichever in-range value the reshaping picks.
-- **A seam's `peers` is a `RosterGate`, not a bare `MutableStateFlow<Set<PeerId>>`** (`:kuilt-core`, `public`), unless
-  its roster never changes but for the close, and then it holds a `Roster`, which cannot lack the seam's own id. No lexical guard backs this (#2654): of the 23 bare flows of peer
-  ids in production sources, 10 are the roster of a `Seam` or `Room` and 13 are something else, such as who has yet to
-  answer. The text of the two is the same, so it takes types to tell them apart.
+- **A seam's `peers` is a `RosterGate`, not a bare `MutableStateFlow<Roster>`** (`:kuilt-core`, `public`), unless
+  its roster never changes but for the close. The type sees to the seam's own id, but not to the end (#2654): only the
+  gate refuses a peer that comes after the close. No lexical guard backs this.
   `SeamConformanceSuite.peersCollapseToSelfIdWhenTorn` holds each fabric to the result.
 - **A seam's `state` is a `SeamStateGate`, not a bare `MutableStateFlow<SeamState>`** (`:kuilt-core`,
   `public`). The close decision and the flow write have to be one atomic step: guarding the write

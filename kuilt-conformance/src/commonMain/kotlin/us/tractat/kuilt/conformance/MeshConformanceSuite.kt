@@ -103,7 +103,7 @@ public abstract class MeshConformanceSuite {
         seams.forEach { seam ->
             val allPeers = seam.peers.value
             assertEquals(3, allPeers.size, "each peer must see all 3 peers (including self); got $allPeers on ${seam.selfId}")
-            assertTrue(seam.selfId in allPeers, "selfId must be in peers")
+            assertEquals(seam.selfId, allPeers.self, "peers must be the roster of the seam's own selfId")
         }
     }
 
@@ -344,7 +344,7 @@ public abstract class MeshConformanceSuite {
     // ── (6) every peer sees the whole roster, at an arity above the others ───
     //
     // **Renamed from `simultaneousDialsDedupToOneLink` (#2309), which is not what it checks and never
-    // could be.** It reads only `Seam.peers` — a `StateFlow<Set<PeerId>>` — and a surviving duplicate
+    // could be.** It reads only `Seam.peers` — a set — and a surviving duplicate
     // link between two peers changes nothing a set can express. The old inline comment had the causal
     // claim backwards ("no duplicate links causing wrong peer counts or missing peers"): a duplicate
     // link does not cause a wrong peer count, it causes duplicate frame DELIVERY, which is what

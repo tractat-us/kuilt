@@ -14,6 +14,7 @@ import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
@@ -225,7 +226,7 @@ internal class RecordingSeam(private val inner: Seam) : Seam {
 
     override val capability: StateFlow<TransportCapability> get() = inner.capability
     override val selfId: PeerId get() = inner.selfId
-    override val peers: StateFlow<Set<PeerId>> get() = inner.peers
+    override val peers: StateFlow<Roster> get() = inner.peers
     override val state: StateFlow<SeamState> get() = inner.state
     override val incoming: Flow<Swatch> get() = inner.incoming
 

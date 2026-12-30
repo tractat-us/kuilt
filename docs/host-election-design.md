@@ -76,8 +76,8 @@ public suspend fun SeamRoomFactory.electLobby(
 // The lobby: election over live transport peers; NOT a Room.
 public interface ElectionLobby {
     public val selfId: PeerId
-    /** Live connected peers (∪ self). Merge / join / leave are set changes. */
-    public val peers: StateFlow<Set<PeerId>>
+    /** Who is here: this peer and the others. Merge / join / leave are set changes. */
+    public val peers: StateFlow<Roster>
     /** Each peer's announced priority (a `Priority` lobby frame); a silent peer counts as 0. */
     public val priorities: StateFlow<Map<PeerId, Int>>
     /**
