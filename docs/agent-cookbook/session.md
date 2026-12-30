@@ -545,11 +545,11 @@ public suspend fun perMemberFramesSample(room: Room, member: PeerId, onFrame: su
 
 **Keep your `delay` or an acknowledgement until your fabric answers.** Some rooms today answer `Unsupported`, and deleting a working `delay` on one of them just loses the frame sooner. What confirms a drain today, a list that only grows:
 
-- `LinkSeam` (`greeted()`, `identified()`) and a mesh (`peerMesh`, `hubMesh`), over a WebSocket, TCP or WebRTC. A mesh waits for every peer.
-- `NwSeam`, the mesh over Apple's Network.framework. It waits for every peer too.
+- A link of two (`greeted()`) and a mesh (`peerMesh`, `hubMesh`), over a WebSocket, TCP or WebRTC. A mesh waits for every peer.
+- The meshes over Apple's Network.framework (`:kuilt-nw`) and Google Nearby (`:kuilt-nearby`). They wait for every peer too.
 - `InMemoryLoom`.
 
-An OkHttp client, a browser's data channel and Network.framework cannot tell what they still hold. There the far end's kuilt reports what it has read, and `flush` waits for that: a round trip and up to 0.1 s more. So a member whose app has stopped reading can hold it up. Without such reports, from a far end that does not pace the link, it is `Unsupported`.
+An OkHttp client, a browser's data channel, Network.framework and Nearby cannot tell what they still hold. There the far end's kuilt reports what it has read, and `flush` waits for that: a round trip and up to 0.1 s more. So a member whose app has stopped reading can hold it up. Without such reports, from a far end that does not pace the link, it is `Unsupported`.
 
 Everything else answers `Unsupported`, including a room on `RoomHubSeam`. Most do so straight away. Call it before you leave anyway: a seam with a queue of its own empties that first, and a close throws the queue away.
 
@@ -577,7 +577,7 @@ public suspend fun flushThenLeaveSample(
 - **`Drained` is not receipt.** It means a `leave` or `close` that follows goes out behind the frames, so it cannot be what throws them away on this device. They can still be in the transport library's own queue: close the seam or leave the room rather than closing the `HttpClient` or exiting straight after, which can still lose them (read from the source, not run). The link can still die on the way. If you need to know the frame arrived, have the other member answer.
 - **It covers a member that reads slowly, or is still sending.** Its own send fails on the link your close ended, and it still reads what you sent. A member that runs an older kuilt stops reading there, and can lose the tail. With such members about, have the last frame acknowledged.
 - **`Unsupported` is an honest answer you will meet.** A fabric that cannot tell says so, and a seam written before `flush` existed says so by default. Decide what your caller does then; do not treat it as success.
-- **A member that leaves meanwhile does not count.** It took its frames with it, so your `leave` cannot lose them, and one phone that goes does not hide that the others were served. The roster tells who left. `NwSeam` still answers `Failed` for it.
+- **A member that leaves meanwhile does not count.** It took its frames with it, so your `leave` cannot lose them, and one phone that goes does not hide that the others were served. The roster tells who left.
 - **`TimedOut` costs nothing.** The room stays up and the frames stay queued. One member's stalled link is enough to reach it, and leaving afterwards may lose those frames.
 - **It covers what came before it.** A frame sent after `flush` begins is not waited for, so a busy sender cannot starve it, and `Drained` does not mean the queue is empty. Frames the room forwards for other members are best-effort, and a dropped one does not fail a flush.
 - **The farewell a later `leave` sends is not covered**, because that frame does not exist yet.
