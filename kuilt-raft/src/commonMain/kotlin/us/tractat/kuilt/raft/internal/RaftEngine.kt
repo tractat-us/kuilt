@@ -28,6 +28,7 @@ import kotlinx.serialization.cbor.Cbor
 import us.tractat.kuilt.core.BoundedCbor
 import us.tractat.kuilt.core.PayloadTooLarge
 import us.tractat.kuilt.core.describeForLog
+import us.tractat.kuilt.core.keepingTime
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.raft.AutoSerialRefusedException
 import us.tractat.kuilt.raft.ClientId
@@ -469,6 +470,9 @@ internal class RaftEngine(
     /** This node is too old for its log, and has already let the others stand first since it last heard a leader. See [onElectionTimeout]. */
     private var letOthersStandFirst = false
     private var heartbeatJob: Job? = null
+
+    // Where the leader's timer waits: a late heartbeat costs it its office (#4978). All that happens there is a `trySend` into [cmd].
+    private val timed = scope.coroutineContext.keepingTime()
     private var quorumCheckJob: Job? = null
 
     // CheckQuorum: voters (other than self) from whom any response arrived in the current window.
@@ -2264,7 +2268,7 @@ internal class RaftEngine(
         // value, which the onTimeoutNow guards below lean on. Keep both.
         state.resetPeerIndices(otherMembers, firstIndex = state.lastLogIndex + 1L)
         emitTrace(RaftTraceEvent.BecomeLeader(nextClock(), transport.selfId, state.currentTerm))
-        heartbeatJob = scope.launch {
+        heartbeatJob = scope.launch(timed) {
             while (true) {
                 cmd.trySend(EngineCommand.HeartbeatTick)
                 // The Duration overload, NOT `inWholeMilliseconds` (#1991). That floors, so any interval
