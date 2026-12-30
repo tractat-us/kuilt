@@ -116,8 +116,8 @@ Update every device in a room together. Two versions of kuilt whose protocols di
 ## When your app computes hard
 
 A search for the best move can keep every core of a phone busy for seconds. kuilt still tells the others that this phone is there,
-if you called `host` or `join` from `Dispatchers.Default`. Let your own work suspend or yield now and then: pings and Raft
-heartbeats need a turn there too.
+if you called `host` or `join` from `Dispatchers.Default`. Let your own work suspend or yield now and then. If it never
+does, what the others send is not read, and they drop this phone.
 
 With a dispatcher of your own, that is up to you. `Dispatchers.Default.limitedParallelism(n)` counts as your own. Check that
 `delay(100)` on it resumes within 1.1 seconds under your heaviest load. If it takes much longer, the others may drop the phone.

@@ -509,28 +509,43 @@ for ever.
 
 **Where a wait ends in time.** An app may compute on every core. On Apple, with `Dispatchers.Default`, a coroutine that has
 waited then gets no turn until the app is done. libdispatch gives its default queue only as many threads as there are cores, and
-the wake-up has a lower priority than work that the app started from its main thread. A report that waits for a timer does not go
-out, and the far end lets go a phone whose app reads everything (#4978).
+the wake-up has a lower priority than work that the app started from its main thread. Then a clock does not run out, a heartbeat does
+not go out, and what the far end has reported is not read (#4978).
 
 So on Apple a link does not wait there. Its reading loop, writer and clock run on a serial dispatch queue of their own
 (`keepingTime` in `:kuilt-core`), which gets a thread even when every core is taken. The reading loop has to be there with the
 clock. If only the clock kept time, a busy device would let go a peer whose reports it had not read. The bytes that `:kuilt-nw`
 takes from its sockets come in on such a queue too, for the same reason. Both timers that tell a far end that the app goes on run
-there as well: `AppProgress.giveSigns` and `PeerArrivals.awaitRoom`. A room's pings and the Raft leader's heartbeats only wait
-there, and go on where they always ran. No code of the app's runs on such a queue.
+there as well: `AppProgress.giveSigns` and `PeerArrivals.awaitRoom`.
+
+A room's pings, the Raft leader's heartbeats and those of `LeasedPresence` only wait there, and go on where they always ran. A loop
+that ran there as a whole would fill the Raft engine's queue with ticks while the engine gets no turn, and then send them all at once.
 
 The rule for work that waits:
 
 - **No report that keeps a peer waits on a timer alone.**
 - **Other timed work assumes that a wait ends within a tenth of `stallBound`.** On Apple, with `Dispatchers.Default`, kuilt ensures
-  this. With your own dispatcher, check that `delay(100)` on it resumes within 1.1 s under your heaviest load.
+  this for what the two paragraphs above name, and for nothing else. Election timeouts, `Quilter`'s resends and redials may be late
+  there. With your own dispatcher, check that `delay(100)` on it resumes within 1.1 s under your heaviest load.
 
-A view of the default dispatcher, such as `Dispatchers.Default.limitedParallelism(n)`, counts as your own and gets no help.
+A view of the default dispatcher, such as `Dispatchers.Default.limitedParallelism(n)`, counts as your own and gets no help. So no
+loom that runs on Apple makes one.
+
+**Only an app that suspends or yields now and then is covered in full.** If its work never does, nothing on its dispatcher goes on:
+
+- The far end's reports are still read. So this end keeps a peer that reports.
+- What comes in is counted only once a reader on the app's dispatcher has taken it. So a far end that sends gets no report, and lets
+  this end go after its `stallBound`.
+- Pings and heartbeats do not go out.
+
+**One link's work shares one thread.** A `Connection` that an app wrote is called there too. If its `send` blocks the thread, which it
+must not, the clock that would cut the link stops with it, and a stopped peer is never let go.
 
 Measured on a Mac with 36 cores, with twice as many coroutines computing: `delay(100)` on `Dispatchers.Default` mostly did not end
-in 2 s, and on such a queue it ended after 103 to 144 ms. When the app's work never yields, a link still reports and still keeps
-its peer. Pings and Raft heartbeats need a turn on the app's dispatcher as well, so they do not go out then. The `*AppLoadTest`
-classes hold all but that last point. They take the whole machine, so only `apple-nightly` runs them.
+in 2 s, and on such a queue it ended after 102 to 116 ms. A leader that sends a heartbeat every 50 ms left at most 66 ms between two,
+in 4 runs of 2 s, and a follower stands for election after 150 ms at the earliest. The queue has timers of its own for that. With
+those of the coroutines library, whose one timer thread has to wait for a core too, the longest gap was 117 to 155 ms. Other work ran
+on the Mac meanwhile. The `*AppLoadTest` classes hold this. They take the whole machine, so only `apple-nightly` runs them.
 
 ### From model to code
 

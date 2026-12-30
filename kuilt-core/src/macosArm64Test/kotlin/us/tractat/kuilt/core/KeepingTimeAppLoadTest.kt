@@ -75,19 +75,28 @@ class KeepingTimeAppLoadTest {
     /**
      * The far end is another device, and it reports in time. The busy one must read that, or its clock would let go a peer that did nothing wrong. The clock
      * keeps time, so what reads the link has to as well.
+     * The report is on its way for a while, so that it comes while the app computes.
      */
     @Test
     fun aPeerThatReportsIsKeptWhileTheAppNeverYields() {
         val (left, right) = connectionPair()
+        val slow = atomic(false)
+        val underway = object : Connection by right {
+            override suspend fun send(frame: ByteArray) {
+                if (slow.value) delay(IN_TIME)
+                right.send(frame)
+            }
+        }
         val elsewhere = Dispatchers.Default.keepingTime()
         val patience = LinkSettings().withStallBound(1.seconds)
         RealThreadTestScope(Dispatchers.Default).use { scope ->
             val (near, far) = runBlocking {
                 val near = async { greeted(left, PeerId("near"), Dispatchers.Default, emptySet(), settings = patience) }
-                val far = async { greeted(right, PeerId("far"), elsewhere, emptySet(), settings = patience) }
+                val far = async { greeted(underway, PeerId("far"), elsewhere, emptySet(), settings = patience) }
                 near.await() to far.await()
             }
             scope.launch(elsewhere) { far.incoming.collect { } }
+            slow.value = true
             runBlocking { near.broadcast(ByteArray(1)) }
             whileAppIsBusy(BusyWork.NEVER_YIELDS) { delay(LOAD) }
             runBlocking {

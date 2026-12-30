@@ -62,19 +62,6 @@ class NwAppLoadTest {
         )
     }
 
-    /** The idle device reports in time. The busy one has to read that, or its own clock lets go a peer that did nothing wrong. */
-    @Test
-    fun aPeerThatReportsIsKeptWhileTheAppNeverYields() = betweenTwo { busy, idle, _ ->
-        busy.broadcast(ByteArray(1))
-        whileAppIsBusy(BusyWork.NEVER_YIELDS) { delay(LOAD) }
-        delay(IN_TIME)
-        println("KEEPING-TIME nw kept busy=${busy.peers.value} idle=${idle.peers.value}")
-        assertAll(
-            { assertTrue(idle.selfId in busy.peers.value, "the busy end has let the other go") },
-            { assertTrue(busy.selfId in idle.peers.value, "the idle end has let the other go") },
-        )
-    }
-
     private val elsewhere = Dispatchers.Default.keepingTime()
 
     /** Both apps read what comes. */
