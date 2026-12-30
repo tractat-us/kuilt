@@ -319,11 +319,11 @@ class SymmetricSelfDialObligationRigTest {
     private class SeamThatRegistersTheSelfLinkAsARemote(private val delegate: Seam) :
         Seam by delegate, RespondsToASelfDial {
 
-        private val withSelfLink = MutableStateFlow(emptySet<PeerId>())
+        private val withSelfLink = MutableStateFlow(delegate.peers.value)
         private var registered = false
 
         override fun selfDialled() {
-            withSelfLink.value = delegate.peers.value + SELF_LINK
+            withSelfLink.value = Roster(delegate.selfId, delegate.peers.value.others + SELF_LINK)
             registered = true
         }
 

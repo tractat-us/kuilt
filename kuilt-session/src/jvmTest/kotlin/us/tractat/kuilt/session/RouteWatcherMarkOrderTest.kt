@@ -141,7 +141,7 @@ class RouteWatcherMarkOrderTest {
         }
 
         override val peers: StateFlow<Roster> = object : StateFlow<Roster> {
-            override val value: Set<PeerId>
+            override val value: Roster
                 get() {
                     val now = fake.peers.value
                     if (!fromRouteWatcher()) return now
@@ -157,9 +157,9 @@ class RouteWatcherMarkOrderTest {
                     }
                     return now
                 }
-            override val replayCache: List<Set<PeerId>> get() = fake.peers.replayCache
+            override val replayCache: List<Roster> get() = fake.peers.replayCache
 
-            override suspend fun collect(collector: FlowCollector<Set<PeerId>>): Nothing = fake.peers.collect(collector)
+            override suspend fun collect(collector: FlowCollector<Roster>): Nothing = fake.peers.collect(collector)
         }
 
         private fun fromRouteWatcher(): Boolean =

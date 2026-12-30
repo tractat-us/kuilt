@@ -3,9 +3,6 @@ package us.tractat.kuilt.conformance
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -74,10 +71,9 @@ class SingleSeamConformanceRigTest {
     }
 
     @Test
-    fun aRosterWithoutSelfIsCaught() = reds("always contain selfId", { runSelfIsAlwaysListed(it) }) { under, scope ->
+    fun theRosterOfAnotherPeerIsCaught() = reds("the roster of selfId", { runSelfIsAlwaysListed(it) }) { under, _ ->
         object : Seam by under {
-            override val peers: StateFlow<Roster> = under.peers.map { it - under.selfId }
-                .stateIn(scope.backgroundScope, SharingStarted.Eagerly, setOf(under.selfId))
+            override val selfId = PeerId("an id of its own")
         }
     }
 

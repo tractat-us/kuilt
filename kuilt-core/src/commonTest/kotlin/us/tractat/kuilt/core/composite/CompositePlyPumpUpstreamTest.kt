@@ -104,9 +104,9 @@ class CompositePlyPumpUpstreamTest {
     private class FailingPeersSeam(val delegate: FakeSeam) : Seam by delegate {
         @OptIn(ExperimentalForInheritanceCoroutinesApi::class)
         override val peers: StateFlow<Roster> = object : StateFlow<Roster> {
-            override val value: Set<PeerId> get() = delegate.peers.value
-            override val replayCache: List<Set<PeerId>> get() = listOf(value)
-            override suspend fun collect(collector: FlowCollector<Set<PeerId>>): Nothing {
+            override val value: Roster get() = delegate.peers.value
+            override val replayCache: List<Roster> get() = listOf(value)
+            override suspend fun collect(collector: FlowCollector<Roster>): Nothing {
                 // A real collector always delivers its first value, so deliver it, then fail — proving the
                 // pump ran and was killed rather than never having started.
                 collector.emit(value)

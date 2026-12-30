@@ -203,7 +203,7 @@ class NwSeamTest {
         pumpUntil { here.received.size == MORE_THAN_AN_INBOX }
         assertAll(
             { assertTrue(met, "rig: they met") },
-            { assertEquals(setOf(here.peerId) to SeamState.Weaving, after) },
+            { assertEquals<Pair<Set<PeerId>, SeamState>>(setOf(here.peerId) to SeamState.Weaving, after) },
             { assertEquals(List(MORE_THAN_AN_INBOX) { it.toByte() }, here.received.map { it.byteAt(0) }, "and the app gets them all") },
         )
     }

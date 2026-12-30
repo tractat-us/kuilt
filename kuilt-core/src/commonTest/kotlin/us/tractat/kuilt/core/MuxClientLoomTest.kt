@@ -320,8 +320,8 @@ class MuxClientLoomTest {
     fun longLivedPeersCollectorFollowsHealWithoutConsecutiveDuplicates() = runTest(UnconfinedTestDispatcher()) {
         val shared = PeerId("shared")
         val extra = PeerId("extra")
-        val gen1 = ScriptedSeam(PeerId("gen-1")).apply { peersFlow.value = setOf(selfId, shared) }
-        val gen2 = ScriptedSeam(PeerId("gen-2")).apply { peersFlow.value = setOf(selfId, shared) }
+        val gen1 = ScriptedSeam(PeerId("gen-1")).apply { peersFlow.value = Roster(selfId, setOf(shared)) }
+        val gen2 = ScriptedSeam(PeerId("gen-2")).apply { peersFlow.value = Roster(selfId, setOf(shared)) }
         val client = MuxClientLoom(
             base = ScriptedLoom(listOf(gen1, gen2)),
             baseRendezvous = Rendezvous.New(Pattern("base")),
@@ -340,7 +340,7 @@ class MuxClientLoomTest {
         client.join(InMemoryTag("a"))
 
         // A live update on the POST-heal generation proves the captured collector followed the swap.
-        gen2.peersFlow.value = setOf(gen2.selfId, shared, extra)
+        gen2.peersFlow.value = Roster(gen2.selfId, setOf(shared, extra))
         withTimeout(1.seconds) { capturedPeers.first { extra in it } }
 
         assertAll(
@@ -424,7 +424,7 @@ class MuxClientLoomTest {
 
     /** A [Seam] with directly drivable [state]/[peers] flows and a never-completing [incoming]. */
     private class ScriptedSeam(override val selfId: PeerId) : Seam {
-        val peersFlow: MutableStateFlow<Set<PeerId>> = MutableStateFlow(setOf(selfId))
+        val peersFlow = MutableStateFlow(Roster(selfId))
         val stateFlow: MutableStateFlow<SeamState> = MutableStateFlow(SeamState.Woven)
         override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
         override val peers: StateFlow<Roster> get() = peersFlow

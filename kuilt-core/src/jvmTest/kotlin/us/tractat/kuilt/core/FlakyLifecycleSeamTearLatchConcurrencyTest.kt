@@ -175,7 +175,7 @@ class FlakyLifecycleSeamTearLatchConcurrencyTest {
                     override val peers: StateFlow<Roster>
                         get() = if (recovering) readBeforeLateCame() else inner.peers
 
-                    private fun readBeforeLateCame(): StateFlow<Set<PeerId>> {
+                    private fun readBeforeLateCame(): StateFlow<Roster> {
                         val read = MutableStateFlow(inner.peers.value)
                         inner.addPeer(late)
                         collectorThread.awaitParked()

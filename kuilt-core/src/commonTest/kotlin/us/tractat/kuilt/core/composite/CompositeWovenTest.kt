@@ -170,7 +170,7 @@ class CompositeWovenTest {
     /** Each change of `peers` takes a second to reach whoever collects it. */
     private class SlowRoster(ply: Seam) : Seam by ply {
         override val peers: StateFlow<Roster> = object : StateFlow<Roster> by ply.peers {
-            override suspend fun collect(collector: FlowCollector<Set<PeerId>>): Nothing = ply.peers.collect {
+            override suspend fun collect(collector: FlowCollector<Roster>): Nothing = ply.peers.collect {
                 delay(1.seconds)
                 collector.emit(it)
             }
