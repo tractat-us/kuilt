@@ -22,6 +22,7 @@ import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
@@ -248,7 +249,7 @@ class PatientReturnTest {
         // Seam
         override val selfId = PeerId("joiner")
         override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
-        override val peers: StateFlow<Set<PeerId>> = MutableStateFlow(setOf(selfId, PeerId("host")))
+        override val peers: StateFlow<Roster> = MutableStateFlow(Roster(selfId, setOf(PeerId("host"))))
         override val incoming: Flow<Swatch> = emptyFlow()
         override suspend fun broadcast(payload: ByteArray) = Unit
         override suspend fun close(reason: CloseReason) = Unit

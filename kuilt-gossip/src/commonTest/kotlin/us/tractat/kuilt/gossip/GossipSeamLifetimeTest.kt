@@ -20,6 +20,7 @@ import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.Overflow
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.test.FakeSeam
@@ -123,7 +124,7 @@ class GossipSeamLifetimeTest {
         val base = FakeSeam(self, setOf(self, remote))
         // Deliberately non-conforming roster: cleanup must not rely on the base
         // removing neighbours to stop their detectors.
-        val staleRoster = MutableStateFlow(setOf(self, remote))
+        val staleRoster = MutableStateFlow(Roster(self, setOf(remote)))
         val seam = gossip(object : Seam by base {
             override val peers = staleRoster
         })

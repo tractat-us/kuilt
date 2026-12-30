@@ -42,6 +42,7 @@ import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PayloadTooLarge
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.PeerNotConnected
 import us.tractat.kuilt.core.Principal
 import us.tractat.kuilt.core.Rendezvous
@@ -1634,8 +1635,8 @@ internal class SeamRoom(
      * Used by [RoomChannelSeam.peers] to provide the admit-gated peer set to consumers such as
      * [us.tractat.kuilt.quilter.Quilter].
      */
-    private val _rosterPeers = MutableStateFlow<Set<PeerId>>(setOf(selfId))
-    internal val rosterPeers: StateFlow<Set<PeerId>> = _rosterPeers.asStateFlow()
+    private val _rosterPeers = MutableStateFlow(Roster(selfId))
+    internal val rosterPeers: StateFlow<Roster> = _rosterPeers.asStateFlow()
 
     /** The underlying seam's state — forwarded to channel views. */
     internal val seamState: StateFlow<SeamState> get() = seam.state
@@ -7387,7 +7388,7 @@ internal class SeamRoom(
             memberInboxes.getOrPut(member.id) { MemberInbox(member.id, memberInboxCapacity) }
         }
         _roster.update { current -> current.filterNot { it.id == member.id }.toSet() + member }
-        _rosterPeers.update { current -> current + member.id }
+        _rosterPeers.update { current -> Roster(selfId, current.others + member.id) }
         if (!isReadmit) {
             emitEvent(MembershipEvent.Joined(member, returning))
             startDetector(member)
@@ -7449,7 +7450,7 @@ internal class SeamRoom(
         // a Hello can re-admit this peer after the map removal, and these late publications erase
         // the new admission from both roster views while the frame gate still accepts it.
         _roster.update { current -> current.filterNot { it.id == peerId }.toSet() }
-        _rosterPeers.update { current -> current - peerId }
+        _rosterPeers.update { current -> Roster(selfId, current.others - peerId) }
         emitEvent(MembershipEvent.Left(peerId, reason))
         return DetachedMember(inbox)
     }
@@ -8075,7 +8076,7 @@ internal class SeamRoom(
             supersededIds.clear()
             departedMembers?.clear()
             _roster.value = emptySet()
-            _rosterPeers.value = setOf(selfId)
+            _rosterPeers.value = Roster(selfId)
             memberInboxes.values.toList().also { memberInboxes.clear() }
         }.forEach { it.close() }
         ending.jobs.forEach { it.cancel() }

@@ -13,6 +13,7 @@ import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.PayloadTooLarge
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PeerNotConnected
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
@@ -83,7 +84,7 @@ class SingleSeamConformanceRigTest {
     @Test
     fun aPeerThatStaysAfterItLeftIsCaught() = reds("must leave peers", { runSelfIsAlwaysListed(it) }) { under, _ ->
         object : Seam by under {
-            override val peers = MutableStateFlow(under.peers.value)
+            override val peers = MutableStateFlow(Roster(under.selfId, under.peers.value))
         }
     }
 
@@ -225,7 +226,7 @@ class SingleSeamConformanceRigTest {
     @Test
     fun aDeclaredOpenViewThatTearsWithItsPeersIsCaught() = reds("this is neither", { runCloseEndsTheSeam(it) }, differs) { under, _ ->
         object : Seam by under {
-            override val peers = MutableStateFlow(under.peers.value + PeerId("far"))
+            override val peers = MutableStateFlow(Roster(under.selfId, under.peers.value + PeerId("far")))
         }
     }
 

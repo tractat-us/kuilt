@@ -13,6 +13,7 @@ import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.crdt.JsonCrdt
@@ -218,17 +219,17 @@ class QuilterFreshReplicaTest {
     /** A link that does not carry what [phone] sends, nor list it, while it is hidden. */
     private class LateSeam(private val delegate: Seam, private val phone: PeerId) : Seam by delegate {
         private var hidden = false
-        override val peers = MutableStateFlow(delegate.peers.value)
+        override val peers = MutableStateFlow(Roster(delegate.selfId, delegate.peers.value))
         override val incoming: Flow<Swatch> = delegate.incoming.filterNot { hidden && it.sender == phone }
 
         fun hide() {
             hidden = true
-            peers.value = delegate.peers.value - phone
+            peers.value = Roster(selfId, delegate.peers.value - phone)
         }
 
         fun show() {
             hidden = false
-            peers.value = delegate.peers.value
+            peers.value = Roster(selfId, delegate.peers.value)
         }
     }
 

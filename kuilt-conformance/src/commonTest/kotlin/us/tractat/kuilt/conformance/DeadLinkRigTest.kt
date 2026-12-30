@@ -8,6 +8,7 @@ import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.yield
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.fabric.Connection
@@ -320,16 +321,16 @@ class DeadLinkRigTest {
 
     /** A redial that has the seams miss each other for a moment. */
     private class LetsGoFirst(private val base: DeadLinkPair) : DeadLinkPair by base {
-        private val roster = MutableStateFlow(base.awake.peers.value)
+        private val roster = MutableStateFlow(Roster(base.awake.selfId, base.awake.peers.value))
         override val awake: Seam = object : Seam by base.awake {
-            override val peers: StateFlow<Set<PeerId>> = roster
+            override val peers: StateFlow<Roster> = roster
         }
 
         override suspend fun redialInDoubt() {
-            roster.value = setOf(base.awake.selfId)
+            roster.value = Roster(base.awake.selfId)
             yield()
             base.redialInDoubt()
-            roster.value = base.awake.peers.value
+            roster.value = Roster(base.awake.selfId, base.awake.peers.value)
         }
     }
 
@@ -338,14 +339,14 @@ class DeadLinkRigTest {
     }
 
     private class AsleepFindsOut(private val base: DeadLinkPair) : DeadLinkPair by base {
-        private val roster = MutableStateFlow(base.asleep.peers.value)
+        private val roster = MutableStateFlow(Roster(base.asleep.selfId, base.asleep.peers.value))
         override val asleep: Seam = object : Seam by base.asleep {
-            override val peers: StateFlow<Set<PeerId>> = roster
+            override val peers: StateFlow<Roster> = roster
         }
 
         override suspend fun die() {
             base.die()
-            roster.value = setOf(base.asleep.selfId)
+            roster.value = Roster(base.asleep.selfId)
         }
     }
 

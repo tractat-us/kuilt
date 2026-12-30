@@ -17,6 +17,7 @@ import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PeerNotConnected
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.fabric.Connection
 import us.tractat.kuilt.core.fabric.MeshLimits
@@ -186,14 +187,14 @@ class StalledMemberRigTest {
         private val delistsAtOnce: Boolean = false,
         private val saysSo: Boolean = true,
     ) : Seam by base {
-        private val listed = MutableStateFlow(base.peers.value)
+        private val listed = MutableStateFlow(Roster(base.selfId, base.peers.value))
         private val gone = mutableSetOf<PeerId>()
         private val waiting = mutableMapOf<PeerId, ArrayDeque<ByteArray>>()
-        override val peers: StateFlow<Set<PeerId>> = listed
+        override val peers: StateFlow<Roster> = listed
 
         override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
             if (withTimeoutOrNull(BOUND) { base.sendTo(peer, payload) } != null) return
-            listed.update { it - peer }
+            listed.update { Roster(selfId, it.others - peer) }
             if (saysSo) throw PeerNotConnected(peer)
         }
 
@@ -203,7 +204,7 @@ class StalledMemberRigTest {
                 val stopped = !tookAll(peer, waiting.getOrPut(peer) { ArrayDeque() }.also { it += payload })
                 if (stopped || delistsAtOnce) {
                     if (stopped) gone += peer
-                    if (delists) listed.update { it - peer }
+                    if (delists) listed.update { Roster(selfId, it.others - peer) }
                 }
             }
         }

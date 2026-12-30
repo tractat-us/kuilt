@@ -1,4 +1,4 @@
-@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, us.tractat.kuilt.core.CoreInternalApi::class)
 
 package us.tractat.kuilt.gossip
 
@@ -21,6 +21,8 @@ import kotlinx.coroutines.withTimeout
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.asRosterOf
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.PeerNotConnected
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
@@ -224,7 +226,7 @@ class InMemoryGossipNetwork(ids: Set<PeerId>) {
 
     private inner class MeshSeam(override val selfId: PeerId) : Seam {
         override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
-        override val peers: StateFlow<Set<PeerId>> = online.asStateFlow()
+        override val peers: StateFlow<Roster> = online.asRosterOf(selfId)
         override val state: StateFlow<SeamState> = MutableStateFlow(SeamState.Woven).asStateFlow()
         override val incoming: Flow<Swatch> = channels.getValue(selfId).receiveAsFlow()
 

@@ -12,6 +12,7 @@ import kotlinx.coroutines.launch
 import kotlinx.io.bytestring.ByteString
 import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.Spool
 import us.tractat.kuilt.core.Swatch
@@ -70,7 +71,7 @@ internal class TokenGatedSeam(
     private val pendingNonces = mutableMapOf<PeerId, ByteString>()
 
     // Verifier-only: peers that have proven the code. Always includes selfId (peers invariant).
-    private val verified = MutableStateFlow(setOf(inner.selfId))
+    private val verified = MutableStateFlow(Roster(inner.selfId))
 
     // Prover-only: the peer we bound to on the first challenge we answered. We answer only
     // challenges from this sender thereafter — in the role-inverted topology the prover hosts
@@ -129,7 +130,7 @@ internal class TokenGatedSeam(
     private fun prune(departed: Set<PeerId>) {
         lock.withLock {
             for (peer in departed) pendingNonces.remove(peer)
-            if (verified.value.any { it in departed }) verified.value = verified.value - departed
+            if (verified.value.any { it in departed }) verified.value = Roster(inner.selfId, verified.value.others - departed)
         }
     }
 
@@ -237,7 +238,7 @@ internal class TokenGatedSeam(
             // reject the entry is cleared so it cannot linger or be reused, and a retry needs a
             // fresh challenge.
             pendingNonces.remove(peer)
-            if (ok) verified.value = verified.value + peer
+            if (ok) verified.value = Roster(inner.selfId, verified.value.others + peer)
             ok
         }
         if (admitted) {

@@ -4,6 +4,7 @@ package us.tractat.kuilt.session
 
 import kotlinx.coroutines.flow.StateFlow
 import us.tractat.kuilt.core.FlushOutcome
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.test.testCapabilityFlow
 import java.util.concurrent.Executors
@@ -66,7 +67,7 @@ class AdmissionRosterConcurrencyTest {
                     override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
                     override val selfId = host
                     // No heartbeat edge: the test drives admission, not transport liveness.
-                    override val peers = MutableStateFlow(setOf(host))
+                    override val peers = MutableStateFlow(Roster(host))
                     override val state = MutableStateFlow<SeamState>(SeamState.Woven)
                     override val incoming = inbound.receiveAsFlow()
                     override suspend fun broadcast(payload: ByteArray) = Unit

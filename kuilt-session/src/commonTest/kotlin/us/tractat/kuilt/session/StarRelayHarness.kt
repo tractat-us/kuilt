@@ -24,6 +24,7 @@ import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PeerNotConnected
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
@@ -500,7 +501,7 @@ internal class WireTapSeam(
      */
     private val injected = Channel<Swatch>(capacity = INJECTION_CAPACITY)
 
-    private val _peers = MutableStateFlow(delegate.peers.value)
+    private val _peers = MutableStateFlow(Roster(delegate.selfId, delegate.peers.value))
 
     init {
         scope.launch { delegate.peers.collect { recomputePeers() } }
@@ -514,11 +515,11 @@ internal class WireTapSeam(
      * sources are read *inside* the block.
      */
     private fun recomputePeers() {
-        _peers.update { delegate.peers.value - excluded.value }
+        _peers.update { Roster(delegate.selfId, delegate.peers.value - excluded.value) }
     }
 
     override val selfId: PeerId get() = delegate.selfId
-    override val peers: StateFlow<Set<PeerId>> get() = _peers
+    override val peers: StateFlow<Roster> get() = _peers
     override val state: StateFlow<SeamState> get() = delegate.state
     override val capability: StateFlow<TransportCapability> get() = delegate.capability
 

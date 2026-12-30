@@ -3,6 +3,7 @@
 package us.tractat.kuilt.session
 
 import kotlinx.coroutines.flow.StateFlow
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.test.testCapabilityFlow
 import java.util.concurrent.ConcurrentHashMap
@@ -424,7 +425,7 @@ class ProvenRestoreConcurrencyTest {
                         val old = holder
                         // A fresh id each round: an id superseded in an earlier round is told so when it says
                         // Hello again (#3159, Task 1.7), so it can never be the new process here.
-                        val new = PeerId("bob-expiry-$round").also { id -> rig.peers.update { it + id } }
+                        val new = PeerId("bob-expiry-$round").also { id -> rig.peers.update { Roster(it.self, it.others + id) } }
                         val episode = rig.partition(stage, round, old)
                         val recoveredBefore = rig.controller.recovered.get()
                         val spinNanos = jitter.nextLong(0, MAX_SPIN_NANOS)
@@ -519,7 +520,7 @@ class ProvenRestoreConcurrencyTest {
                         val old = holder
                         // A fresh id each round: an id superseded in an earlier round is told so when it says
                         // Hello again (#3159, Task 1.7), so it can never be the new process here.
-                        val new = PeerId("bob-heal-$round").also { id -> rig.peers.update { it + id } }
+                        val new = PeerId("bob-heal-$round").also { id -> rig.peers.update { Roster(it.self, it.others + id) } }
                         rig.partition(stage, round, old)
                         rig.controller.onAsk = { resume, at ->
                             // As the default controller does: a Success is echoed on the reconnect loop.
@@ -637,7 +638,7 @@ class ProvenRestoreConcurrencyTest {
                         // Fresh ids each round: an id superseded in an earlier round is told so when it says
                         // Hello again (#3159, Task 1.7), so it can never be one of the new processes here.
                         val (low, high) = listOf(PeerId("bob-race-$round-a"), PeerId("bob-race-$round-b"))
-                        rig.peers.update { it + low + high }
+                        rig.peers.update { Roster(it.self, it.others + low + high) }
                         rig.partition(stage, round, old)
                         val spent = AtomicBoolean(false)
                         val asks = AtomicInteger(0)
@@ -767,7 +768,7 @@ class ProvenRestoreConcurrencyTest {
                     for (round in 0 until REHELLO_ROUNDS) {
                         val old = holder
                         val fresh = PeerId("bob-rehello-$round")
-                        rig.peers.update { it + fresh }
+                        rig.peers.update { Roster(it.self, it.others + fresh) }
                         rig.drainChallenges()
                         // Some rounds' host is slow to challenge the old id: its answer is still a
                         // challenge, however late, and the rig must read it as one.
@@ -1155,7 +1156,7 @@ class ProvenRestoreConcurrencyTest {
         private val seam = object : Seam {
             override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
             override val selfId = joiner
-            override val peers = MutableStateFlow(setOf(joiner, host))
+            override val peers = MutableStateFlow(Roster(joiner, setOf(host)))
             override val state = MutableStateFlow<SeamState>(SeamState.Woven)
             override val incoming = flow {
                 for (frame in inbound) {
@@ -1275,7 +1276,7 @@ class ProvenRestoreConcurrencyTest {
         detectorWindow: Duration = 100_000.hours,
     ) {
         val scope = RealThreadTestScope(dispatcher)
-        val peers = MutableStateFlow(setOf(host, bob, carol))
+        val peers = MutableStateFlow(Roster(host, setOf(bob, carol)))
         // Bounded, as every Swatch delivery channel is (forbidUnboundedSwatchDelivery): a round sends a few frames.
         val inbound = Channel<Swatch>(capacity = 64)
         /** Each joiner id's challenges, in arrival order; an id a round makes up gets its channel on first use. */
@@ -1479,16 +1480,16 @@ class ProvenRestoreConcurrencyTest {
             sent.value = emptyList()
             events.value = emptyList()
             val previous = controller.episode.value
-            peers.update { it - bob }
+            peers.update { Roster(host, it.others - bob) }
             stage.at("round $round: ${bob.value} partitions") { snapshot() }
             while (withTimeoutOrNull(STALL_GRACE) { events.first { events -> events.any { it.isPartitionOf(bob) } } } == null) {
                 // A detector notices a peer leave only once it has seen the peer listed, and a new one
                 // looks first when it starts: dropped before then, bob is never partitioned. List him
                 // again until the detector has looked, then drop him again. A rig retry, counted.
                 retries.incrementAndGet()
-                peers.update { it + bob }
+                peers.update { Roster(host, it.others + bob) }
                 delay(interval + 50.milliseconds)
-                peers.update { it - bob }
+                peers.update { Roster(host, it.others - bob) }
             }
             // The room reports the partition to the controller after it emits Partitioned.
             val episode = controller.episode.first { it != previous }
@@ -1500,7 +1501,7 @@ class ProvenRestoreConcurrencyTest {
                         (it is MembershipEvent.Left && it.peerId == bob)
                 }
             }
-            peers.update { it + bob }
+            peers.update { Roster(host, it.others + bob) }
             return episode
         }
 

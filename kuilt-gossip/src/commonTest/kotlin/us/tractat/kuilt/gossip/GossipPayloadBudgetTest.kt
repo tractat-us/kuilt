@@ -12,6 +12,7 @@ import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
@@ -154,7 +155,7 @@ private class BudgetedSeam(initial: Int?) : Seam {
     override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
     override val selfId: PeerId = PeerId("gossip-base")
     override val maxPayloadBytes: Int? = initial
-    override val peers: StateFlow<Set<PeerId>> = MutableStateFlow(setOf(selfId))
+    override val peers: StateFlow<Roster> = MutableStateFlow(Roster(selfId))
     override val state: StateFlow<SeamState> = MutableStateFlow(SeamState.Woven)
     override val incoming: Flow<Swatch> = emptyFlow()
 

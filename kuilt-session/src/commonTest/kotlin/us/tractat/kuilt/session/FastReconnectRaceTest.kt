@@ -27,6 +27,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PlyId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.RoomAuthorizer
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
@@ -344,7 +345,7 @@ private class GatedPeersSeam(
     private val delegate: Seam,
     scope: CoroutineScope,
 ) : Seam {
-    private val _peers = MutableStateFlow(delegate.peers.value)
+    private val _peers = MutableStateFlow(Roster(delegate.selfId, delegate.peers.value))
 
     /**
      * Single-writer by construction: only the mirror coroutine and the test body (both on the
@@ -354,7 +355,7 @@ private class GatedPeersSeam(
 
     init {
         scope.launch {
-            delegate.peers.collect { if (!frozen) _peers.value = it }
+            delegate.peers.collect { if (!frozen) _peers.value = Roster(delegate.selfId, it) }
         }
     }
 
@@ -365,11 +366,11 @@ private class GatedPeersSeam(
 
     /** Publish [peerId]'s departure — the host now "notices" the drop. */
     fun drop(peerId: PeerId) {
-        _peers.value = _peers.value - peerId
+        _peers.value = Roster(selfId, _peers.value.others - peerId)
     }
 
     override val selfId: PeerId get() = delegate.selfId
-    override val peers: StateFlow<Set<PeerId>> = _peers.asStateFlow()
+    override val peers: StateFlow<Roster> = _peers.asStateFlow()
     override val state: StateFlow<SeamState> get() = delegate.state
     override val plies: StateFlow<Map<PlyId, SeamState>> get() = delegate.plies
     override val capability: StateFlow<TransportCapability> get() = delegate.capability

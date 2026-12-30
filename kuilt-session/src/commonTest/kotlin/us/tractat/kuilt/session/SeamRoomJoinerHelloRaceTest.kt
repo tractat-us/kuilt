@@ -13,6 +13,7 @@ import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
@@ -58,8 +59,8 @@ class SeamRoomJoinerHelloRaceTest {
                 object : Seam {
                     override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
                     override val selfId: PeerId = selfPeer
-                    override val peers: StateFlow<Set<PeerId>> =
-                        MutableStateFlow(setOf(selfPeer)).asStateFlow()
+                    override val peers: StateFlow<Roster> =
+                        MutableStateFlow(Roster(selfPeer)).asStateFlow()
                     override val state: StateFlow<SeamState> = delayedState.asStateFlow()
                     override val incoming: Flow<Swatch> = MutableSharedFlow()
 

@@ -1,3 +1,5 @@
+@file:OptIn(us.tractat.kuilt.core.CoreInternalApi::class)
+
 package us.tractat.kuilt.conformance
 
 import kotlinx.atomicfu.atomic
@@ -13,6 +15,8 @@ import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Roster
+import us.tractat.kuilt.core.asRosterOf
 import us.tractat.kuilt.core.PeerNotConnected
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
@@ -121,7 +125,7 @@ public class DelayedWovenSeam internal constructor(
     override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
     override val state: StateFlow<SeamState> = _state.asStateFlow()
 
-    override val peers: StateFlow<Set<PeerId>> = loom.peers
+    override val peers: StateFlow<Roster> = loom.peers.asRosterOf(selfId)
 
     private val spool = Spool<Swatch>(policy)
     override val incoming: Flow<Swatch> = spool.incoming

@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Roster
 
 /**
  * Owns a seam roster that always contains its own peer. Every publication validates an owned copy;
@@ -13,7 +14,7 @@ import us.tractat.kuilt.core.PeerId
  */
 internal class SelfContainingRoster(private val selfId: PeerId, initialPeers: Set<PeerId>) {
     private val mutablePeers = MutableStateFlow(ownedRoster(initialPeers))
-    val peers: StateFlow<Set<PeerId>> = mutablePeers.asStateFlow()
+    val peers: StateFlow<Roster> = mutablePeers.asStateFlow()
 
     fun add(peer: PeerId) {
         mutablePeers.update { ownedRoster(it + peer) }
@@ -31,13 +32,13 @@ internal class SelfContainingRoster(private val selfId: PeerId, initialPeers: Se
         replace(setOf(selfId))
     }
 
-    private fun ownedRoster(peers: Set<PeerId>): Set<PeerId> {
+    private fun ownedRoster(peers: Set<PeerId>): Roster {
         val copy = peers.toSet()
         require(selfId in copy) {
             "A Seam's peers always contains selfId. Pass a roster containing selfId or remove only " +
                 "remote peers; use tear() to collapse to { selfId }. " +
                 "Got selfId=${selfId.value}, peers=${copy.map { it.value }}"
         }
-        return copy
+        return Roster(selfId, copy)
     }
 }

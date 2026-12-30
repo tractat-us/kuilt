@@ -25,8 +25,10 @@ import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.Swatch
+import us.tractat.kuilt.core.asRosterOf
 import us.tractat.kuilt.crdt.Dot
 import us.tractat.kuilt.crdt.Patch
 import us.tractat.kuilt.crdt.Quilted
@@ -55,7 +57,7 @@ private class BuildSeam(
     private val refused: () -> Unit,
     /** Who is out of the room now. Nothing passes between them and the others, and neither sees the other. */
     private val away: StateFlow<Set<PeerId>>,
-    override val peers: StateFlow<Set<PeerId>>,
+    override val peers: StateFlow<Roster>,
 ) : Seam by delegate {
     /** While true, nothing reaches this member. */
     var deaf = false
@@ -126,15 +128,15 @@ internal class VersionRoom<S : Quilted<S>>(
 
     private val absent = MutableStateFlow<Set<PeerId>>(emptySet())
 
-    private fun roster(raw: Seam): StateFlow<Set<PeerId>> =
+    private fun roster(raw: Seam): StateFlow<Roster> =
         if (!comesAndGoes) {
-            raw.peers
+            raw.peers.asRosterOf(raw.selfId)
         } else {
             combine(raw.peers, absent) { there, gone -> visible(raw.selfId, there, gone) }
                 .stateIn(test.backgroundScope, SharingStarted.Eagerly, visible(raw.selfId, raw.peers.value, absent.value))
         }
 
-    private fun visible(self: PeerId, there: Set<PeerId>, gone: Set<PeerId>): Set<PeerId> = if (self in gone) setOf(self) else there - gone
+    private fun visible(self: PeerId, there: Set<PeerId>, gone: Set<PeerId>): Roster = if (self in gone) Roster(self) else Roster(self, there - gone)
 
     private val loom = InMemoryLoom()
     private lateinit var olderMember: Member

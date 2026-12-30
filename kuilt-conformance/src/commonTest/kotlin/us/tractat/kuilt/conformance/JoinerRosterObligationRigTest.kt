@@ -10,6 +10,7 @@ import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.test.assertAll
@@ -169,7 +170,7 @@ class JoinerRosterObligationRigTest {
      * pair still connects, still weaves and still tears down; only the roster lies.
      */
     private class SeamBlindToItsPeers(private val delegate: Seam) : Seam by delegate {
-        override val peers: StateFlow<Set<PeerId>> = MutableStateFlow(setOf(delegate.selfId))
+        override val peers: StateFlow<Roster> = MutableStateFlow(Roster(delegate.selfId))
     }
 
     /** Guards the rig's own premise: the decorator must blind the joiner and leave the host alone. */
