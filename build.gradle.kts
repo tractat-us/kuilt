@@ -3181,7 +3181,6 @@ val forbidUncitedDocCodeBlock by tasks.registering {
         // check-then-set state write. Neither can cite a compiled sample: they exist to show the
         // bug, and a sample that contained them would be a sample of broken code. See #2630.
         "docs/architecture.md" to 1,
-        "docs/extending-fabrics.md" to 2,
         "docs/fabric-delivery-backpressure-design.md" to 2,
         "docs/fabric-delivery-backpressure-plan.md" to 10,
         "docs/gamehosted-bootstrap-design.md" to 4,
@@ -3207,7 +3206,7 @@ val forbidUncitedDocCodeBlock by tasks.registering {
         "Writerside/topics/crdt-quilter.md" to 1,
         "Writerside/topics/crdt-rga.md" to 1,
         "Writerside/topics/fabric-kit.md" to 6,
-        "Writerside/topics/fabrics.md" to 5,
+        "Writerside/topics/fabrics.md" to 4,
         "Writerside/topics/game-bootstrap.md" to 6,
         "Writerside/topics/getting-started.md" to 10,
         "Writerside/topics/install.md" to 4,
