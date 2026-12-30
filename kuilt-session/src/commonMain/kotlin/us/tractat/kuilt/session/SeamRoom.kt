@@ -4296,9 +4296,12 @@ internal class SeamRoom(
      * coroutine. Opening inside the launch would let two Hellos from one sender open out of order, so
      * the table could hold the older nonce while the joiner answers the newer challenge, and its honest
      * proof would be refused.
+     *
+     * A copy of the Hello whose proof is being decided on opens nothing (#4917). The answer to that proof is this
+     * Hello's answer too, and it goes to the peer id, so it also reaches a joiner that has come back on a new link. A
+     * decision that ends with nothing sent leaves no entry, so the next copy is challenged.
      */
     private fun challengeJoiner(sender: PeerId, keyed: KeyedHello) {
-        val hostNonce = entropy.nextBytes(AdmitMessage.Hello.JOINER_NONCE_SIZE)
         // Read here, in frame order with the Hello: the link the whole exchange is about (#3773's
         // review). Read any later, a hub that re-registered the id meanwhile would name another link.
         // It is still a roster read, made after the hub delivered the Hello into the spool, so a link
@@ -4306,6 +4309,11 @@ internal class SeamRoom(
         // link must have ended for that (#3790). Only a principal stamped on the frame itself closes
         // it (#3808).
         val helloPrincipal = attestedPrincipal(sender)
+        if (pendingChallenges.repeats(sender, keyed, helloPrincipal)) {
+            logger.info { "room.hello.repeated peer=${sender.value}: its proof is being decided on, so the copy is dropped" }
+            return
+        }
+        val hostNonce = entropy.nextBytes(AdmitMessage.Hello.JOINER_NONCE_SIZE)
         val opened = clock()
         val generation = pendingChallenges.open(sender, keyed, hostNonce, opened + admitTimeout, principal = helloPrincipal)
         val only = setOf(sender)

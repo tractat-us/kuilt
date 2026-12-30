@@ -118,6 +118,23 @@ moving costs nothing.
 seam says `Torn`, and the resume then heals the connection before anyone has seen it torn. So the reader
 goes by the delivery, which it can see.
 
+### A Hello that comes again while the policy decides
+
+**The app's `AdmissionPolicy` is asked once about a `Hello`, however many copies of it come (#4917).** A joiner says the same `Hello` to a
+host that leaves its peer list and comes back, and a hub can deliver one twice. Once the host has the proof, it drops a copy: the same key
+and joiner nonce, on a link attested as the same principal. A fresh challenge would throw away an answer that may have cost
+the app a one-use code, or a person's "yes".
+
+- **A copy is challenged while no proof has come.** The first challenge may have gone with its link.
+- **A joiner back on a new link still gets its answer.** The host sends it to the peer id, and the joiner keeps the challenge it answered.
+  If the host's own seam listed the joiner as gone in between, that exchange is over (#3211). The host then challenges the copy,
+  and asks the policy again.
+- **The deadline stands.** A policy that has not answered by then is cancelled, and the next copy is challenged.
+- **Replaying somebody's `Hello` gains nothing.** Under his peer id it draws nothing, where before it cost him the answer. From a link attested
+  as somebody else it is no copy, and nobody but the holder of the key can answer its challenge.
+
+Enforcer: tests, `HelloRepeatedDuringDecisionTest` and `PendingChallengesTest`.
+
 ### An admission on a slow link
 
 **A large frame on a shared link costs no joiner its admission (#3620).** A `Hello`, its `Challenge` and the proof can each stand behind
