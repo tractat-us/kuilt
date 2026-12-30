@@ -133,6 +133,7 @@ This compiles as before, and does something else.
 - **`Quilter` writes under a new replica id at each start.** `quilter.replica` is no longer the peer id. Pass `replica` if you need the old behaviour, and then restore your stored state before the first write.
 - **The `binaryFormat` that you pass to `Quilter` has to refuse unknown fields,** as a plain `Cbor` does. With `ignoreUnknownKeys = true`, two devices on different versions of
   your app can hold the same write with different values, and never agree again. Nothing fails when you pass one. kuilt's own message around the state no longer uses your format.
+  [What to do when a value needs a new field](usage.md#when-people-in-a-room-run-different-versions-of-your-app).
 - **A write from inside a `mutate` block on the same `Quilter` throws** an `IllegalStateException`. Both writes used to get lost.
 
 ### Leaving, sending and connecting
