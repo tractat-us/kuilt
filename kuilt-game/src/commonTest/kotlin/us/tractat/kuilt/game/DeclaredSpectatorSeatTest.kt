@@ -13,6 +13,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.raft.ClusterConfig
@@ -42,8 +43,9 @@ class DeclaredSpectatorSeatTest {
             val self = NodeId("host")
             val node = RiggedNode(FakeRaftNode(self, initialRole = RaftRole.Leader, initialMembership = ClusterConfig.ofVoters(setOf(self))))
             val membership = HostMembership(node, self)
-            val peers = MutableStateFlow(setOf(PeerId("host")))
+            val peers = MutableStateFlow(Roster(PeerId("host")))
             val seam = object : Seam by net.open("unused") {
+                override val selfId = PeerId("host")
                 override val peers = peers
             }
             val pool = AnyOrder(Random(order))
@@ -54,7 +56,7 @@ class DeclaredSpectatorSeatTest {
             watcher.declareSpectate()
             advance(1.seconds)
             assertEquals(setOf(ReplicaId("x")), board.spectators(), "rig: the host's board has it")
-            peers.value = setOf(PeerId("host"), PeerId("x"))
+            peers.value = Roster(PeerId("host"), setOf(PeerId("x")))
             pool.runAll()
 
             assertFalse(NodeId("x") in membership.voters.value, "order $order")

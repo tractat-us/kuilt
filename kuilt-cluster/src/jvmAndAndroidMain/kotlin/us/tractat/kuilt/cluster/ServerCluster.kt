@@ -24,6 +24,7 @@ import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Reach
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
@@ -470,7 +471,7 @@ private class PeerlessSeam(override val selfId: PeerId) : Seam {
             features = LinkFeatures.none("a placeholder: it carries nothing"),
         ),
     )
-    override val peers: StateFlow<Set<PeerId>> = MutableStateFlow(setOf(selfId))
+    override val peers: StateFlow<Roster> = MutableStateFlow(Roster(selfId))
     // ALLOW-bareSeamState: a constant — nothing retains a handle to the flow, so it has no writer at all.
     override val state: StateFlow<SeamState> = MutableStateFlow(SeamState.Woven)
     override val incoming: Flow<Swatch> = MutableSharedFlow()
