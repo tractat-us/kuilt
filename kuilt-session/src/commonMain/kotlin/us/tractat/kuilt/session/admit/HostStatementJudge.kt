@@ -49,8 +49,8 @@ internal class HostStatementJudge(private val self: PeerId) {
 
         /** Between a `Hello` and the `Welcome` that answers it. */
         class Waiting(val nonce: ByteArray) : Phase {
-            /** The rooms and keys of the challenges answered for this `Hello`: who may turn out to be the host. */
-            val candidates = HashSet<Pair<String, DidKey>>()
+            /** Who signed the challenges kept for this `Hello`: any of them may turn out to be the host. */
+            var candidates: Set<ChallengeSigner> = emptySet()
             val held = ArrayList<HostSaid>()
             var heldBytes = 0
         }
@@ -87,16 +87,19 @@ internal class HostStatementJudge(private val self: PeerId) {
     }
 
     /**
-     * This member answered a challenge for its latest `Hello`, signed by [hostKey] for [roomId]. Before the
-     * first `Welcome`, only what such a key signed about such a room is held.
+     * [signers] signed the challenges that this member has answered for its latest `Hello`, and still keeps
+     * ([AnsweredHello]). Before the first `Welcome`, only what such a key signed about such a room is held.
+     *
+     * They take the place of those named before, and are not added to them: a `Welcome` counts only over a challenge
+     * that is kept, so nobody else can turn out to be the host (#4917).
      *
      * So a stranger's statements take no place from the host's. Nothing true is lost: a host says nothing to
      * a member it has not seated, and seats it only once its challenge is answered. A stranger can sign a
      * challenge too, and then its statements do count towards [MAX_HELD]; one that can do that can end the
      * join anyway, with a refusal, which nobody signs.
      */
-    fun answered(roomId: String, hostKey: DidKey) {
-        (phase as? Phase.Waiting)?.candidates?.add(roomId to hostKey)
+    fun answered(signers: Set<ChallengeSigner>) {
+        (phase as? Phase.Waiting)?.candidates = signers
     }
 
     /**
@@ -181,7 +184,7 @@ internal class HostStatementJudge(private val self: PeerId) {
     }
 
     private fun Phase.Waiting.stranger(claim: HostClaim): String? = when (val home = home) {
-        null -> "no challenge answered for this Hello names its key and room".takeIf { claim.roomId to claim.hostKey !in candidates }
+        null -> "no challenge answered for this Hello names its key and room".takeIf { ChallengeSigner(claim.roomId, claim.hostKey) !in candidates }
         else -> home.strangerIn(claim.roomId, claim.hostKey)
     }
 

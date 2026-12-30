@@ -30,10 +30,10 @@ class HostStatementJudgeTest {
 
     private fun welcomed(answer: CheckedWelcome) = room.apply(judge.welcomed(answer))
 
-    /** The watcher says its [number]th `Hello`, and answers the challenge of each of [by]. */
+    /** The watcher says its [number]th `Hello`, and keeps the challenge of each of [by]. */
     private fun saidHello(number: Int, vararg by: StatementHost = arrayOf(host)) {
         judge.saidHello(hello(number))
-        by.forEach { it.challenged(judge) }
+        judge.answered(by.mapTo(HashSet()) { it.signer })
     }
 
     /** Seats the watcher as admission [own], with [live] on the list. */

@@ -9,7 +9,7 @@ import us.tractat.kuilt.identity.PersonaId
  * **Joiner only.** What this joiner answered from one sender for one of its Hellos, and whether that sender's
  * `Welcome` has admitted it.
  *
- * A host can read one Hello twice, and then it challenges each copy (#4917). The joiner answers both, and cannot
+ * A host can read one Hello twice, and challenge each copy (#4917). The joiner answers both, and cannot
  * know which one the host will welcome it over: the challenges are signed side by side, so they may even arrive
  * the other way round. So it keeps them all, and the `Welcome` says which one it closes ([closedBy]).
  *
@@ -32,6 +32,9 @@ internal class AnsweredHello(joinerNonce: ByteArray) {
     /** The challenges answered, the newest last. A new list on each change, so one read under the lock can be used after it. */
     var challenges: List<Challenge> = emptyList()
         private set
+
+    /** Who signed [challenges]. */
+    val signers: Set<ChallengeSigner> get() = challenges.mapTo(HashSet()) { ChallengeSigner(it.roomId, it.hostKey) }
 
     /** Whether a `Welcome` over one of [challenges] has been taken. */
     var isClosed: Boolean = false
@@ -58,6 +61,9 @@ internal class AnsweredHello(joinerNonce: ByteArray) {
         const val MAX_CHALLENGES: Int = 8
     }
 }
+
+/** The key that signed a challenge, and the room it named: whoever signs a `Welcome` over it, or a statement, says the same two. */
+internal data class ChallengeSigner(val roomId: String, val hostKey: DidKey)
 
 /**
  * The one of these challenges that [welcome] says it closes, or the newest when it names none of them, for the check
