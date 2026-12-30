@@ -120,7 +120,7 @@ goes by the delivery, which it can see.
 
 ### A Hello that comes again while the policy decides
 
-**The app's `AdmissionPolicy` is asked once about a `Hello`, however many copies of it come (#4917).** A joiner says the same `Hello` to a
+**While the app's `AdmissionPolicy` decides on a `Hello`, a copy of it does not ask the policy again (#4917).** A joiner says the same `Hello` to a
 host that leaves its peer list and comes back, and a hub can deliver one twice. Once the host has the proof, it drops a copy: the same key
 and joiner nonce, on a link attested as the same principal. A fresh challenge would throw away an answer that may have cost
 the app a one-use code, or a person's "yes".
@@ -171,7 +171,7 @@ change for that, so it works with an older host too.
   is answered. The host may have given the seat back over the second proof meanwhile. That is the same admission, and nobody is told anything.
 - **It keeps the newest 8 for each sender.** Whoever can write the host's peer id can sign challenges for a `Hello` that he has seen, and 8 of them push
   out the host's. Before #4917 one was enough. He gains nothing by it: one unsigned `Reject` ends the join too. Before the first `Welcome` the joiner
-  holds what the signers of the challenges it keeps say of the others, and nothing of anybody else's.
+  holds what the signers of the challenges it keeps say of the others, and nothing more of a signer whose challenge has been pushed out.
 - **After the first `Welcome` the host is pinned**, so a challenge with another key or room is neither kept nor answered (#4427).
 
 Enforcer: tests, `TwoCopiesOfOneHelloTest`.

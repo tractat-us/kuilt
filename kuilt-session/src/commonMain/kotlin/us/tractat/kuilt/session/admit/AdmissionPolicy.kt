@@ -45,9 +45,11 @@ import kotlin.time.Duration.Companion.milliseconds
  * afresh. A policy that throws refuses the newcomer with [RejectCode.AdmissionPolicyFailed], which is
  * retryable, and the room keeps running. It may run concurrently with itself, for two joiners at once.
  *
- * It is asked once for each attempt to join, however often the network repeats the newcomer's Hello. A
- * newcomer that the host saw leave while [decide] ran starts another attempt when it comes back, and the
- * first answer counts for nothing. So take back what an answer spends, such as a one-use code, if no
+ * It is asked once for each attempt to join, however often the network repeats the newcomer's Hello while
+ * [decide] runs. A newcomer starts another attempt when the host saw it leave meanwhile and it comes back, or
+ * when it comes back on a link attested as somebody else. Within one attempt the room asks again if the
+ * newcomer turns out to act for somebody else than [decide] was told. Each time the answer before counts for
+ * nothing. So take back what an answer spends, such as a one-use code, if no
  * [us.tractat.kuilt.session.MembershipEvent.Joined] follows it, or let the same key spend it again.
  *
  * @sample us.tractat.kuilt.session.hostAdmissionSample
