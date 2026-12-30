@@ -31,7 +31,6 @@ import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.fabric.ConnectionSource
 import us.tractat.kuilt.core.fabric.MeshLimits
 import us.tractat.kuilt.core.fabric.peerMesh
-import us.tractat.kuilt.test.assertAll
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -99,9 +98,9 @@ abstract class HubSpokeConformance(
             }
     }
 
-    /** The suite skips what a loom says it lacks. So a loom that says too little would pass, with fewer cases run. */
+    /** The loom need not know whether a link confirms a flush. These two do, because they read it from the link they are over. */
     @Test
-    fun theLoomSaysAllThatItsSeamHas(): TestResult = runTest {
+    fun theLoomSaysAboutAFlushWhatItsSeamSays(): TestResult = runTest {
         val (hub, loom) = newLoomPair()
         val hosting = async { hub.host(Pattern("hub")) }
         val seam = loom.join(joinTag())
@@ -109,10 +108,7 @@ abstract class HubSpokeConformance(
         val says = loom.capability()
         seam.close()
         hosting.await().close()
-        assertAll(
-            { assertEquals(has.features, says.features) },
-            { assertEquals(has.confirmsFlush, says.confirmsFlush) },
-        )
+        assertEquals(has.confirmsFlush, says.confirmsFlush)
     }
 
     override fun joinTag(): Tag = joinTag(HUB)

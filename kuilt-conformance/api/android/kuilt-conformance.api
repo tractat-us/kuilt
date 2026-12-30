@@ -1245,6 +1245,7 @@ public abstract class us/tractat/kuilt/conformance/SeamConformanceSuite {
 	public final fun joinerBurstToASlowConsumerStillSendingArrivesWhole ()V
 	public abstract fun joinerRosterOrigin ()Lus/tractat/kuilt/conformance/JoinerRosterOrigin;
 	public final fun joinerRosterOriginIsDeclaredAndHonest ()V
+	public final fun loomSaysEveryFeatureItsSeamHas ()V
 	public fun membershipDrainDeclaration ()Lus/tractat/kuilt/conformance/ObligationDeclaration;
 	public final fun membershipDrainDeclarationIsHonest ()V
 	public fun midSessionDeathDeclaration ()Lus/tractat/kuilt/conformance/ObligationDeclaration;

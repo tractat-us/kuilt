@@ -113,6 +113,8 @@ that is torn at once.
 
 - **`QuiltedConformanceSuite`** is in `:kuilt-crdt-test`, where it was in `:kuilt-conformance`. Its package stays, so only the dependency changes. The types that it uses, such as `RetirementReAssertion`, went with it.
 - **`SeamCapabilities` and `capabilityGaps()`** are gone, also from `MatrixEntry`. The suite reads `capability` instead.
+- **`SeamConformanceSuite`** has a new case, `loomSaysEveryFeatureItsSeamHas`, and every subclass inherits it. If it goes red, your seam has a feature that your loom says it
+  lacks. Give the loom's `capability()` the features that its seams have.
 - **`ConnectionSendConformanceSuite`** asks for `stalledLink()`, a link whose far end reads nothing. Say that a send `Waits` there, or that it `NeverWaits` and why. If it
   waits, `abort()` has to end it with an ordinary exception.
 - **`MeshConformanceSuite`** asks for `deadLink()` and `stalledMember()`, `DurableStoreFilenameConformanceSuite` for `plantInterruptedWrite()` and `rawFileNames()`, and
