@@ -27,6 +27,7 @@ IPHONE_APP = "us.tractat.spike.nw"
 ANDROID_APP = "us.tractat.spike.nearby"
 OLD_KUILT = "0.7.9"
 RESULTS = []
+MODELS = {}
 # Android Studio installs it here, and does not put it on the PATH.
 ADB = shutil.which("adb") or str(pathlib.Path.home() / "Library/Android/sdk/platform-tools/adb")
 
@@ -39,8 +40,8 @@ def ask(text):
     print(f"\n>>> {text}", flush=True)
 
 
-def wait_for_enter(text):
-    ask(f"{text}\n    Then press Enter here.")
+def wait_for_enter(text, when=""):
+    ask(f"{text}\n    Then press Enter here{' ' + when if when else ''}.")
     input()
 
 
@@ -55,7 +56,7 @@ class Peer:
     """One app that runs. Its lines are read from `console` while it runs, and from `log()` afterwards."""
 
     def __init__(self, name, folder):
-        self.name = name
+        self.name = self.label = name
         self.folder = folder / name
         self.folder.mkdir(parents=True, exist_ok=True)
         self.console = self.folder / "console.log"
@@ -106,6 +107,8 @@ class IPhone(Peer):
         super().__init__(name, folder)
         self.device = device
         self.launched = None
+        # A person sees a model, and not a letter.
+        self.label = f"{name}, the {MODELS.get(device, 'iPhone')},"
 
     def devicectl(self, *arguments):
         done = subprocess.run(["xcrun", "devicectl", "device", *arguments, "--timeout", "20"], capture_output=True, text=True)
@@ -239,36 +242,42 @@ class Rig:
 def stopped(rig, check, way, swap=False, away=25, after=30):
     """One phone talks, the other is stopped for a while, and the Mac goes on reading."""
     talker, reader, mac = rig.peers(check, swap)
+    by_hand = way == "sleep"
+    # A person may be called away between two prompts. So the peers go on until they are ended, and the clocks start when Enter is pressed.
+    lasts = "seconds=7200" if by_hand else "seconds=150"
     try:
-        mac.start("read", "seconds=150")
-        reader.start("read", "seconds=150", console=False)
-        talker.start("send", "gap=100", f"seconds={5 + away + after}")
+        mac.start("read", lasts)
+        reader.start("read", lasts, console=False)
+        talker.start("send", "gap=100", lasts if by_hand else f"seconds={5 + away + after}")
         if not talker.wait("READY", 90):
             return verdict(check, False, "the three never met")
         time.sleep(5)
+        if by_hand:
+            wait_for_enter(f"There is no hurry. PRESS THE SIDE BUTTON of phone {reader.label} so that it goes dark.", "at once")
         stop_at = now()
-        if way == "sleep":
-            ask(f"PRESS THE SIDE BUTTON of phone {reader.name} now, so that it goes dark.")
-        else:
+        if not by_hand:
             reader.stop(way)
         time.sleep(away)
+        if by_hand:
+            wait_for_enter(f"There is no hurry. UNLOCK phone {reader.label} and leave it unlocked.", "at once")
         back_at = now()
-        if way == "sleep":
-            ask(f"UNLOCK phone {reader.name} now.")
+        if by_hand:
+            time.sleep(after)
         else:
             reader.resume(way)
-        talker.wait("PROBE-END", after + 60)
+            talker.wait("PROBE-END", after + 60)
     finally:
         for peer in (talker, reader, mac):
             peer.end()
     log, mac_log = Log(talker), Log(mac)
     Log(reader)
     gone = first(log.rosters(stop_at), lambda size: size < 3)
-    home = first(log.rosters(max(back_at, gone or 0)), lambda size: size == 3) if gone else None
+    # By hand, the phone may be back before Enter is pressed.
+    home = first(log.rosters(gone if by_hand else max(back_at, gone)), lambda size: size == 3) if gone else None
     again = [at for at, size in log.rosters(home) if size < 3] if home else []
     jumps, silence = mac_log.lines("JUMP"), max(mac_log.numbers("SILENCE"), default=0)
     dials = len([1 for at, text in stamped(log.text) if "nw.api.connect.dial" in text and stop_at <= at <= back_at])
-    detail = (f"it left {seconds(gone and gone - stop_at)} after it stopped, and was back {seconds(home and home - back_at)} after it woke. "
+    detail = (f"it left {seconds(gone and gone - stop_at)} after it stopped, and was back {seconds(home and max(0, home - back_at))} after it woke. "
               f"It left again {len(again)} times. {dials} dials meanwhile. The Mac missed {len(jumps)} frames, and its longest silence was {seconds(silence)}")
     verdict(check, bool(gone and home and gone - stop_at <= 15_000 and home - back_at <= 15_000 and not again and not jumps and silence <= 11_000), detail)
 
@@ -336,6 +345,22 @@ def rounds(check, sent, read, frames, flushed=True):
     verdict(check, len(left) == 20 and not short and not unsure, detail)
 
 
+def timers(rig, check):
+    """No links. How late a coroutine goes on after a wait of 100 ms, while the app computes on every core."""
+    a, b, _ = rig.peers(check)
+    try:
+        for phone in (a, b):
+            phone.start("timers", "busy=1", "seconds=10")
+        for phone in (a, b):
+            phone.wait("PROBE-END", 25)
+    finally:
+        for phone in (a, b):
+            phone.end()
+    said = {phone.name: re.findall(r"TIMER (\S+) ended=(\d+) .*worst=(\d+)ms", phone.console.read_text(errors="replace")) for phone in (a, b)}
+    verdict(check, None if all(said.values()) else False,
+            ". ".join(f"{name}: " + (", ".join(f"{way} {ended} ended, {worst} ms late at worst" for way, ended, worst in ways) or "said nothing") for name, ways in said.items()))
+
+
 def speed(rig, check, swap=False):
     talker, reader, _ = rig.peers(check, swap)
     try:
@@ -367,16 +392,17 @@ def iphones(rig, wanted, hands):
         }
 
     checks = all_of()
+    checks["timers"] = lambda name: timers(rig, name)
     if hands:
         checks["background"] = lambda name: stopped(rig, name, "background")
         checks["sleep"] = lambda name: stopped(rig, name, "sleep", away=30)
         checks["sleep-swapped"] = lambda name: stopped(rig, name, "sleep", swap=True, away=30)
         checks["wifi-off"] = lambda name: wait_for_enter(
-            "On BOTH phones: Settings, Wi-Fi, switch it OFF. Not in Control Center. Bluetooth stays on, and both stay on their cables.\n"
-            "    Open the nw-spike app again on both, and leave them unlocked.")
+            "There is no hurry. On BOTH phones: open Control Center and tap Wi-Fi, so that the phone leaves its network. NOT in Settings: that switches the radio\n"
+            "    off, and the phones cannot reach each other without it. Bluetooth stays on, and both stay on their cables and unlocked.")
         checks.update(all_of("-awdl"))
         checks["sleep-awdl"] = lambda name: stopped(rig, name, "sleep", away=30)
-        checks["wifi-on"] = lambda name: ask("Done with the iPhones. Switch Wi-Fi back on, on both.")
+        checks["wifi-on"] = lambda name: ask("Done with the iPhones. Tap Wi-Fi in Control Center again, on both.")
     run(checks, wanted)
 
 
@@ -547,6 +573,7 @@ def nearby_walk(serials, check):
         ask("PICK UP PHONE B, unplug it, and walk away from phone A, through walls if you can, until its screen turns RED.\n"
             "    Bring it back and plug it in again. There are five minutes for that.")
 
+    wait_for_enter("The next check is a walk with phone B, and has to be done within five minutes. Wait until you have the time.")
     talker, reader = nearby_pair(serials, check)
     for phone in (talker, reader):
         phone.wifi(False)
@@ -635,7 +662,11 @@ def note_phones(kind, phones):
         for phone in phones:
             command = (["xcrun", "devicectl", "device", "info", "details", "--device", phone] if kind == "iphone" else
                        [ADB, "-s", phone, "shell", "getprop ro.product.model; getprop ro.build.version.release; dumpsys package com.google.android.gms | grep -m1 versionName"])
-            print(f"== {phone}\n{subprocess.run(command, capture_output=True, text=True).stdout}", file=file)
+            said = subprocess.run(command, capture_output=True, text=True).stdout
+            print(f"== {phone}\n{said}", file=file)
+            model = re.search(r"marketing ?name: (.+)", said, re.IGNORECASE)
+            if model:
+                MODELS[phone] = model[1].strip()
 
 
 def main():
