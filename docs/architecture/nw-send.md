@@ -206,7 +206,7 @@ it does when full decide whether a healthy link lives.
 
 - **It empties one frame at a time.** What arrives meanwhile goes behind. No lock of the whole seam is held while a frame waits for the app.
 - **Full, it takes nothing, and the far end hears that the app goes on:** every third of this seam's own `stallBound` at most, and of 10 s if that is less: about 3 s. It says so by
-  [the same report once more](link-stall.md#4546-the-far-end-says-what-it-has-taken), and the far end keeps the link.
+  [the same report once more](link-stall.md#the-far-end-says-what-it-has-taken), and the far end keeps the link.
 - **But not when the app has stopped.** The far end hears it only if the app has taken a frame since the last time, or none was waiting for it. So an app
   that has stopped is found out 10 s after the last report, as on any link.
 

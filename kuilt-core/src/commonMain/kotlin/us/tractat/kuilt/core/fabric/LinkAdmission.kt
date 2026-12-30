@@ -34,6 +34,9 @@ public fun interface LinkAdmission {
     /**
      * Decide whether a handshaked link may join.
      *
+     * **The joiner waits outside while this runs.** Its own `join` returns once you let it in, and fails if you turn it away. So answer
+     * soon: the greeting has 10 s in all, and after that the link is cut.
+     *
      * @param principal the host-verified identity riding the connection (attached by the
      *   transport accept via [withPrincipal][us.tractat.kuilt.core.withPrincipal]);
      *   `null` = unattested.
