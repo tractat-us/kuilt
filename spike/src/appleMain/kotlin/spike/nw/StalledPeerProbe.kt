@@ -8,9 +8,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import platform.Foundation.NSDate
@@ -19,8 +21,10 @@ import platform.posix.SIGSTOP
 import platform.posix.getpid
 import platform.posix.raise
 import spike.suite.SuiteLogCapture
+import us.tractat.kuilt.core.CoreInternalApi
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.keepingTime
 import us.tractat.kuilt.nw.NwLoom
 import us.tractat.kuilt.nw.appleNwLoom
 import kotlin.time.Duration.Companion.milliseconds
@@ -47,6 +51,7 @@ import kotlin.time.TimeSource
  * milliseconds, so that lines from different devices can be put together. The seam's own log lines go to the
  * same output, and to a file in the app's Documents.
  */
+@OptIn(CoreInternalApi::class) // [keepingTime]
 public class StalledPeerProbe {
     /** [arguments] are the role, and any number of `name=value`. */
     public fun start(arguments: List<String>, onLine: (String) -> Unit) {
@@ -134,7 +139,8 @@ public class StalledPeerProbe {
                     run.role == SEND -> send(seam, run, say)
                     // A reader that talks. `gap` is then its beat.
                     run.role == READ && run.frameBytes > 0 -> beat(seam, run.frameBytes, run.gapMs, run.seconds)
-                    else -> delay(run.seconds.seconds)
+                    // Beside `busy` work a plain wait would never end, and this peer would not say what it got.
+                    else -> withContext(currentCoroutineContext().keepingTime()) { delay(run.seconds.seconds) }
                 }
                 watchers.forEach { it.cancel() }
             }

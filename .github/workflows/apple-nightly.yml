@@ -225,7 +225,7 @@ jobs:
           ./gradlew "${tasks[@]}" --continue --max-workers=1 -Papple.load.tests=true \
             -Dorg.gradle.jvmargs="-Xmx2g -Dfile.encoding=UTF-8" \
             -Dkotlin.daemon.jvmargs="-Xmx3g"
-          for expected in core.KeepingTimeAppLoadTest:6 core.fabric.AppGoesOnAppLoadTest:2 nw.NwAppLoadTest:1 \
+          for expected in core.KeepingTimeAppLoadTest:6 core.fabric.AppGoesOnAppLoadTest:2 nw.NwAppLoadTest:2 \
               liveness.HeartbeatAppLoadTest:1 presence.PresenceAppLoadTest:1 raft.LeaderHeartbeatAppLoadTest:2; do
             suite="us.tractat.kuilt.${expected%:*}"
             rows=$(cat kuilt-*/build/test-results/macosArm64Test/*.xml | grep -c "<testcase [^>]*classname=\"[^\"]*$suite\"" || true)

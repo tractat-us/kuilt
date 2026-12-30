@@ -287,7 +287,8 @@ internal class NwSeam private constructor(
             connection.isClosed = true
         }
         log.info { "nw.seam.closed connId=${connection.conn.id.value} self=${selfId.value} reason=$reason" }
-        scope.launch {
+        // Until then a peer that comes back is held up: what its new link brings goes to the app only behind this one's end (#4978).
+        reading.launch {
             delay(LAST_BYTES)
             connection.conn.ended(reason)
         }
@@ -485,7 +486,8 @@ internal class NwSeam private constructor(
         return PumpVerdict.STOP
     }
 
-    // The clock of each link keeps time (#4978), so what brings its reports has to as well. [received] neither waits nor calls the app.
+    // The clock of each link keeps time (#4978), so what brings its reports has to as well. So does the wait before a closed connection ends its link.
+    // Neither [received] nor [NwConnection.ended] blocks or calls the app.
     private val reading = CoroutineScope(scope.coroutineContext.keepingTime())
 
     // This block stays last. A coroutine that is started above a property could run before that property is there (#2462), and
