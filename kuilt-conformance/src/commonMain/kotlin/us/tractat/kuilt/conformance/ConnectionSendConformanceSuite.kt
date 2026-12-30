@@ -237,15 +237,15 @@ private const val MAX_SENDS_BEFORE_A_WAIT = 4_096
 /** 8 MiB. A browser closes a data channel that has more than 16 MiB to send. */
 private const val SENDS_THAT_MAY_NOT_WAIT = 128
 
-/** Sends on one link, on a scope of their own, since one that nothing ends would keep the test from ending. */
-private class SendingInALoop(scope: CoroutineScope, link: Connection, times: Int) {
+/** Sends on one link. Run it on a scope of its own, since a send that nothing ends would keep the test from ending. */
+private class SendingInALoop(private val link: Connection, private val times: Int) {
     private val done = atomic(0)
     val sent: Int get() = done.value
 
-    /** Completes with what ended the sends, or with `null` once all have returned. */
-    val outcome: Deferred<Throwable?> = scope.async {
+    /** Sends them. Completes with what ended the sends, or with `null` once all have returned. */
+    suspend fun run(): Throwable? {
         val frame = ByteArray(minOf(STALLING_FRAME_BYTES, link.traits.sends.bytesOrNull ?: STALLING_FRAME_BYTES))
-        try {
+        return try {
             repeat(times) {
                 link.send(frame)
                 done.incrementAndGet()
@@ -256,8 +256,8 @@ private class SendingInALoop(scope: CoroutineScope, link: Connection, times: Int
         }
     }
 
-    /** Suspends until no send has returned for [quiet]. Returns whether one is still on its way then. */
-    suspend fun untilOneWaits(quiet: Duration): Boolean {
+    /** Suspends until no send has returned for [quiet]. Returns whether one is still on its way then, in the [outcome] of [run]. */
+    suspend fun untilOneWaits(outcome: Deferred<Throwable?>, quiet: Duration): Boolean {
         while (outcome.isActive) {
             val before = sent
             delay(quiet)
@@ -282,17 +282,18 @@ internal suspend fun assertAnAbortEndsAWaitingSend(
     RealThreadTestScope(Dispatchers.Default).use { scope ->
         when (fixture) {
             is StalledLinkFixture.Waits -> {
-                val sending = SendingInALoop(scope, fixture.link, MAX_SENDS_BEFORE_A_WAIT)
-                if (!sending.untilOneWaits(quiet)) {
-                    fail("no send waited: after ${sending.sent} of them came ${sending.outcome.await()}. Either the far end reads, or this link is NeverWaits")
+                val sending = SendingInALoop(fixture.link, MAX_SENDS_BEFORE_A_WAIT)
+                val outcome = scope.async { sending.run() }
+                if (!sending.untilOneWaits(outcome, quiet)) {
+                    fail("no send waited: after ${sending.sent} of them came ${outcome.await()}. Either the far end reads, or this link is NeverWaits")
                 }
                 val aborting = scope.async { fixture.link.abort() }
                 assertNotNull(withTimeoutOrNull(bound) { aborting.await() }, "abort did not return within $bound, so it waits for the peer")
                 assertNotNull(
-                    withTimeoutOrNull(bound) { sending.outcome.join() },
+                    withTimeoutOrNull(bound) { outcome.join() },
                     "a send still waits $bound after the abort. Whoever sends on this link is stuck for as long as the peer does not read",
                 )
-                val failure = assertNotNull(sending.outcome.await(), "the send that was cut off returned as if it had worked")
+                val failure = assertNotNull(outcome.await(), "the send that was cut off returned as if it had worked")
                 assertFalse(
                     failure is CancellationException,
                     "the abort reached the sender as a cancellation, and nobody cancelled the sender: $failure",
@@ -301,12 +302,13 @@ internal suspend fun assertAnAbortEndsAWaitingSend(
 
             is StalledLinkFixture.NeverWaits -> {
                 assertTrue(fixture.reason.isNotBlank(), "NeverWaits needs a reason a reader can check")
-                val sending = SendingInALoop(scope, fixture.link, SENDS_THAT_MAY_NOT_WAIT)
+                val sending = SendingInALoop(fixture.link, SENDS_THAT_MAY_NOT_WAIT)
+                val outcome = scope.async { sending.run() }
                 assertNotNull(
-                    withTimeoutOrNull(bound) { sending.outcome.join() },
+                    withTimeoutOrNull(bound) { outcome.join() },
                     "a send waited after ${sending.sent} had returned, so this link is Waits and not NeverWaits",
                 )
-                assertNull(sending.outcome.await(), "rig: the link has to be alive")
+                assertNull(outcome.await(), "rig: the link has to be alive")
             }
         }
     }
