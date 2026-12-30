@@ -26,10 +26,9 @@ How the phones agree on a host is in [`host-election-design.md`](../host-electio
    place, and a subscriber that has stopped collecting can't keep it from a new connection. Enforcer:
    tests, `ResumeReaderTest` and `StuckConsumerReconnectTest`. `StuckReconnectConcurrencyTest` runs the
    second on real threads, with `-Pconcurrency.stress.tests=true`.
-4. **From the floor release on, a newer kuilt and an older one can share a room, its shared data and its log, whichever
-   hosts or leads.** Only the room side is built, as [the range](#the-version-range-at-admission). Enforcer: a test,
-   [`ReleasedBuildRoomTest`](#the-released-build-in-a-room-with-a-newer-one), which does not cover the data and the log yet. Until
-   the floor is released, it has only the current build to put on both sides.
+4. **From 0.8 on, a newer kuilt and an older one can share a room, its shared data and its log, whichever
+   hosts or leads.** Enforcer: [tests that run a released build](#the-released-build-in-a-room-with-a-newer-one) in a room with this one. Until
+   0.8 is released, they have only the current build to put on both sides.
 
 ## Current design
 
@@ -169,7 +168,7 @@ refused any number above its own. So each wire change shut new phones out of old
 own. In the `Hello` the newest is `protocolVersion`, where older hosts look for it, and the oldest is `oldestVersion`. In
 Kotlin the two are one `VersionRange`, which cannot be made upside down. A `Hello` with one number is from below the floor. It
 is refused by name, and so is one that arrives upside down. A newer joiner at a host from before this change is
-refused by name too, which is why this ships in the floor release.
+refused by name too, which is why this came before the floor.
 
 **The host signs both ranges, in its `Challenge`.** The `Hello` is unsigned, so somebody on the path can rewrite its
 range. `Challenge` version 3 has two more fields: the joiner's range as the host heard it, and the host's own.
@@ -248,41 +247,35 @@ floor may not compile.
 
 A `-dev` version comes from the snapshots. They need a key and are deleted after 30 days, so none is written into the build. `-PoldKuiltRepository=<url>` names another repository, such as a folder.
 
-## Future
-
 ### The number of the floor
 
-**The floor release sets the number.** The change to the `Challenge` stepped `ProtocolVersion` and raised `MIN_SUPPORTED` to
-the same number, since no older build reads it. The floor release raises it once more, to its own number. That number is
-the floor. Later steps leave it alone. Once it is out, `oldKuilt` names it, for
-[the test](#the-released-build-in-a-room-with-a-newer-one).
+**The floor is the `MIN_SUPPORTED` that 0.8 is released with.** Before the release, each change that an older build cannot read raised it, along with
+`ProtocolVersion`. After it, `ProtocolVersion` still steps with each change to the wire, and the floor stays where it is.
 
 ### The floor covers `Quilter` and Raft too
 
 A room that lets an old phone in has to keep working for it. The phones in it share data through `Quilter`, and may agree on
-one order of moves through Raft. @keddie ruled on 2026-12-28 that the floor covers both. This is step 9b.
+one order of moves through Raft. @keddie ruled on 2026-12-28 that the floor covers both.
 
 **One question decides every change: what if the older end never got the message?** Both parts already live with lost messages.
 `Quilter` compares digests now and then and sends what is missing. Raft sends again, and never counts a vote or a copy that it
 did not hear of. So a change that an older end merely misses is safe. A change that it half understands is not. But an older end misses
 it every time, and not once. So the group also has to go on without it: still share its data, elect a leader and commit.
 
-**What changes in the floor release.** Raft's messages get new tags, and are otherwise the same: see [why](#raft-a-leader-that-is-too-old-for-its-own-log). The two envelopes in which
-`:kuilt-cluster` relays a message carry it as a byte string since #2747. `Quilter`'s bytes change once, and that is built:
+**What 0.8 changed for it.** Raft's messages have new tags and some new optional fields: see [why](#raft-a-leader-that-is-too-old-for-its-own-log). The two envelopes in which
+`:kuilt-cluster` relays a message carry it as a byte string (#2747). And in `Quilter`:
 
 - **A `QuiltMessage` carries its state as a byte string.** kuilt reads the message around it with a codec that skips unknown
   fields. It then reads the state with the app's `binaryFormat`, strict unless the app says otherwise. This costs one
   copy, and at most 5 bytes in each frame that holds a state. It has to be a real CBOR byte string. By default `Cbor` writes a `ByteArray` as a
   list of numbers, at up to twice the size.
-- **So is a `ByteArray` in the state,** unless the app gives a `binaryFormat` that says otherwise. The default is now `Cbor { alwaysUseByteString = true }`.
+- **So is a `ByteArray` in the state,** unless the app gives a `binaryFormat` that says otherwise. The default is `Cbor { alwaysUseByteString = true }`.
   Of kuilt's own types inside the floor only `HyperLogLog` has one. `TurnSequencer` has the same default for a `ByteArray` in an app's action.
-- **The root is the hash of those state bytes alone.** Today it covers a made-up `FullState`, so a new field there that is always written would
+- **The root is the hash of those state bytes alone.** If it covered a whole message, a new field there that is always written would
   change every root.
-- **`Quilter`'s constructor takes the state's serializer** in place of one for `QuiltMessage<S>`, as the factory function does now.
-- **A state that cannot be read is logged as a warning, once for each peer.** Today it is a debug line. It is still dropped and not
+- **A state that cannot be read is logged as a warning, once for each peer.** It is dropped and not
   acked, and that costs a lot: see *What stays the app's job*.
-- **A state that can be read but not merged counts as one that cannot be read.** `piece` throws for two `BloomFilter`s of different sizes, and that
-  used to end the `Quilter`. The warning carries what was thrown. An `Error` or a cancellation still goes through.
+- **A state that can be read but not merged counts as one that cannot be read.** `piece` throws for two `BloomFilter`s of different sizes, for one. The warning carries what was thrown. An `Error` or a cancellation still goes through.
 - **A whole state says which of its sender's deltas are gone** (`collectedThrough`). A member that joins late may only ever get whole states with the new
   thing in them. If the delta that it needs next is gone, it stops there. Otherwise it would ask for that one again, and get the whole state, at each
   write. If the sender still has the delta, it must *not* stop: that sender may write nothing new, and only hold what another member wrote. One lost
@@ -292,13 +285,12 @@ it every time, and not once. So the group also has to go on without it: still sh
 - **A sender replays a delta at most once in 5 seconds,** whoever asks. A replay goes to the whole room, and a small `Resend` can name all of them.
 - **A member remembers how far it had heard an author that it evicts,** for the last 256 of them. The author comes back with its old deltas gone and a state that
   cannot be read, so nothing else can tell a delta that was heard from one that was missed.
-- **`BoundedCounterTransferCoordinator` skips unknown fields.** Its bytes do not change.
+- **`BoundedCounterTransferCoordinator` skips unknown fields.**
 - **A clean-up of a `MovableTree` follows a new rule, and that one is fixed from 0.8 on** (#4829). Two members that clean up at the same time by
   different rules can each drop what the other's result rests on, and a node then moves for everybody. So the rule for which moves go is part of the floor,
   as the format is, though it is not on the wire. Golden vectors pin it: *what a clean-up of a tree drops*, in `MovableTreeCleanUpsTogetherTest`. A build may
   drop less, by a lower cut or in smaller parts, since that is what a member does that is behind.
-- **The messages for builds from before the floor go:** the `RootDigest` beside each `VectorDigest`, and the whole state sent to a peer that has not
-  shown that it reads digests. The minimum rises in the same PR, so nobody needs them. Left in, the table below would keep them for ever.
+- **The messages for builds from before the floor are gone.** Left in, the table below would have kept them for ever.
 
 **A build can say "you are too old to read this".** Without it an older end can skip and it can drop, but it cannot know that it has been left behind.
 The floor build is the one that will be old, so it has to know this rule from the start:
@@ -323,15 +315,14 @@ The floor build is the one that will be old, so it has to know this rule from th
   from there on and tells the app, but still stores, acks and votes. A build before 0.8 would hand the entry to the app as a move. It can be elected too, and then
   only keeps the log for the others: see [the caretaker](#raft-a-leader-that-is-too-old-for-its-own-log).
   A snapshot and a forwarded proposal have the number as well.
-  The bytes of an entry without it do not change. The stored log gets a new format version, which also reads the old one.
+  The bytes of an entry without it are the old ones. The stored log has a new format version, and a build from 0.8 on reads the old one too.
 
 #### Raft: a leader that is too old for its own log
 
 **If the phone that wrote something new leaves, and no phone still in the room can read it, the game pauses. It goes on when that phone comes back, or when one of the others
 updates, and nothing is lost.** As long as somebody there can read it, and most of the phones are there, the game goes on by itself. The rest of this section says how.
 
-**@keddie ruled on 2026-12-29 that this is in 0.8, the pause included.** It is in the code: `Office.Caretaker` and `SuccessorSearch` in `:kuilt-raft`. It replaces the design that was accepted on 2026-12-28. That one said that a node never leads once its log
-holds an entry that it cannot read.
+@keddie ruled on 2026-12-29 that this is in 0.8, the pause included. In the code it is `Office.Caretaker` and `SuccessorSearch` in `:kuilt-raft`. Enforcer: tests, `CaretakerTest` and `TooOldForItsLogTest`, which play the newer build.
 
 *The words.* The members of a Raft group keep one *log*, a list of entries in one order. *Voters* elect one *leader*, which adds the entries, and an entry is *committed* once a majority
 has it. A *learner* gets copies and has no vote. A leader's time is its *term*. A new leader first writes an *empty entry*, because it may commit what older leaders left only together with an entry of its own
@@ -385,16 +376,16 @@ the entries from the first unreadable one on, and will not until it updates. A m
 
 An app with a `RaftStorage` of its own has to store `needs`, in each entry and with the snapshot. `RaftStorageConformanceSuite` checks it.
 
-**Every message of Raft gets a new tag in the floor release.** A build before 0.8 skips a field that it does not know. It would store X without its `needs`, hand it to its app, never say that it is too old, and lead in full. A room refuses
-such a build by name, but a cluster checks no version. With new tags neither end reads any message of the other. `module.md` already asks for a group to be updated all at once when that happens, as in #2160. A stored log has no tags
-in it, so a node keeps its log over the update. The bytes inside the messages do not change.
+**Every message of Raft got a new tag in 0.8.** A build before 0.8 skips a field that it does not know. It would store X without its `needs`, hand it to its app, never say that it is too old, and lead in full. A room refuses
+such a build by name, but a cluster checks no version. With new tags neither end reads any message of the other. A stored log has no tags
+in it, so a node keeps its log over the update.
 
 **What the app sees while a caretaker leads** is a group that has no leader yet:
 
 | | On the caretaker, and on any node that is too old for its log | On the others |
 |---|---|---|
 | `role`, `leader` | `Follower`, and nobody | `Follower` or `Learner`, and nobody |
-| `propose` | fails at once, with an exception of its own | waits for a leader, as it does today when none is known |
+| `propose` | fails at once, with an exception of its own | waits for a leader, as it does whenever none is known |
 | `readIndex`, `changeMembership`, `transferLeadership` | `NotLeaderException` | `NotLeaderException`, as on any follower |
 | committed entries | none from the first one on that it cannot read | those that get committed |
 
@@ -404,7 +395,7 @@ Beside `role` the app can read two more things:
 - **The group waits for an update** (`RaftNode.groupWaitsForUpdate`). The caretaker says so when every other voter that answers it has all of the log, and either is too old for it or has had more than one turn in vain. An update of anybody helps
   there. The others say what they heard from it. "No" does not promise a leader: a voter that never gets all of the log keeps it at "no".
 
-A member that hears no leader for an election timeout goes back to "no". It cannot tell a group that waits from one that it has lost. So it reads what it reads today in a group without a leader.
+A member that hears no leader for an election timeout goes back to "no". It cannot tell a group that waits from one that it has lost. So it reads what it reads in any group without a leader.
 
 **In a `GameSession`,** a player or spectator who comes back while the group waits gets the session, and the app reads there why nothing moves. So does one whose own app is too old, new or returning. A newcomer
 is seated only once somebody leads again, since a caretaker seats nobody. Only the host's device seats and evicts. So while the host's own app is too old, the others play on if one of them can lead, but nobody is seated or evicted.
@@ -414,13 +405,12 @@ vote is missing until the update. The storage keeps the game for the updated app
 
 A proposal that waits has no time limit of its own. It stays for as long as its caller does, and goes to the next leader. In a group that waits for an update that can be long, and the second thing above tells the app so.
 
-**The limit is the pause at the top.** The caretaker has nobody to hand over to, since no voter that it can reach is able to read its log. One new entry on one node is enough, committed or not. Today's Raft would go on, and hand the entry to the apps
-as a move. Three cases look better than they are:
+**The limit is the pause at the top.** The caretaker has nobody to hand over to, since no voter that it can reach is able to read its log. One new entry on one node is enough, committed or not. Three cases look better than they are:
 
 - **A learner that can read it does not count.** It cannot lead, and a caretaker cannot make it a voter.
 - **Nor does a new voter that the caretaker has not heard of,** when the change that names it had not reached a majority.
 - **Nor does a voter that can read it, if the caretaker alone cannot reach it.** The others hear the caretaker, so they refuse that voter their votes, as they do while any leader is there. The group waits until that link works again, or
-  until the caretaker goes. A later kuilt can end this from the reader's side (#4943): voters of today answer a `RequestVote` that says it comes from a hand-over, even while they hear a caretaker. If the reader has all of the log, it wins. If it
+  until the caretaker goes. A later kuilt can end this from the reader's side (#4943): the voters of 0.8 answer a `RequestVote` that says it comes from a hand-over, even while they hear a caretaker. If the reader has all of the log, it wins. If it
   lacks some, the caretaker's term ends all the same, and a voter that does reach the reader can win and bring it up to date. 0.8 has only the voters' half, and two tests in `CaretakerTest` hold it in place.
 
 So a later kuilt writes such an entry only once every voter can read it, if it can wait for that. A leader hears from each voter whether it is too old for the log so far, and an optional field can say more.
@@ -439,17 +429,7 @@ the example. What it cannot show:
 - *A caretaker that writes nothing.* It is as safe. But then a leader that writes no empty entry is a second kind of leader, in the code that has the most to lose from one. The empty entry commits only what a majority already
   has, and a node does not have to understand an entry to count its copies.
 
-**It was built in this order.**
-
-1. *A refactor with no change of behaviour.* `RaftEngine` asks "am I the leader?" in 20 places. They are split into "copies the log" (heartbeats, answers, the check for a majority, snapshots, the empty entry, commits and the end of a change of voters) and "serves
-   clients" (proposals, reads, a new change of voters, `transferLeadership`, the memory of request ids, and the proposals that waited).
-2. *The fields and the stop.* `needs`, the new tags, the new stored format, the "too old" answer, and one place that decides what the app is given. Four paths lead there today: a commit, a commit after a cut, an installed snapshot, and a start from disk.
-3. *The caretaker.*
-
-Its tests all run through `RaftSimulation`, with a newer build made up for them: the example; a crash in the middle of a hand-over; a lost `TimeoutNow`; two voters to choose from among four; the five voters above; a target with an old tail in
-its log; a target that is too old and ignores `TimeoutNow`; a change of voters that becomes committed during a hand-over; a caretaker whose removal is in its log; a restart of a too-old node, which has to work it out again from disk; a snapshot with `needs` that a caretaker sends on; a refused `Forward`; the group that waits, with no new
-moves, no terms that run away, and `propose` on each kind of node; and proposals that waited, each applied once after the hand-over. Two things are invariants of `RaftSimulation`: a too-old node
-gives its app nothing, and it is never shown as the leader.
+**Two things are invariants of `RaftSimulation`,** which every Raft test runs through: a node that is too old for its log gives its app nothing from there on, and it is never shown as the leader.
 
 **What a change to `Quilter` may be, from the floor on.** In both tables, a field that is absent means exactly what the floor release did. A newer build reads an
 older one's frames so.
@@ -523,43 +503,43 @@ second `Quilter`. The settings of its `binaryFormat` are its job too: other sett
 **What a device has stored.** A newer build reads every format that a build since the floor has written: the Raft log, and an app's saved state. An older
 build refuses a newer format by name, as `DurableStoreRaftStorage` does and as a document does. Another CRDT has no format number, so there it fails with an unknown field or a missing one. A Raft node that goes back past a change of format wipes its log and joins again.
 
-**The numbers.** `ProtocolVersion` counts these frames too, from the PR that changes `Quilter`'s bytes. That PR raises the minimum to its own number. A
-later change that does not fit a table raises the floor. One that fits raises only `CURRENT`. Where there is no room, as between the servers of a cluster, nothing checks a version. So such a
+**The numbers.** `ProtocolVersion` counts these frames too. A
+change that does not fit a table raises the floor. One that fits raises only `CURRENT`. Where there is no room, as between the servers of a cluster, nothing checks a version. So such a
 change to Raft must also give every message a new tag, as #2160 did, and no frame is then read by halves.
 
-**The tests:**
+**The tests.** Once 0.8 is out, no test can mend what it does with a newer build. So they play it as the older member, against builds made up for the test:
 
-- **Every kind of frame, with a field nobody knows, reads as if the field were absent.** The kinds are listed from the sealed serializer, so a
-  new one cannot be left out. Rig: today's strict codec.
-- **A state with a field nobody knows is refused.** Rig: a codec that skips it, on an `Rga` with purged entries.
-- **A golden vector is never edited once a release has it.** Those of #2557 are the start. They pin bytes and not results. So each `Quilted` type in
-  kuilt also gets two states with the bytes of their `piece`, in both orders, and the bytes after a clean-up if it has one. Rig: another winner at a tie.
+- **`Quilter`:** `OlderMemberTest` has one test for each change that the table allows. Each runs once with the change as allowed, and once with it made wrongly, to show that the room would
+  notice. `LateOlderMemberTest` has the older member join late, and `OlderMemberRandomTest` loses, delays and reorders frames. `QuilterUnreadableStateTest` holds that a state with a field nobody knows is refused, and not read by halves.
+- **Raft:** `TooOldForItsLogTest`, `CaretakerTest`, and `WhatALaterLeaderMaySendTest` for the row about snapshots. In a game, `TooOldForTheGameTest`.
+- **The released-build tests** share data and a log, as [above](#the-released-build-in-a-room-with-a-newer-one).
+
+**What holds the bytes and the results:**
+
+- **A golden vector is never edited once a release has it.** They pin bytes and not results. So each `Quilted` type in
+  kuilt also has two states with the bytes of their `piece`, in both orders, and the bytes after a clean-up if it has one: `MergeVectorTest`.
   A line above the vectors names them, `// wire vectors: <name>`, and what a released name covers may grow and lose nothing. A line `// not wire vectors:
   <reason>` exempts the ones that may change. A long hex string under neither line fails. Shorter ones and numbers cannot be told from other
   test data, so there the reviewer looks. Enforcer: `verifyWireFormats`.
 - **A name or a number that goes on the wire or into a store without a serializer has a vector too:** a channel, a store key, a file, a tag, a hash seed. The dump
   below cannot see it, and two builds that differ in one often do not fail but never hear each other. Enforcer: review for a new one.
-- **The released-build test also shares data and a log.** Both are built.
-  - *Data:* both builds edit an `Rga` and an `LWWMap`, one delta is lost, and one build purges. Once they agree, a round sends no state.
-  - *Log:* each build leads in turn, commits, takes a move forwarded by the other, answers a read, hands over, and sends a snapshot. A voter and a learner
-    join and leave. A third node takes its log from the older leader. The logs are compared entry by entry, not move by move.
-  - *Rigs:* a build that writes a map in another order, one that adds a field to `LogEntry`, and one that no longer sends `Ack`.
-
-- **A build that is old is tested before it is released.** Once 0.8 is out, no test can mend what it does with a newer build. So the current build plays the older
-  member against builds made up for the test: an unknown field, an unknown kind beside the old ones, a state, an entry, a snapshot and a forwarded proposal with a higher `needs`, a caretaker in the three-voter example, a clean-up that waits for
-  silence. The group goes on, and the older member says when it stops. There is one such test for each "yes" in the tables. Rigs: the three above.
 - **A dump of every wire format is committed,** beside the ABI dumps, in `<module>/api/wire`: names, kinds, which fields are optional, enum values. Each type
   has a mark. A `fixed` one may not change, a `growing` one may gain optional fields, and an `open` one may gain kinds as well. All are compared with the dump at
-  every release from the floor on, since what 0.8.1 adds is as final as what 0.8 had. A change with a higher `needs` will take a written exception that names
-  the type, the release and the `needs`. It is built with the first such change. A floor without a tag fails, once a release has had one. Rig: a type that
-  gains a required field. Enforcer: `checkWireFormats` and `verifyWireFormats`.
+  every release from the floor on, since what 0.8.1 adds is as final as what 0.8 had. A floor without a tag fails, once a release has had one. Enforcer: `checkWireFormats` and `verifyWireFormats`.
 - **The dump cannot see everything.** It misses `@EncodeDefault`, since the compiled serializer does not say that it is there; the value of a default, though not that there is
   one; a codec's settings; a layout written byte by byte; and a bare list or map sent as a whole. It does show `@CborArray` and the like. The first two decide whether an unused new field
   is written, which an old build then refuses. So a new field gets a vector of a state that does not use it, and that vector is the old one.
-- **Four changes are carried through the rules on paper first,** in [`floor-changes.md`](floor-changes.md): a new field in a CRDT, a state sent in
-  parts, a type that comes into the floor later, and a new kind of Raft entry. The page also lists what the rules left open, and what was decided.
 
-**After the floor release, from its own jar:**
+[`floor-changes.md`](floor-changes.md) carries four changes through these rules on paper: a new field in a CRDT, a state sent in
+parts, a type that comes into the floor later, and a new kind of Raft entry. It also lists what the rules left open, and what was decided.
+
+No test sees a rule of Raft that changed without a byte. That stays with review, and the table is what it reviews against.
+
+## Future
+
+**With the release of 0.8:** `oldKuilt` names it, and [the released-build tests](#the-released-build-in-a-room-with-a-newer-one) then run it. The `maven-central` job refuses a later release without that.
+
+**After it, from its own jar:**
 
 - **A corpus:** bytes of every type, stored logs and saved states, and a few hundred histories of operations with the state that each ends in. Every later build reads
   them, writes the same bytes, and ends in the same state in three orders. CI compares the files with those at the tag, so no PR can edit them.
@@ -569,7 +549,11 @@ change to Raft must also give every message a new tag, as #2160 did, and no fram
 - **A small TLA+ model of the `Quilter` table:** do the "yes" rows keep the data equal, and purged entries gone, in every order of events? Each "no" row has to break
   that. A change to a vote, a commit or a membership rule of Raft first goes into [Raft's model](../superpowers/formal/raft-needs/README.md).
 
-No test sees a rule of Raft that changed without a byte. That stays with review, and the table is what it reviews against.
+**With the first change that needs a higher `needs`:**
+
+- **A written exception in the wire dump,** which names the type, the release and the `needs`. Without it `verifyWireFormats` refuses the change.
+- **In Raft, a voter that can read the log stands by itself** once it has heard nobody but a caretaker, or nobody at all, for too long (#4943). That ends the wait that
+  [the caretaker](#raft-a-leader-that-is-too-old-for-its-own-log) leaves when it alone cannot reach that voter.
 
 ## Settled — don't reopen
 
