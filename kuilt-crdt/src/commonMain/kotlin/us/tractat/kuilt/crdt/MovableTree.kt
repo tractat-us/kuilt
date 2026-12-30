@@ -36,6 +36,12 @@ import kotlinx.serialization.Transient
  * that together would form a cycle are resolved without one: the lower-priority
  * op is skipped, and the higher-priority op alone is applied.
  *
+ * ## A name used twice
+ *
+ * An author that breaks the terms of [ReplicaId] can give two moves one time and number. Both then count, in one order for
+ * all, so everybody still has one tree. But a clean-up goes by the number, and can take both. A node can then go back to an
+ * earlier place, go to one that it was refused because of a cycle, or be gone, for everybody.
+ *
  * ## Move-log GC
  *
  * Move-log GC is performed by [compact], which removes causally-stable ops that
@@ -48,7 +54,8 @@ import kotlinx.serialization.Transient
  *
  * @param N the type of node identifier — must be a stable, globally unique string
  *   (e.g. a UUID). The special [ROOT_ID] is reserved for the root node.
- * @param V the value stored at each node.
+ * @param V the value stored at each node. Its `toString` goes into the node's id, so it must tell two values apart. Otherwise
+ *   an author that uses a name twice can leave two members with different values for good.
  *
  * @sample us.tractat.kuilt.crdt.sampleMovableTree
  */
@@ -76,7 +83,7 @@ public class MovableTree<V> private constructor(
     private val compactedDots: Set<Dot>,
     /**
      * Pre-computed effective parent map, or `null` if this instance was constructed
-     * without one (deserialization, [empty]). In that case [effectiveParents] computes
+     * without one (deserialization, [empty], a clean-up). In that case [effectiveParents] computes
      * it lazily on first access.
      *
      * `@Transient`: kotlinx.serialization skips fields not in the primary constructor's
@@ -99,7 +106,7 @@ public class MovableTree<V> private constructor(
     /**
      * The effective parent map. Computed from [cachedParents] when available (the common
      * path — avoids a full replay on every [piece] call), or lazily replayed from [log]
-     * on first access (deserialization and [empty] paths).
+     * on first access (deserialization, [empty] and clean-up paths).
      */
     private val effectiveParents: Map<String, String> by lazy { cachedParents ?: replayLog(log) }
 
@@ -206,8 +213,7 @@ public class MovableTree<V> private constructor(
      * The join: merge the two move-logs and replay the union in timestamp order.
      *
      * This satisfies all three semilattice laws:
-     * - **Idempotent** — `piece(a, a)` deduplicates equal ops (same `(ts, replica)`)
-     *   before replay, so the result is the same as `a`.
+     * - **Idempotent** — `piece(a, a)` keeps each op once, so the result is the same as `a`.
      * - **Commutative** — the total order is deterministic regardless of which
      *   replica's log appears on which side.
      * - **Associative** — follows from the set-union nature of the log merge and the
@@ -288,7 +294,7 @@ public class MovableTree<V> private constructor(
      * @param frontierMax `F` — elementwise max over live peers' delivered VVs: what they have told of.
      * @param delivered this replica's own contiguous delivered VV.
      * @return the compacted tree and what was dropped, or `null` if nothing can go. Every node of the
-     *   compacted tree has the parent that it had before.
+     *   compacted tree has the parent that it had before, unless an author has used a name twice (see the class).
      */
     public fun compact(
         stableCut: VersionVector,
@@ -302,8 +308,8 @@ public class MovableTree<V> private constructor(
         if (droppedDots.isEmpty()) return null
 
         val newLog = log.filter { op -> op.dot !in droppedDots }
-        // The last move of each node stays and still takes effect, so the parent map is unchanged.
-        return MovableTree(newLog, seqByReplica, compactedDots + droppedDots, effectiveParents) to MoveTreeCompact(droppedDots)
+        // No cached parents: where a number was used twice, a dropped dot takes both ops, and a node can move (#4968).
+        return MovableTree(newLog, seqByReplica, compactedDots + droppedDots) to MoveTreeCompact(droppedDots)
     }
 
     /**
@@ -341,7 +347,7 @@ public class MovableTree<V> private constructor(
 
     private fun applyOp(op: MoveOp<V>, seq: Long): MovableTree<V> {
         val newSeq = seqByReplica + (op.replica to maxOf(seqByReplica[op.replica] ?: 0L, seq))
-        val newLog = insertSorted(log, op)
+        val newLog = mergeDistinctLogs(log, listOf(op))
         val newParents = incrementalReplay(newLog)
         return MovableTree(newLog, newSeq, compactedDots, newParents)
     }
@@ -388,8 +394,8 @@ public class MovableTree<V> private constructor(
      * - same ops at every position [0..[log].size-1], and
      * - [newLog] has additional ops at the end.
      *
-     * Since both lists are sorted by the same total order and [mergeDistinctLogs]
-     * deduplicates by `(ts, replica)`, any op from [log] that is also in [newLog]
+     * Since both lists are sorted by the same total order ([compareOps]) and
+     * [mergeDistinctLogs] keeps each op once, any op from [log] that is also in [newLog]
      * occupies the same relative position. The first new op must appear at or after
      * its natural sorted position.
      *
@@ -400,7 +406,7 @@ public class MovableTree<V> private constructor(
     private fun firstDivergenceIndex(newLog: List<MoveOp<V>>): Int {
         val limit = minOf(log.size, newLog.size)
         for (i in 0 until limit) {
-            if (log[i] != newLog[i]) return i
+            if (compareOps(log[i], newLog[i]) != 0) return i
         }
         // If newLog is shorter than log, there are missing ops from log's tail — divergence at newLog.size.
         // If newLog is longer or equal length, log's prefix is fully matched — divergence (new ops) at log.size.
@@ -477,9 +483,8 @@ public data class AddNodeResult<V>(
  * never changes.
  *
  * The `(ts, replica)` pair is the logical timestamp that determines the
- * operation's position in the total replay order. Two ops with the same pair are
- * treated as identical (idempotency). [MovableTree.move] and [MovableTree.addNode] never
- * use a time again.
+ * operation's position in the total replay order. [MovableTree.move] and
+ * [MovableTree.addNode] never use a time again.
  *
  * [seq] is a dense per-replica delivery counter (1, 2, 3, …) used by the
  * causal-stability GC machinery. It is assigned at op-creation time by the
@@ -487,11 +492,9 @@ public data class AddNodeResult<V>(
  * not dense). The [dot] property (`Dot(replica, seq)`) is the causal identifier
  * consumed by `Quilter`.
  *
- * **Logical identity** is `(ts, replica)` — [seq] is a delivery-tracking field that
- * does not participate in [equals] or [hashCode]. Two ops with the same `(ts, replica)`
- * represent the same logical operation; the one with the higher [seq] is canonical
- * (minted by the true author). `[insertSorted]` deduplicates by `(ts, replica)` and
- * retains the op with the higher seq so the canonical author's seq survives merges.
+ * **An op is all of its fields.** `(ts, replica)` names it as long as its author keeps to the terms of [ReplicaId].
+ * Where a name was used twice, the two are different ops, and a tree keeps both (#4968). Of the [value] only whether
+ * there is one counts, here and in `==`: a `V` has no order, and need not compare by content.
  *
  * **Wire-format note:** adding [seq] is a breaking change. This is intentional
  * and cheap pre-1.0 (see docs/op-log-crdt-compaction.md, #725).
@@ -517,9 +520,9 @@ public class MoveOp<V>(
     /** This op's causal [Dot] — `(replica, seq)`. The key into causal-stability VVs. */
     public val dot: Dot get() = Dot(replica, seq)
 
-    /** Logical identity is (ts, replica) — seq is a delivery-tracking field. */
     override fun equals(other: Any?): Boolean =
-        other is MoveOp<*> && ts == other.ts && replica == other.replica
+        other is MoveOp<*> && ts == other.ts && replica == other.replica && seq == other.seq &&
+            node == other.node && newParent == other.newParent && (value == null) == (other.value == null)
 
     override fun hashCode(): Int = 31 * ts.hashCode() + replica.hashCode()
 
@@ -560,13 +563,12 @@ public data class MoveTreeCompact(
 // ── Pure replay logic (top-level functions for easy unit inspection) ──────────
 
 /**
- * Merge two sorted, deduplicated op-logs into one sorted, deduplicated list.
- * Deduplication is by `(ts, replica)` identity — two ops with the same timestamp
- * and replicaId are the same logical op. When both lists contain the same op,
- * the version with the higher [MoveOp.seq] is kept (canonical author seq wins).
+ * Merge two sorted op-logs that hold each op once into one that does too.
  *
- * Both inputs are already sorted and deduplicated (invariant maintained by [insertSorted]),
- * so a standard merge-step suffices.
+ * Two different ops of one `(ts, replica)` both stay (#4968). To keep only the higher would depend on the order of
+ * merging once a clean-up has dropped it somewhere: then the lower one is there or not, by when it was heard.
+ *
+ * Of two that differ in the value alone, the one that has a value stays: a new node, against a move of it to where it is.
  */
 internal fun <V> mergeDistinctLogs(a: List<MoveOp<V>>, b: List<MoveOp<V>>): List<MoveOp<V>> {
     val merged = mutableListOf<MoveOp<V>>()
@@ -578,8 +580,7 @@ internal fun <V> mergeDistinctLogs(a: List<MoveOp<V>>, b: List<MoveOp<V>>): List
             cmp < 0 -> { merged += opA; i++ }
             cmp > 0 -> { merged += opB; j++ }
             else    -> {
-                // Same (ts, replica) — canonical op has the higher seq.
-                merged += if (opA.seq >= opB.seq) opA else opB
+                merged += if (opA.value != null) opA else opB
                 i++; j++
             }
         }
@@ -587,26 +588,6 @@ internal fun <V> mergeDistinctLogs(a: List<MoveOp<V>>, b: List<MoveOp<V>>): List
     while (i < a.size) merged += a[i++]
     while (j < b.size) merged += b[j++]
     return merged
-}
-
-/**
- * Insert [op] into the sorted [log] in-place (by value, producing a new list).
- *
- * Deduplication is by logical identity `(ts, replica)`. When a duplicate is detected,
- * the op with the **higher [seq]** wins — that is the canonical version minted by the
- * true author. This ensures that a locally-assigned temporary seq is replaced by the
- * author's canonical seq when the authoritative op arrives via a patch.
- */
-internal fun <V> insertSorted(log: List<MoveOp<V>>, op: MoveOp<V>): List<MoveOp<V>> {
-    if (log.isEmpty()) return listOf(op)
-    val existingIdx = log.indexOfFirst { it.ts == op.ts && it.replica == op.replica }
-    if (existingIdx >= 0) {
-        // Duplicate — keep the version with the higher seq (canonical author seq wins).
-        val existing = log[existingIdx]
-        return if (op.seq > existing.seq) log.toMutableList().also { it[existingIdx] = op } else log
-    }
-    val insertAt = log.indexOfFirst { compareOps(op, it) < 0 }.takeIf { it >= 0 } ?: log.size
-    return log.toMutableList().also { it.add(insertAt, op) }
 }
 
 /**
@@ -679,8 +660,15 @@ internal fun ancestorPath(nodeId: String, parents: Map<String, String>): List<St
     return path
 }
 
-/** Total order for ops: ascending `ts`, then ascending `replica.value`. */
-private fun <V> compareOps(a: MoveOp<V>, b: MoveOp<V>): Int {
-    val tsCmp = a.ts.compareTo(b.ts)
-    return if (tsCmp != 0) tsCmp else a.replica.value.compareTo(b.replica.value)
+/**
+ * The one order of all ops: ascending `ts`, then `replica.value`. Whoever keeps to [ReplicaId]'s terms never makes two ops
+ * that are alike in both. The rest decides between ops of one name (#4968). The value is left out, so two ops that differ in
+ * it alone are one op here, and [mergeDistinctLogs] picks. With both in the log, a clean-up that drops the replaced one would
+ * take the op that made the node with it: they have one dot.
+ */
+private fun compareOps(a: MoveOp<*>, b: MoveOp<*>): Int {
+    val byTime = a.ts.compareTo(b.ts)
+    if (byTime != 0) return byTime
+    val byReplica = a.replica.value.compareTo(b.replica.value)
+    return if (byReplica != 0) byReplica else compareValuesBy(a, b, { it.seq }, { it.node }, { it.newParent })
 }

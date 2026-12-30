@@ -319,11 +319,12 @@ class MovableTreeTest {
     fun addNodePatchComposesWithMovePatch() {
         val base = MovableTree.empty<String>()
         val (t1, idA, addPatch) = base.addNode(alice, ts = 1L, parent = MovableTree.ROOT_ID, value = "A")
-        val (t2, idB, _) = t1.addNode(alice, ts = 2L, parent = MovableTree.ROOT_ID, value = "B")
+        val (t2, idB, addB) = t1.addNode(alice, ts = 2L, parent = MovableTree.ROOT_ID, value = "B")
         val (t3, movePatch) = t2.move(alice, ts = 3L, node = idA, newParent = idB)
 
-        // Peer receives the addNode delta for A, then the move delta.
-        val peer = base.addNode(alice, ts = 2L, parent = MovableTree.ROOT_ID, value = "B").tree
+        // Peer receives the addNode deltas, that for B first, then the move delta.
+        val peer = base
+            .piece(addB)
             .piece(addPatch)
             .piece(movePatch)
 
