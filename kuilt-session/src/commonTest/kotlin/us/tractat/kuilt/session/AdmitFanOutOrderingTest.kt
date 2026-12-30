@@ -21,6 +21,7 @@ import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PlyId
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
@@ -457,7 +458,7 @@ class AdmitFanOutOrderingTest {
             get() = recorded.mapNotNull { (it.said()?.news as? News.Paused)?.untilEpochMillis }
 
         override val selfId: PeerId get() = delegate.selfId
-        override val peers: StateFlow<Set<PeerId>> get() = delegate.peers
+        override val peers: StateFlow<Roster> get() = delegate.peers
         override val state: StateFlow<SeamState> get() = delegate.state
         override val plies: StateFlow<Map<PlyId, SeamState>> get() = delegate.plies
         override val capability: StateFlow<TransportCapability> get() = delegate.capability
@@ -550,7 +551,7 @@ class AdmitFanOutOrderingTest {
             recorded.filter { it.first == peer }.map { it.second.kind }
 
         override val selfId: PeerId get() = delegate.selfId
-        override val peers: StateFlow<Set<PeerId>> get() = delegate.peers
+        override val peers: StateFlow<Roster> get() = delegate.peers
         override val state: StateFlow<SeamState> get() = delegate.state
         override val plies: StateFlow<Map<PlyId, SeamState>> get() = delegate.plies
         override val capability: StateFlow<TransportCapability> get() = delegate.capability

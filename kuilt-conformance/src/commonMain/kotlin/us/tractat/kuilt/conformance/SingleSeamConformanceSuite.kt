@@ -18,6 +18,7 @@ import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.PayloadTooLarge
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PeerNotConnected
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.fabric.hubMesh
@@ -90,12 +91,12 @@ public abstract class SingleSeamConformanceSuite {
 
     // ── peers ─────────────────────────────────────────────────────────────────
 
-    /** `selfId` is in every `peers`, with the other end there and after it has gone. */
+    /** Every `peers` is the roster of the wrapper's own `selfId`, with the other end there and after it has gone. */
     @Test
     public fun selfIsAlwaysListed(): TestResult = runTest { runSelfIsAlwaysListed(this) }
 
     internal suspend fun runSelfIsAlwaysListed(scope: TestScope): Unit = scope.overOneLink { ends ->
-        val rosters = mutableListOf<Set<PeerId>>()
+        val rosters = mutableListOf<Roster>()
         val monitor = launch { ends.near.peers.collect { rosters += it } }
         ends.nearListsFar()
         testScheduler.runCurrent()
@@ -104,11 +105,11 @@ public abstract class SingleSeamConformanceSuite {
         val alone = settles { ends.near.peers.first { ends.far.selfId !in it } }
         testScheduler.runCurrent()
         monitor.cancelAndJoin()
-        val without = rosters.filterNot { ends.near.selfId in it }
+        val foreign = rosters.map { it.self }.filterNot { it == ends.near.selfId }
         assertAll(
             { assertTrue(rosters.any { ends.far.selfId in it }, "rig: the other end was never listed; saw $rosters") },
             { assertTrue(alone, "a peer that has left must leave peers; still ${ends.near.peers.value}") },
-            { assertTrue(without.isEmpty(), "peers must always contain selfId (${ends.near.selfId}); these did not: $without") },
+            { assertTrue(foreign.isEmpty(), "peers must always be the roster of selfId (${ends.near.selfId}); some were of: $foreign") },
         )
     }
 
@@ -120,7 +121,7 @@ public abstract class SingleSeamConformanceSuite {
         ends.nearListsFar()
         val received = async { withTimeoutOrNull(SETTLE) { ends.far.incoming.first() } }
         testScheduler.runCurrent()
-        val remotes = ends.near.peers.value - ends.near.selfId
+        val remotes = ends.near.peers.value.others
         val failures = remotes.associateWith { failureOf { ends.near.sendTo(it, PAYLOAD) } }.filterValues { it != null }
         val swatch = received.await()
         assertAll(

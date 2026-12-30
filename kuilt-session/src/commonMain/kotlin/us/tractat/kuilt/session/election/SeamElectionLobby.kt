@@ -35,6 +35,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamCollapsedException
 import us.tractat.kuilt.core.SeamState
@@ -110,8 +111,7 @@ internal class SeamElectionLobby(
 
     override val selfId: PeerId = seam.selfId
 
-    // Seam.peers already includes selfId (documented invariant) — no ∪ {self} needed.
-    override val peers: StateFlow<Set<PeerId>> = seam.peers
+    override val peers: StateFlow<Roster> = seam.peers
 
     // Lobby-scoped history, not per-call: recorded from lobby construction, which is strictly before
     // the app reads `host.value` and picks start() vs awaitRoom(). A host that leaves inside that

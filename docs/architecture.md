@@ -262,7 +262,7 @@ interface Loom {
 
 interface Seam {
     val selfId: PeerId
-    val peers: StateFlow<Set<PeerId>>            // includes selfId
+    val peers: StateFlow<Roster>                 // this peer and the others
     val incoming: Flow<Swatch>                   // single-collection — see below
     val capability: StateFlow<TransportCapability>   // what it is, whether it is usable now, what it promises
     suspend fun broadcast(payload: ByteArray)
@@ -284,11 +284,13 @@ class Swatch(payload: ByteArray, val sender: PeerId? = null, val sequence: Long 
 These are the load-bearing decisions. Violating them breaks consumers in ways
 the type system won't catch:
 
-- **`peers` initial state is `{ selfId }`** — the moment a `Seam` returns from
-  `weave()`, `peers.value` contains exactly this peer's own identifier. Remote
-  peers are added when they connect and removed when they disconnect. This makes
-  `peers.value.size > 1` a reliable sentinel for "at least one remote peer is
-  connected" — a pattern used by diagnostic and handshake tooling.
+- **`peers` always lists this peer.** It is a `Roster`: a `Set<PeerId>` made of
+  `self` and `others`, which cannot be built without `self`. The type sees to
+  that, so no fabric can forget it. What it cannot see is whose roster it is, so
+  the suite checks that `peers.value.self` is the seam's `selfId`. The others are
+  added when they connect and removed when they disconnect, and
+  `peers.value.others.isNotEmpty()` says that somebody else is there. Swift sees
+  a plain `Set`, and reads this peer's id from `Seam.selfId`.
 - **A chosen `Rendezvous.selfId` is the seam's id at both ends.** The woven
   seam presents it, and the far side lists it and reads frames from it. One
   loom can so weave each session as its own identity, as personas need (#3954).

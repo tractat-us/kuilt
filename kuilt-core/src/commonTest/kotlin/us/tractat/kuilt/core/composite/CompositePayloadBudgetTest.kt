@@ -18,6 +18,7 @@ import us.tractat.kuilt.core.PayloadTooLarge
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PlyId
 import us.tractat.kuilt.core.Rendezvous
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
@@ -353,7 +354,7 @@ private class BudgetedPly(
     override val maxPayloadBytes: Int?,
 ) : Seam {
     override val selfId: PeerId get() = delegate.selfId
-    override val peers: StateFlow<Set<PeerId>> get() = delegate.peers
+    override val peers: StateFlow<Roster> get() = delegate.peers
     override val state: StateFlow<SeamState> get() = delegate.state
     override val plies: StateFlow<Map<PlyId, SeamState>> get() = delegate.plies
     override val capability: StateFlow<TransportCapability> get() = delegate.capability

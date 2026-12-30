@@ -163,7 +163,7 @@ abstract interface us.tractat.kuilt.core/Seam { // us.tractat.kuilt.core/Seam|nu
     abstract val incoming // us.tractat.kuilt.core/Seam.incoming|{}incoming[0]
         abstract fun <get-incoming>(): kotlinx.coroutines.flow/Flow<us.tractat.kuilt.core/Swatch> // us.tractat.kuilt.core/Seam.incoming.<get-incoming>|<get-incoming>(){}[0]
     abstract val peers // us.tractat.kuilt.core/Seam.peers|{}peers[0]
-        abstract fun <get-peers>(): kotlinx.coroutines.flow/StateFlow<kotlin.collections/Set<us.tractat.kuilt.core/PeerId>> // us.tractat.kuilt.core/Seam.peers.<get-peers>|<get-peers>(){}[0]
+        abstract fun <get-peers>(): kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.core/Roster> // us.tractat.kuilt.core/Seam.peers.<get-peers>|<get-peers>(){}[0]
     abstract val selfId // us.tractat.kuilt.core/Seam.selfId|{}selfId[0]
         abstract fun <get-selfId>(): us.tractat.kuilt.core/PeerId // us.tractat.kuilt.core/Seam.selfId.<get-selfId>|<get-selfId>(){}[0]
     abstract val state // us.tractat.kuilt.core/Seam.state|{}state[0]
