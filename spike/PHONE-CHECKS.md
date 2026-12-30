@@ -34,7 +34,7 @@ On an Android phone this puts two apps, one on this checkout and one on kuilt 0.
 On an iPhone, with Wi-Fi on, open **nw-spike** once by hand, allow it the local network, and close it. Do this after every install:
 
 - iOS may ask Apple whether it can trust the app, and needs the internet for that. Without it the app does not start, and the log says `has not been explicitly trusted by the
-  user`. Turn Wi-Fi on and install it again. If it still does not start, trust the developer in *Settings → General → VPN & Device Management*.
+  user`. Turn Wi-Fi on and install it again. That helped each time, also where *Settings → General → VPN & Device Management* had nothing to verify. An older iPhone may need it after every install.
 - Without the local network the app runs and never finds anybody.
 
 ### When the phones are on another Mac
@@ -145,7 +145,7 @@ fault that depends on load may show on phones alone, until you give the Mac's pe
   40 ms late. `timers` measures all of this.
 - **`last-bytes` failed because of that, and passes now** ([#4978](https://github.com/tractat-us/kuilt/issues/4978)). The reader had every frame, but the word that it had the last few waited for a 100 ms timer. It
   went out 10.7 s later, and the sender lets go after 10 s. kuilt's reports, its clocks and the end of a closed connection now wait on a queue that gets its turns. On the evening of 30 December the
-  same two phones passed all four `last-bytes` checks. All 16,000 frames of 80 rounds arrived, and the longest time between two flushes was 2.0 s.
+  same two phones passed all four `last-bytes` checks with all of that in. All 16,000 frames of 80 rounds arrived, and the longest time between two flushes was 1.9 s.
 - **A strict timer gains about 1 ms on a phone whose app is in front.** An ordinary one was at most 3.4 ms late, idle or busy. On a virtual Mac with 3 cores the two differ by more than a tenth of a second:
   [link-stall.md](../docs/architecture/link-stall.md) has the figures. What a strict timer costs in battery is not measured.
 - **What two phones do about a pause storm and a stopped reader** is in [link-stall.md](../docs/architecture/link-stall.md) and [nw-send.md](../docs/architecture/nw-send.md).
