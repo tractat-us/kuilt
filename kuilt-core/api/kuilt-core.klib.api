@@ -1432,6 +1432,7 @@ final val us.tractat.kuilt.core.fabric/DEFAULT_MESH_DRAIN_BOUND // us.tractat.ku
 final val us.tractat.kuilt.core.fabric/DEFAULT_MESH_STALL_BOUND // us.tractat.kuilt.core.fabric/DEFAULT_MESH_STALL_BOUND|{}DEFAULT_MESH_STALL_BOUND[0]
     final fun <get-DEFAULT_MESH_STALL_BOUND>(): kotlin.time/Duration // us.tractat.kuilt.core.fabric/DEFAULT_MESH_STALL_BOUND.<get-DEFAULT_MESH_STALL_BOUND>|<get-DEFAULT_MESH_STALL_BOUND>(){}[0]
 
+final fun (kotlin.coroutines/CoroutineContext).us.tractat.kuilt.core/keepingTime(): kotlin.coroutines/CoroutineContext // us.tractat.kuilt.core/keepingTime|keepingTime@kotlin.coroutines.CoroutineContext(){}[0]
 final fun (kotlin/String).us.tractat.kuilt.core/describeForLog(): kotlin/String // us.tractat.kuilt.core/describeForLog|describeForLog@kotlin.String(){}[0]
 final fun (kotlin/Throwable).us.tractat.kuilt.core/describeForLog(): kotlin/String // us.tractat.kuilt.core/describeForLog|describeForLog@kotlin.Throwable(){}[0]
 final fun (kotlin/Throwable).us.tractat.kuilt.core/describeTraceForLog(): kotlin/String // us.tractat.kuilt.core/describeTraceForLog|describeTraceForLog@kotlin.Throwable(){}[0]

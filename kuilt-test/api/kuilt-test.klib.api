@@ -483,4 +483,19 @@ final suspend fun us.tractat.kuilt.test.fabric/inMemoryMeshOfSize(kotlin/Int): k
 final suspend inline fun <#A: reified kotlin/Throwable> (kotlinx.coroutines.test/TestScope).us.tractat.kuilt.test/assertAbortsOnMidHandshakeCollapse(us.tractat.kuilt.test/FakeSeam, us.tractat.kuilt.core/PeerId, kotlin.time/Duration = ..., crossinline kotlin.coroutines/SuspendFunction0<kotlin/Unit>) // us.tractat.kuilt.test/assertAbortsOnMidHandshakeCollapse|assertAbortsOnMidHandshakeCollapse@kotlinx.coroutines.test.TestScope(us.tractat.kuilt.test.FakeSeam;us.tractat.kuilt.core.PeerId;kotlin.time.Duration;kotlin.coroutines.SuspendFunction0<kotlin.Unit>){0§<kotlin.Throwable>}[0]
 
 // Targets: [apple]
+final enum class us.tractat.kuilt.test/BusyWork : kotlin/Enum<us.tractat.kuilt.test/BusyWork> { // us.tractat.kuilt.test/BusyWork|null[0]
+    enum entry NEVER_YIELDS // us.tractat.kuilt.test/BusyWork.NEVER_YIELDS|null[0]
+    enum entry YIELDS // us.tractat.kuilt.test/BusyWork.YIELDS|null[0]
+
+    final val entries // us.tractat.kuilt.test/BusyWork.entries|#static{}entries[0]
+        final fun <get-entries>(): kotlin.enums/EnumEntries<us.tractat.kuilt.test/BusyWork> // us.tractat.kuilt.test/BusyWork.entries.<get-entries>|<get-entries>#static(){}[0]
+
+    final fun valueOf(kotlin/String): us.tractat.kuilt.test/BusyWork // us.tractat.kuilt.test/BusyWork.valueOf|valueOf#static(kotlin.String){}[0]
+    final fun values(): kotlin/Array<us.tractat.kuilt.test/BusyWork> // us.tractat.kuilt.test/BusyWork.values|values#static(){}[0]
+}
+
+// Targets: [apple]
 final fun us.tractat.kuilt.test/testTemporaryDirectory(): kotlin/String // us.tractat.kuilt.test/testTemporaryDirectory|testTemporaryDirectory(){}[0]
+
+// Targets: [apple]
+final fun us.tractat.kuilt.test/whileAppIsBusy(us.tractat.kuilt.test/BusyWork, kotlin.coroutines/SuspendFunction1<kotlinx.coroutines/CoroutineScope, kotlin/Unit>) // us.tractat.kuilt.test/whileAppIsBusy|whileAppIsBusy(us.tractat.kuilt.test.BusyWork;kotlin.coroutines.SuspendFunction1<kotlinx.coroutines.CoroutineScope,kotlin.Unit>){}[0]
