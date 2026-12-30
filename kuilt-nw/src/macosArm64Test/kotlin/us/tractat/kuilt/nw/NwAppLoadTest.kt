@@ -1,13 +1,16 @@
-@file:OptIn(CoreInternalApi::class)
+@file:OptIn(CoreInternalApi::class, DelicateCoroutinesApi::class, ExperimentalCoroutinesApi::class)
 
 package us.tractat.kuilt.nw
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: real sockets on loopback, and which coroutines get a turn on it under load is the subject
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.newSingleThreadContext
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.CoreInternalApi
@@ -22,10 +25,12 @@ import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.whileAppIsBusy
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 import kotlin.time.measureTime
 
 /**
@@ -65,25 +70,45 @@ class NwAppLoadTest {
 
     /**
      * The binding says that the connection has closed. If that were heard late, the link's clock would have to end it, some seconds later, and what the peer
-     * sends once it is back would wait as long. On a fake radio, since the system tells of such an end at once only if something was still under way.
+     * sends once it is back would wait as long.
+     *
+     * The word comes from a thread of ordinary priority, as Network.framework's does for a connection that was started on one. What such a thread wakes on
+     * the app's dispatcher gets no turn. On a fake radio, since the system tells of an end at once only if something was still under way.
      */
     @Test
-    fun aPeerThatHangsUpIsGoneWhileTheAppComputes() = betweenTwo(FakeNwRadio().let { radio -> listOf("busy", "idle").map { FakeNwApi(radio, it, serviceName = it) } }) { busy, idle, scope ->
-        val plain = CompletableDeferred<Unit>()
-        var left: Duration? = null
-        var plainEnded = false
-        whileAppIsBusy(BusyWork.YIELDS) {
-            scope.launch { delay(100.milliseconds); plain.complete(Unit) }
-            scope.launch(elsewhere) { idle.close() }
-            val time = measureTime { withTimeoutOrNull(LOAD) { busy.peers.first { it.size == 1 } } ?: return@whileAppIsBusy }
-            left = time
-            plainEnded = plain.isCompleted
+    fun aClosedConnectionIsHeardWhileTheAppComputes() {
+        val radio = FakeNwRadio()
+        val binding = FakeNwApi(radio, "busy", serviceName = "busy")
+        val ordinary = newSingleThreadContext("a thread of ordinary priority")
+        try {
+            betweenTwo(listOf(binding, FakeNwApi(radio, "idle", serviceName = "idle"))) { busy, _, scope ->
+                val plain = CompletableDeferred<Unit>()
+                val left = CompletableDeferred<Duration>()
+                var took: Duration? = null
+                var plainEnded = false
+                whileAppIsBusy(BusyWork.YIELDS) {
+                    scope.launch { delay(100.milliseconds); plain.complete(Unit) }
+                    val began = TimeSource.Monotonic.markNow()
+                    scope.launch(elsewhere) { busy.peers.first { it.size == 1 }; left.complete(began.elapsedNow()) }
+                    scope.launch(ordinary) {
+                        binding.connectionStates.value.keys.forEach {
+                            binding.markConnectionClosed(it, reason = null)
+                            binding.emitConnectionClosed(NwConnectionClosed(it, reason = null))
+                        }
+                    }
+                    took = withTimeoutOrNull(IN_TIME) { left.await() }
+                    plainEnded = plain.isCompleted
+                    delay(IN_TIME)
+                }
+                println("KEEPING-TIME nw plainEnded=$plainEnded left=$took")
+                assertAll(
+                    { assertTrue(!plainEnded, "a plain delay ended in time, so the app did not keep every core busy") },
+                    { assertNotNull(took, "the peer was still there after $IN_TIME") },
+                )
+            }
+        } finally {
+            ordinary.close()
         }
-        println("KEEPING-TIME nw plainEnded=$plainEnded left=$left")
-        assertAll(
-            { assertTrue(!plainEnded, "a plain delay ended in time, so the app did not keep every core busy") },
-            { assertTrue(left.let { it != null && it < IN_TIME }, "the peer left after $left, and not within $IN_TIME") },
-        )
     }
 
     private val elsewhere = Dispatchers.Default.keepingTime()

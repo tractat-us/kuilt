@@ -486,8 +486,8 @@ internal class NwSeam private constructor(
         return PumpVerdict.STOP
     }
 
-    // The clock of each link keeps time (#4978), so what brings its reports has to as well. So does the wait before a closed connection ends its link.
-    // Neither [received] nor [NwConnection.ended] blocks or calls the app.
+    // The clock of each link keeps time (#4978), so what brings its reports has to as well. So does what ends the link of
+    // a connection that has closed: the word itself, and the wait behind it. None of it blocks or calls the app.
     private val reading = CoroutineScope(scope.coroutineContext.keepingTime())
 
     // This block stays last. A coroutine that is started above a property could run before that property is there (#2462), and
@@ -497,8 +497,8 @@ internal class NwSeam private constructor(
     init {
         scope.launch(start = CoroutineStart.UNDISPATCHED) { api.connectionOpened.collect { opened(it) } }
         api.bytesReceived.pumpIn(reading, ::onBytesFailure, "nw-seam-bytes[${selfId.value}]", CoroutineStart.UNDISPATCHED) { received(it) }
-        scope.launch(start = CoroutineStart.UNDISPATCHED) { api.connectionClosed.collect { closed(it) } }
-        scope.launch(start = CoroutineStart.UNDISPATCHED) { connectionStates.collect { hearStates() } }
+        reading.launch(start = CoroutineStart.UNDISPATCHED) { api.connectionClosed.collect { closed(it) } }
+        reading.launch(start = CoroutineStart.UNDISPATCHED) { connectionStates.collect { hearStates() } }
         scope.launch(start = CoroutineStart.UNDISPATCHED) { mesh.peers.collect { lock.withLock { refresh() } } }
         scope.launch(start = CoroutineStart.UNDISPATCHED) { mesh.refused.collect { lock.withLock { refresh() } } }
     }
