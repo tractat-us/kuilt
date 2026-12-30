@@ -45,15 +45,24 @@ CONSTANTS Rule,      \* "today", "report", "inline", "standstill", "window", "wi
           CloseOnBye, \* an end closes the link as soon as it reads a goodbye
           Ahead,     \* how many frames of other peers the app takes before each of this link's
           Gap,       \* ticks between two repeated reports, at least
-          Repeat     \* an end repeats its last report as its app takes one of those, and a
+          Repeat,    \* an end repeats its last report as its app takes one of those, and a
                      \* sender takes the same count again as a sign that the app goes on
+          Pause,     \* "none": a report goes out as soon as one is owed. "timer": at once only when
+                     \* Batch units are unreported or a repeat is due, and otherwise when a timer
+                     \* fires, which may be at any moment or never (#4978). "drained": as "timer",
+                     \* and also at once when the room holds nothing more for the app. "rate": as
+                     \* "drained", and also at once when a piece is counted a tick or more after
+                     \* this end's last report. Nothing looks at the time between two pieces.
+                     \* "rateOnly": as "rate", without the empty room
+          Batch      \* how many unreported units send a report at once
 
 VARIABLES pipe, open, pending, sent, reported, took, told, stage,
           lazy, clock, held, stale, mode, slept, cutBy, crossed, air, credit,
-          left, frames, stageQ, bye, stuck, opened, ahead, sign, since
+          left, frames, stageQ, bye, stuck, opened, ahead, sign, since,
+          quick      \* this end counted a piece when its last report was a tick old or more
 vars == <<pipe, open, pending, sent, reported, took, told, stage,
           lazy, clock, held, stale, mode, slept, cutBy, crossed, air, credit,
-          left, frames, stageQ, bye, stuck, opened, ahead, sign, since>>
+          left, frames, stageQ, bye, stuck, opened, ahead, sign, since, quick>>
 
 Ends == {"a", "b"}
 None == "none"
@@ -106,6 +115,13 @@ Outstanding(e) == sent[e] + (IF pending[e] THEN 1 ELSE 0) > reported[e]
 MayReport(e) == AfterBye \/ bye[e] # "sent"
 (* An app that goes on is a reason to repeat a report, at most once in Gap. *)
 SignDue(e) == sign[e] /\ since[e] >= Gap
+(* A report that waits for no timer. The rest go out when a timer fires, and nothing says when. *)
+AtOnce(e) ==
+    \/ Pause = "none"
+    \/ SignDue(e)
+    \/ took[e] - told[e] >= Batch
+    \/ Pause \in {"drained", "rate"} /\ stageQ[e] = <<>>
+    \/ Pause \in {"rate", "rateOnly"} /\ quick[e]
 (* The transport takes nothing, and a goodbye or a report waits for it. *)
 Refused(e) ==
     ~CanPut(e) /\ ((bye[e] = "pending" /\ ~pending[e]) \/ ((told[e] < took[e] \/ SignDue(e)) /\ MayReport(e)))
@@ -164,6 +180,7 @@ Init ==
     /\ ahead = [e \in Ends |-> Ahead]
     /\ sign = [e \in Ends |-> FALSE]
     /\ since = [e \in Ends |-> 0]
+    /\ quick = [e \in Ends |-> FALSE]
 
 (* The app hands the seam a frame. *)
 Offer(e) ==
@@ -350,7 +367,7 @@ Busy(e) ==
        \/ CanMove(e)
        \/ CanJoin(e)
        \/ Writes(e) /\ pending[e] /\ Acceptable(e)
-       \/ CanReport(e)
+       \/ CanReport(e) /\ AtOnce(e)
        \/ CanBye(e)
        \/ CanTake(e) /\ lazy[e] >= Period
 
@@ -388,6 +405,11 @@ Next ==
                           \/ PutBye(e) \/ TakeBye(e)
        \/ \E m \in FarModes : Change(m)
        \/ Sleep \/ Wake \/ Retire \/ OpenArrives \/ Tick
+    \* Last, since it reads what the step has made of took and told.
+    /\ quick' = [e \in Ends |->
+                    IF told'[e] = took'[e] THEN FALSE
+                    ELSE IF took'[e] > took[e] THEN quick[e] \/ since[e] >= 1
+                    ELSE quick[e]]
 
 Spec == Init /\ [][Next]_vars
 
