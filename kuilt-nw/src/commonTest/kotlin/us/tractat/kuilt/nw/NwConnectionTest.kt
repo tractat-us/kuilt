@@ -187,7 +187,7 @@ class NwConnectionTest {
 }
 
 /** A binding with one connection, which records what is asked of it. */
-private class OneConnectionApi(private val rest: NwApi = FakeNwApi(FakeNwRadio(), "nobody", "nobody")) : NwApi by rest {
+internal class OneConnectionApi(private val rest: NwApi = FakeNwApi(FakeNwRadio(), "nobody", "nobody")) : NwApi by rest {
     val sent = mutableListOf<ByteArray>()
     val disconnected = mutableListOf<NwConnectionId>()
     var onSend: suspend () -> Unit = {}

@@ -390,6 +390,10 @@ internal class SocketNwApi(
         }
     }
 
+    /**
+     * Returns at once. A send that waits for a peer which has stopped reading ends up to 2 s later, since the goodbye is given that long to go out
+     * behind it (`closeTimeout` of [PskSockets]).
+     */
     override suspend fun disconnect(connectionId: NwConnectionId) {
         lock.withLock { connections[connectionId] }?.hangUp()
     }

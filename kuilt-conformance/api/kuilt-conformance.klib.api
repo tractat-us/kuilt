@@ -788,6 +788,24 @@ sealed interface us.tractat.kuilt.conformance/ReusedIdLaunch { // us.tractat.kui
     }
 }
 
+sealed interface us.tractat.kuilt.conformance/StalledLinkFixture { // us.tractat.kuilt.conformance/StalledLinkFixture|null[0]
+    final class NeverWaits : us.tractat.kuilt.conformance/StalledLinkFixture { // us.tractat.kuilt.conformance/StalledLinkFixture.NeverWaits|null[0]
+        constructor <init>(us.tractat.kuilt.core.fabric/Connection, kotlin/String) // us.tractat.kuilt.conformance/StalledLinkFixture.NeverWaits.<init>|<init>(us.tractat.kuilt.core.fabric.Connection;kotlin.String){}[0]
+
+        final val link // us.tractat.kuilt.conformance/StalledLinkFixture.NeverWaits.link|{}link[0]
+            final fun <get-link>(): us.tractat.kuilt.core.fabric/Connection // us.tractat.kuilt.conformance/StalledLinkFixture.NeverWaits.link.<get-link>|<get-link>(){}[0]
+        final val reason // us.tractat.kuilt.conformance/StalledLinkFixture.NeverWaits.reason|{}reason[0]
+            final fun <get-reason>(): kotlin/String // us.tractat.kuilt.conformance/StalledLinkFixture.NeverWaits.reason.<get-reason>|<get-reason>(){}[0]
+    }
+
+    final class Waits : us.tractat.kuilt.conformance/StalledLinkFixture { // us.tractat.kuilt.conformance/StalledLinkFixture.Waits|null[0]
+        constructor <init>(us.tractat.kuilt.core.fabric/Connection) // us.tractat.kuilt.conformance/StalledLinkFixture.Waits.<init>|<init>(us.tractat.kuilt.core.fabric.Connection){}[0]
+
+        final val link // us.tractat.kuilt.conformance/StalledLinkFixture.Waits.link|{}link[0]
+            final fun <get-link>(): us.tractat.kuilt.core.fabric/Connection // us.tractat.kuilt.conformance/StalledLinkFixture.Waits.link.<get-link>|<get-link>(){}[0]
+    }
+}
+
 sealed interface us.tractat.kuilt.conformance/StalledMember { // us.tractat.kuilt.conformance/StalledMember|null[0]
     final class CannotStage : us.tractat.kuilt.conformance/StalledMember { // us.tractat.kuilt.conformance/StalledMember.CannotStage|null[0]
         constructor <init>(kotlin/String) // us.tractat.kuilt.conformance/StalledMember.CannotStage.<init>|<init>(kotlin.String){}[0]
@@ -945,12 +963,19 @@ abstract class us.tractat.kuilt.conformance/ConnectionSendConformanceSuite { // 
 
     abstract fun cancelledCaller(): us.tractat.kuilt.conformance/CancelledCallerFixture // us.tractat.kuilt.conformance/ConnectionSendConformanceSuite.cancelledCaller|cancelledCaller(){}[0]
     abstract suspend fun deadLink(): us.tractat.kuilt.core.fabric/Connection // us.tractat.kuilt.conformance/ConnectionSendConformanceSuite.deadLink|deadLink(){}[0]
+    abstract suspend fun stalledLink(): us.tractat.kuilt.conformance/StalledLinkFixture // us.tractat.kuilt.conformance/ConnectionSendConformanceSuite.stalledLink|stalledLink(){}[0]
+
+    // Targets: [apple]
+    final fun anAbortEndsASendThatWaitsWithAnOrdinaryException() // us.tractat.kuilt.conformance/ConnectionSendConformanceSuite.anAbortEndsASendThatWaitsWithAnOrdinaryException|anAbortEndsASendThatWaitsWithAnOrdinaryException(){}[0]
 
     // Targets: [apple]
     final fun sendIntoADeadLinkFailsALiveCallerWithAnOrdinaryException() // us.tractat.kuilt.conformance/ConnectionSendConformanceSuite.sendIntoADeadLinkFailsALiveCallerWithAnOrdinaryException|sendIntoADeadLinkFailsALiveCallerWithAnOrdinaryException(){}[0]
 
     // Targets: [apple]
     final fun sendIntoADeadLinkLeavesACancelledCallerCancelled() // us.tractat.kuilt.conformance/ConnectionSendConformanceSuite.sendIntoADeadLinkLeavesACancelledCallerCancelled|sendIntoADeadLinkLeavesACancelledCallerCancelled(){}[0]
+
+    // Targets: [wasmJs]
+    final fun anAbortEndsASendThatWaitsWithAnOrdinaryException(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/ConnectionSendConformanceSuite.anAbortEndsASendThatWaitsWithAnOrdinaryException|anAbortEndsASendThatWaitsWithAnOrdinaryException(){}[0]
 
     // Targets: [wasmJs]
     final fun sendIntoADeadLinkFailsALiveCallerWithAnOrdinaryException(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/ConnectionSendConformanceSuite.sendIntoADeadLinkFailsALiveCallerWithAnOrdinaryException|sendIntoADeadLinkFailsALiveCallerWithAnOrdinaryException(){}[0]

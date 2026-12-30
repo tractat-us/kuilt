@@ -323,7 +323,7 @@ class NearbyConnectionTest {
         assertEquals(emptyList(), api.sent)
     }
 
-    private class OneEndpointApi : SilentNearbyApi() {
+    internal class OneEndpointApi : SilentNearbyApi() {
         val sent = mutableListOf<ByteArray>()
         val disconnected = mutableListOf<String>()
         var onSend: suspend () -> Unit = {}

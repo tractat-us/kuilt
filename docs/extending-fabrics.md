@@ -204,6 +204,8 @@ abstract class RpcFabricConformance(private val host: LinkSettings, private val 
 
 Then hold `send` to its promise about dead links with `ConnectionSendConformanceSuite`. Write one class for each way your link can die: this end closed it, the other end did,
 the library gave up. The two at the end of `RpcFabricConformanceTest.kt` are short ones, and `TcpConnectionSendConformanceRig` uses real sockets.
+It also asks for a `stalledLink()`, whose far end reads nothing. If a send waits there, `abort` has to end it with an ordinary exception. If your library takes every
+send at once, answer `NeverWaits` and say why.
 
 ### Over a real network
 
