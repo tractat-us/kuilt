@@ -1,5 +1,7 @@
 package us.tractat.kuilt.core.fabric
 
+import us.tractat.kuilt.core.CoreInternalApi
+import us.tractat.kuilt.core.keepingTime
 import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration
 import kotlin.time.TimeSource
@@ -35,11 +37,13 @@ public object Paced : OnOneLink() {
     override val bit: Int get() = 0x0001
     override val settings: Settings<PacedSettings> get() = PacedSettings.Bytes
 
+    // A report that is late costs this end the link, so the link's own work keeps time (#4978). No app code runs there.
+    @OptIn(CoreInternalApi::class)
     override fun over(link: Connection, mine: ByteArray, theirs: ByteArray, run: LinkRun): Connection = PacedConnection(
         delegate = link,
         far = settings.read(theirs),
         own = settings.read(mine),
-        dispatcher = run.dispatcher,
+        dispatcher = run.dispatcher.keepingTime(),
         stallBound = run.stallBound,
         pathBound = run.pathBound,
         source = run.time,

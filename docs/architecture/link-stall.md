@@ -273,7 +273,8 @@ Of what is counted, the timer is left with one case: a piece counted soon after 
 piece it takes later calls for the report. If it does not, the far end is right to let it go.
 
 One sign still goes by a timer: the last report once more, while a frame waits behind those of other peers (#4903). It is sent every few
-seconds, and on such a phone it may come too late.
+seconds. On Apple it is in time with `Dispatchers.Default`, and with a dispatcher of the app's own it may come too late (*Where a wait
+ends in time*).
 
 A report can now be due after every piece. So a piece of this end's own data has its turn after each report. Otherwise that data would wait for as
 long as the far end sends.
@@ -506,6 +507,63 @@ frame that the far end takes in.
 (`LinkClock`). A seam has a dispatcher and no time source. Under a test's virtual time the steady clock
 hardly moves, so a clock that read it alone would never run out, and a report due in 100 ms would be due
 for ever.
+
+**Where a wait ends in time.** An app may compute on every core. On Apple, with `Dispatchers.Default`, a coroutine that has
+waited then gets no turn until the app is done. libdispatch gives its default queue only as many threads as there are cores, and
+the wake-up has a lower priority than work that the app started from its main thread. Then a clock does not run out, a heartbeat does
+not go out, and what the far end has reported is not read (#4978).
+
+So on Apple a link does not wait there. Its reading loop, writer and clock run on a serial dispatch queue of their own
+(`keepingTime` in `:kuilt-core`), which gets a thread even when every core is taken. The reading loop has to be there with the
+clock. If only the clock kept time, a busy device would let go a peer whose reports it had not read. The bytes that `:kuilt-nw`
+takes from its sockets come in on such a queue too, for the same reason. Both timers that tell a far end that the app goes on run
+there as well: `AppProgress.giveSigns` and `PeerArrivals.awaitRoom`.
+
+A room's pings, the Raft leader's heartbeats and those of `LeasedPresence` only wait there, and go on where they always ran. A loop
+that ran there as a whole would fill the Raft engine's queue with ticks while the engine gets no turn, and then send them all at once.
+
+The rule for work that waits:
+
+- **No report that keeps a peer waits on a timer alone.**
+- **Other timed work assumes that a wait ends within a tenth of `stallBound`.** On Apple, with `Dispatchers.Default`, kuilt ensures
+  this for what the two paragraphs above name, and for nothing else. Election timeouts, `Quilter`'s resends and redials may be late
+  there. With your own dispatcher, check that `delay(100)` on it resumes within 1.1 s under your heaviest load.
+
+A view of the default dispatcher, such as `Dispatchers.Default.limitedParallelism(n)`, counts as your own and gets no help. So no
+loom that runs on Apple makes one.
+
+**Only an app that suspends or yields now and then is covered in full.** If its work never does, nothing on its dispatcher goes on:
+
+- The far end's reports are still read. So this end keeps a peer that reports.
+- What comes in is counted only once a reader on the app's dispatcher has taken it. So a far end that sends gets no report, and lets
+  this end go after its `stallBound`.
+- Pings and heartbeats do not go out.
+
+**One link's work shares one thread.** A `Connection` that an app wrote is called there too. If its `send` blocks the thread, which it
+must not, the clock that would cut the link stops with it, and a stopped peer is never let go.
+
+Measured on a Mac with 36 cores, with twice as many coroutines computing: `delay(100)` on `Dispatchers.Default` mostly did not end
+in 2 s, and on such a queue it ended after 102 to 116 ms. A leader that sends a heartbeat every 50 ms left at most 59 ms between two,
+in 3 runs of 2 s, and a follower stands for election after 150 ms at the earliest. The queue has timers of its own for that. With
+those of the coroutines library, whose one timer thread has to wait for a core too, the longest gap was 117 to 155 ms. Other work ran
+on the Mac meanwhile. The `*AppLoadTest` classes hold this. They take the whole machine, so only `apple-nightly` runs them.
+
+**Two waits have strict timers.** Apple's systems hold a timer back to wake the processor once for several, even when nothing computes. A strict
+timer is exempt. kuilt asks for one where a tenth of a second counts:
+
+- *The Raft leader's wait between two heartbeats* (`RaftEngine`). A follower may stand for election 100 ms after one is due.
+- *This clock.* It counts a late slice as one, so a stopped peer is kept longer by as much as the slices are late.
+
+| Longest of 4 rounds, on a virtual Mac with 3 cores | Ordinary timers | Strict ones |
+|---|---|---|
+| gap between two Raft heartbeats, 50 ms apart | 209 ms | 61 ms |
+| a stopped peer is let go, with a `stallBound` of 1 s | 2.20 s | 1.03 s |
+
+**That costs some battery,** since the system cannot group these wake-ups with others. The clock runs only while the far end owes something or the
+path is gone, and then wakes ten times in each `stallBound`. On an idle link it has no timer at all, and a ping that is reported within a slice
+stops it before it fires. A Raft leader wakes 20 times a second with the default interval, idle or not. A longer `heartbeatInterval` wakes it less often.
+
+Pings, presence, reports and the signs that the app goes on have ordinary timers. With the default settings they have seconds to spare.
 
 ### From model to code
 

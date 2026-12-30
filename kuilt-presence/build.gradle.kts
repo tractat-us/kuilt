@@ -2,10 +2,16 @@ plugins {
     id("kuilt.kmp-library")
 }
 
+// `*AppLoadTest` keeps every core busy for some seconds (#4978), so it runs only under `-Papple.load.tests=true`. See `kuilt-core/build.gradle.kts`.
+val runAppleLoad = providers.gradleProperty("apple.load.tests").orNull == "true"
+tasks.withType<AbstractTestTask>().configureEach {
+    if (!runAppleLoad) filter.excludeTestsMatching("*AppLoadTest")
+}
+
 kotlin {
     // The frame is `:kuilt-identity`'s signed presence statement, which carries no stability promise
     // outside kuilt's own modules.
-    compilerOptions { optIn.add("us.tractat.kuilt.identity.IdentityInternalApi") }
+    compilerOptions { optIn.addAll("us.tractat.kuilt.identity.IdentityInternalApi", "us.tractat.kuilt.core.CoreInternalApi") }
     sourceSets {
         commonMain.dependencies {
             // `api`, all three: `LeasedPresence.open` takes a `Seam`, a `DeviceKey` and a `TopologyPolicy`.

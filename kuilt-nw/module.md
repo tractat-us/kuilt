@@ -86,6 +86,13 @@ cannot execute the Apple test binaries). Use a **high-entropy** code (≥128-bit
 random, carried via QR/link) where you can: a short human-typed code is guessable
 offline from a single captured handshake — a proper fix (a PAKE) is future work.
 
+## When the app computes on every core
+
+A seam runs on the dispatcher from which you call `host` or `join`. If that is `Dispatchers.Default`, it keeps its links alive then,
+as long as the app's work suspends or yields now and then.
+A dispatcher of your own gets no such help, and neither does a view such as `Dispatchers.Default.limitedParallelism(n)`.
+Check that `delay(100)` on it resumes within 1.1 s under your heaviest load. Otherwise the others may let this device go.
+
 ## Consuming apps must declare (iOS/macOS)
 
 Network.framework's local-network and Bonjour access is gated by Info.plist keys

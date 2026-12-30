@@ -16,6 +16,12 @@ tasks.withType<AbstractTestTask>().configureEach {
     if (!runRealnet) filter.excludeTestsMatching("*RealnetTest")
 }
 
+// `*AppLoadTest` keeps every core busy for some seconds (#4978), so it needs `-Papple.load.tests=true`, as in `:kuilt-core`.
+val runAppleLoad = providers.gradleProperty("apple.load.tests").orNull == "true"
+tasks.withType<AbstractTestTask>().configureEach {
+    if (!runAppleLoad) filter.excludeTestsMatching("*AppLoadTest")
+}
+
 // The JVM tests load `libkuilt.dylib` through JNA, and JNA's `System.load` is a restricted method:
 // from JDK 24 the JVM prints a native-access warning on stderr the first time it is called (#2842).
 // It refuses nothing today, but stderr cleanliness is itself evidence on this module's hangs (see

@@ -55,8 +55,7 @@ import javax.jmdns.JmDNS
  *   [selfPeerId] and the self-dial guard below mean the same thing on either side.
  * @param dispatcher Schedules the woven seam's read/write loops, on both the hosting and the
  *   joining path. It is a *scheduler*, never a mutual-exclusion mechanism — the seam under it is
- *   thread-safe on its own, and the WebSocket looms confine it with `limitedParallelism(1)`
- *   themselves. Defaults to [Dispatchers.IO], matching [MDNSMultiAcceptHost]'s `serverDispatcher`.
+ *   thread-safe on its own. Defaults to [Dispatchers.IO], matching [MDNSMultiAcceptHost]'s `serverDispatcher`.
  *   It must be a real dispatcher: the transport is a live Ktor WebSocket, so a virtual
  *   `TestDispatcher` here would never run the socket loops at all.
  * @see mdnsLoom the convention-shaped entry point (#1430); this constructor keeps its own

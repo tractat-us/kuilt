@@ -189,7 +189,7 @@ internal class PeerArrivals<L : Any>(
             }
             if (toApp) return inbox.deliver(peer, frame, onAppGoesOn)
             if (filled.first > 0) onFull(filled.first, filled.second)
-            inbox.progress.whileWaiting(onAppGoesOn) { awaitRoom(link, frame.size, onAppGoesOn) }
+            inbox.progress.whileWaiting(onAppGoesOn) { inbox.progress.inTime { awaitRoom(link, frame.size, onAppGoesOn) } }
         }
     }
 

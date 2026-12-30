@@ -83,8 +83,9 @@ public class KtorClientLoom internal constructor(
 
     /**
      * @param httpClient The Ktor client every dial goes through. The loom does not close it.
-     * @param dispatcher Scheduler for the per-connection seam's read/write loops; the loom
-     *   confines it to a single thread via `limitedParallelism(1)`. It has to be a real one, in tests too, since the
+     * @param dispatcher Scheduler for the per-connection seam's read/write loops, which are safe on one with many threads.
+     *   On Apple, keep `Dispatchers.Default` itself if your app computes hard: with it, and not with a view of it, the link's own timers still
+     *   run (`docs/architecture/link-stall.md`). It has to be a real one, in tests too, since the
      *   socket is real: [weave] refuses a `kotlinx.coroutines.test.TestDispatcher` by name. For a test on virtual time
      *   use a [us.tractat.kuilt.core.InMemoryLoom].
      * @param selfPeerId The fabric identity this loom presents on every join whose rendezvous chooses
@@ -181,7 +182,7 @@ public class KtorClientLoom internal constructor(
                     selfId = selfId,
                     remoteId = advertisement.serverPeerId,
                     link = WebSocketConnection(wsSession),
-                    dispatcher = dispatcher.limitedParallelism(1),
+                    dispatcher = dispatcher,
                     roles = RELAY_ROLES,
                     connectivity = connectivity,
                     policy = policy,

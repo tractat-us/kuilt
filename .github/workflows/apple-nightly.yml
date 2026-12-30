@@ -205,6 +205,37 @@ jobs:
             -Dorg.gradle.jvmargs="-Xmx2g -Dfile.encoding=UTF-8" \
             -Dkotlin.daemon.jvmargs="-Xmx3g"
 
+      # What kuilt still does in time while an app computes on every core (#4978). Each test takes all of the runner for
+      # about two seconds, so they run here and not among the others, and one at a time. The step asserts that each class
+      # reported its rows: without the flag the task filter leaves them out, and a filter that matches nothing passes.
+      # As above, the full step's results are first copied to `macosArm64Test-full`.
+      - name: Time kept while an app computes (#4978, macosArm64)
+        if: ${{ !cancelled() && matrix.target == 'macosArm64' }}
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          tasks=()
+          for module in kuilt-core kuilt-nw kuilt-liveness kuilt-presence kuilt-raft; do
+            for kind in test-results reports/tests; do
+              full="$module/build/$kind/macosArm64Test"
+              if [ -d "$full" ]; then mv "$full" "$full-full"; fi
+            done
+            tasks+=(":$module:macosArm64Test" --tests "*AppLoadTest")
+          done
+          ./gradlew "${tasks[@]}" --continue --max-workers=1 -Papple.load.tests=true \
+            -Dorg.gradle.jvmargs="-Xmx2g -Dfile.encoding=UTF-8" \
+            -Dkotlin.daemon.jvmargs="-Xmx3g"
+          for expected in core.KeepingTimeAppLoadTest:6 core.fabric.AppGoesOnAppLoadTest:2 nw.NwAppLoadTest:1 \
+              liveness.HeartbeatAppLoadTest:1 presence.PresenceAppLoadTest:1 raft.LeaderHeartbeatAppLoadTest:2; do
+            suite="us.tractat.kuilt.${expected%:*}"
+            rows=$(cat kuilt-*/build/test-results/macosArm64Test/*.xml | grep -c "<testcase [^>]*classname=\"[^\"]*$suite\"" || true)
+            echo "While an app computes: $suite rows=$rows" | tee -a "$GITHUB_STEP_SUMMARY"
+            if [ "$rows" -ne "${expected#*:}" ]; then
+              echo "::error::$suite reported $rows rows, not ${expected#*:}."
+              exit 1
+            fi
+          done
+
       # The iOS Keychain store's TCK against the REAL Keychain: the DeviceKeyStore suite (#3310), which
       # runs the persona keys' properties (#3933) too. Every other run of them, the PR build's included, goes
       # through a fake Keychain, because the default simulator spawn has no Keychain (-25291). This

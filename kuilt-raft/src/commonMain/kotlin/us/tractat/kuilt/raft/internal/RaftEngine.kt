@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ByteArraySerializer
 import kotlinx.serialization.decodeFromByteArray
 import kotlinx.serialization.encodeToByteArray
@@ -28,6 +29,8 @@ import kotlinx.serialization.cbor.Cbor
 import us.tractat.kuilt.core.BoundedCbor
 import us.tractat.kuilt.core.PayloadTooLarge
 import us.tractat.kuilt.core.describeForLog
+import us.tractat.kuilt.core.keepingTime
+import us.tractat.kuilt.core.withStrictTimers
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.raft.AutoSerialRefusedException
 import us.tractat.kuilt.raft.ClientId
@@ -469,6 +472,10 @@ internal class RaftEngine(
     /** This node is too old for its log, and has already let the others stand first since it last heard a leader. See [onElectionTimeout]. */
     private var letOthersStandFirst = false
     private var heartbeatJob: Job? = null
+
+    // Where the leader waits for its next heartbeat: a late one costs it its office (#4978). Only the wait is there. A loop that ran there as a whole would
+    // fill [cmd] with ticks while the engine gets no turn, and they would all go out at once.
+    private val timed = scope.coroutineContext.keepingTime().withStrictTimers().minusKey(Job)
     private var quorumCheckJob: Job? = null
 
     // CheckQuorum: voters (other than self) from whom any response arrived in the current window.
@@ -2272,7 +2279,7 @@ internal class RaftEngine(
                 // schedule it — a hot loop on the leader in production, and under virtual time a loop that
                 // never yields the clock, so a test hangs rather than fails. delay(Duration) quantises to
                 // the same millisecond grid but rounds *up*, so it has no zero to fall into.
-                delay(raftConfig.heartbeatInterval)
+                withContext(timed) { delay(raftConfig.heartbeatInterval) }
             }
         }
         recentVoterContacts.clear()

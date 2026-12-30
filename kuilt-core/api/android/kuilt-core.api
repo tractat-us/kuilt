@@ -265,6 +265,11 @@ public final class us/tractat/kuilt/core/InMemoryTag : us/tractat/kuilt/core/Tag
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class us/tractat/kuilt/core/KeepingTimeKt {
+	public static final fun keepingTime (Lkotlin/coroutines/CoroutineContext;)Lkotlin/coroutines/CoroutineContext;
+	public static final fun withStrictTimers (Lkotlin/coroutines/CoroutineContext;)Lkotlin/coroutines/CoroutineContext;
+}
+
 public final class us/tractat/kuilt/core/LatchingToKt {
 	public static final fun latchingTo (Lkotlinx/coroutines/flow/StateFlow;Lkotlinx/coroutines/flow/StateFlow;Ljava/lang/Object;)Lkotlinx/coroutines/flow/StateFlow;
 }

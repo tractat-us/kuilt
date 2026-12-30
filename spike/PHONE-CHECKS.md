@@ -72,7 +72,7 @@ Each check runs a third peer on the Mac beside the two phones, except where it s
 | `freeze`, `freeze-swapped` | One phone's app is stopped for 25 s while the other sends, and goes on again | it leaves within 15 s, is back within 15 s, and leaves only once. The Mac misses no frame | 2 each | |
 | `greeting-3s`, `greeting-15s` | *Two.* One app is stopped just as its link has connected, for 3 or 15 s | the two meet within 15 s of its waking | 1 each | |
 | `last-bytes`, `last-bytes-swapped` | *Two.* 20 times: a session, 200 frames, a `flush`, and goodbye. The reader is busy | all 200 arrive each time, and each `flush` says `Drained` | 2 each | |
-| `timers` | No links. Each app computes on every core for 10 s | how late a wait of 100 ms ends is measured, for each way to wait | 1 | |
+| `timers` | No links. Each app is idle for 18 s, and then computes on every core for 28 s | how late timers fire is measured: a plain and a strict one, idle and busy, and then each way to wait 100 ms | 1 | |
 | `background` | Settings comes to the front of B for 25 s | as `freeze` | 2 | |
 | `sleep`, `sleep-swapped` | B sleeps for 30 s, and then A does | as `freeze` | 2 each | press the side button and then Enter, and later unlock it and press Enter |
 | `wifi-off` | The phones leave their network, and keep the radio | | 1 | tap Wi-Fi in *Control Center*, on both. Not in *Settings*: that switches off the radio that the next checks need |

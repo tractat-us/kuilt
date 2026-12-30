@@ -42,7 +42,7 @@ class Progress:
     """One line at the bottom of the Terminal window that moves for as long as the script does. While it waits for a person, it says that instead."""
 
     # How long a check takes, without the time a person needs.
-    USUAL = {"speed": 30, "freeze": 75, "greeting": 25, "last-bytes": 115, "timers": 15, "background": 75, "sleep": 75,
+    USUAL = {"speed": 30, "freeze": 75, "greeting": 25, "last-bytes": 115, "timers": 55, "background": 75, "sleep": 75,
              "meet": 105, "no-flush": 150, "slow-bluetooth": 300, "beside-bluetooth": 135, "dark": 165, "old": 55, "quit": 120, "walk": 330}
 
     def __init__(self):
@@ -453,16 +453,22 @@ def rounds(check, sent, read, frames, flushed=True):
 
 
 def timers(rig, check):
-    """No links. How late a coroutine goes on after a wait of 100 ms, while the app computes on every core."""
+    """No links. How late a plain and a strict timer fire, idle and busy, and how late a coroutine goes on after a wait of 100 ms while the app computes."""
     a, b, _ = rig.peers(check)
     try:
         for phone in (a, b):
             phone.start("timers", "busy=1", "seconds=10")
         for phone in (a, b):
-            phone.wait("PROBE-END", 25)
+            phone.wait("PROBE-END", 75)
     finally:
         for phone in (a, b):
             phone.end()
+    for phone in (a, b):
+        rows = re.findall(r"STRICT-TIMER (\S+) wait=(\d+) (\S+) median=(\S+)ms worst=(\S+)ms", phone.console.read_text(errors="replace"))
+        PROGRESS.tell("\n".join([f"\n{phone.label.rstrip(',')}: how late a timer fires, in ms", f"  {'app':5} {'wait':>7} {'timer':7} {'median':>7} {'worst':>7}"]
+                                + [f"  {load:5} {wait + ' ms':>7} {kind:7} {median:>7} {worst:>7}" for load, wait, kind, median, worst in rows]))
+        verdict(f"{check}-{phone.name}", None if len(rows) == 8 else False,
+                "; ".join(f"{load} {wait} ms {kind}: median {median}, worst {worst}" for load, wait, kind, median, worst in rows) or "said nothing")
     said = {phone.name: re.findall(r"TIMER (\S+) ended=(\d+) .*worst=(\d+)ms", phone.console.read_text(errors="replace")) for phone in (a, b)}
     verdict(check, None if all(said.values()) else False,
             ". ".join(f"{name}: " + (", ".join(f"{way} {ended} ended, {worst} ms late at worst" for way, ended, worst in ways) or "said nothing") for name, ways in said.items()))

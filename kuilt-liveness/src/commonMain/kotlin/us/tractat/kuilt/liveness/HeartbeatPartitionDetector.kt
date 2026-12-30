@@ -14,12 +14,15 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.flushFromThisDevice
+import us.tractat.kuilt.core.keepingTime
 import us.tractat.kuilt.core.runCatchingCancellable
+import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration
 import kotlin.time.Instant
 
@@ -140,7 +143,7 @@ public class HeartbeatPartitionDetector(
                 "timeout=${config.timeout} window=${config.reconnectWindow}"
         }
         incomingJob = scope.launch { collectIncoming() }
-        heartbeatJob = scope.launch { runHeartbeatLoop() }
+        heartbeatJob = scope.launch { runHeartbeatLoop(timed = scope.coroutineContext.keepingTime().minusKey(Job)) }
     }
 
     override suspend fun stop() {
@@ -202,15 +205,20 @@ public class HeartbeatPartitionDetector(
 
     // ── Heartbeat loop ────────────────────────────────────────────────────────
 
-    private suspend fun runHeartbeatLoop() = coroutineScope {
+    /**
+     * @param timed where the loop waits for its next ping, since a late one costs this end its place at the peer (#4978). Only the wait is there. The
+     *   loop goes on on its scope's own dispatcher: it calls [link] and [clock], which may be an app's. And a device that is too busy to
+     *   take in what its peers send must not judge them in time.
+     */
+    private suspend fun runHeartbeatLoop(timed: CoroutineContext) = coroutineScope {
         val queue = OwnQueue(this)
-        watch(pings = OneAtATime(this, pingPayload(), hadToWait = queue::pingIsThrough), queue)
+        watch(pings = OneAtATime(this, pingPayload(), hadToWait = queue::pingIsThrough), queue, timed)
         // The peer is lost. A ping still on its way to it would keep this scope open.
         coroutineContext.cancelChildren()
     }
 
     /** Pings and checks, once an interval, until [PartitionEvent.PeerLost]. */
-    private suspend fun watch(pings: OneAtATime, queue: OwnQueue) {
+    private suspend fun watch(pings: OneAtATime, queue: OwnQueue, timed: CoroutineContext) {
         val silence = Silence()
         var observedPresent = false
         var pingWasHeldUp = false
@@ -219,18 +227,20 @@ public class HeartbeatPartitionDetector(
 
             // Wait up to one interval, but wake immediately if the target leaves the
             // peer set after having been seen — a definitive transport close.
-            withTimeoutOrNull(config.interval.inWholeMilliseconds) {
-                link.peers.first { observedPresent && peerId !in it }
+            withContext(timed) {
+                withTimeoutOrNull(config.interval.inWholeMilliseconds) {
+                    link.peers.first { observedPresent && peerId !in it }
+                }
             }
             if (refreshObservedPresent(observedPresent)) observedPresent = true
 
             if (observedPresent && peerId !in link.peers.value) {
-                if (!handleUnresponsive(PartitionEvent.Reason.TransportClosed, pings)) return
+                if (!handleUnresponsive(PartitionEvent.Reason.TransportClosed, pings, timed)) return
                 continue
             }
 
             if (backpressurePending.compareAndSet(expect = true, update = false)) {
-                if (!handleUnresponsive(PartitionEvent.Reason.Backpressure, pings)) return
+                if (!handleUnresponsive(PartitionEvent.Reason.Backpressure, pings, timed)) return
                 continue
             }
 
@@ -249,7 +259,7 @@ public class HeartbeatPartitionDetector(
             // Only once the peer has been silent for longer than an answer takes: a flush asks every link of the seam.
             if (canTell && silenceMs > config.interval.inWholeMilliseconds) queue.watch()
             if (silenceMs >= config.timeout.inWholeMilliseconds) {
-                if (!handleUnresponsive(PartitionEvent.Reason.Timeout, pings)) return
+                if (!handleUnresponsive(PartitionEvent.Reason.Timeout, pings, timed)) return
             }
         }
     }
@@ -266,6 +276,7 @@ public class HeartbeatPartitionDetector(
     private suspend fun handleUnresponsive(
         reason: PartitionEvent.Reason,
         pings: OneAtATime,
+        timed: CoroutineContext,
     ): Boolean {
         // #1618: the measured silence at the moment of the Healthy→Unresponsive transition. Logged HERE
         // (at the transition), never every loop, so the reader sees exactly how stale the peer's last
@@ -278,7 +289,7 @@ public class HeartbeatPartitionDetector(
                 "timeoutMs=${config.timeout.inWholeMilliseconds} inboundCount=$inboundAtUnresponsive → PeerUnresponsive"
         }
         emitIfOpen(PartitionEvent.PeerUnresponsive(peerId, clock(), reason))
-        return awaitRecoveryOrLoss(inboundAtUnresponsive, pings)
+        return awaitRecoveryOrLoss(inboundAtUnresponsive, pings, timed)
     }
 
     /**
@@ -310,6 +321,7 @@ public class HeartbeatPartitionDetector(
     private suspend fun awaitRecoveryOrLoss(
         inboundAtUnresponsive: Long,
         pings: OneAtATime,
+        timed: CoroutineContext,
     ): Boolean {
         val windowMs = config.reconnectWindow.inWholeMilliseconds
         val pollMs = config.interval.inWholeMilliseconds
@@ -323,7 +335,7 @@ public class HeartbeatPartitionDetector(
         var prevClockMs = clock().toEpochMilliseconds()
 
         while (elapsed < windowMs) {
-            delay(pollMs)
+            withContext(timed) { delay(pollMs) }
             elapsed += pollMs
             lookForBytes()
 

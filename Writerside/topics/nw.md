@@ -113,6 +113,15 @@ What was sent while it was away is not sent again, so have your app catch it up:
 
 Update every device in a room together. Two versions of kuilt whose protocols differ do not connect.
 
+## When your app computes hard
+
+A search for the best move can keep every core of a phone busy for seconds. kuilt still tells the others that this phone is there,
+if you called `host` or `join` from `Dispatchers.Default`. Let your own work suspend or yield now and then. If it never
+does, what the others send is not read, and they drop this phone.
+
+With a dispatcher of your own, that is up to you. `Dispatchers.Default.limitedParallelism(n)` counts as your own. Check that
+`delay(100)` on it resumes within 1.1 seconds under your heaviest load. If it takes much longer, the others may drop the phone.
+
 ## What your app has to declare
 
 iOS and macOS gate local-network and Bonjour access behind two `Info.plist`
