@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.withContext
 import us.tractat.kuilt.core.Pattern
@@ -17,6 +18,9 @@ import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * A session that ends while a connection is opening leaves nothing up on the radio (#4572).
@@ -102,6 +106,30 @@ class NearbyCloseWhileOpeningTest {
         )
     }
 
+    /** Nothing holds a link to its window yet, so only the greeting's own limit can end it (#4951). */
+    @Test
+    fun aGreetingWhoseSendNeverReturnsEndsAtItsLimit() = nearbyTest {
+        val api = OpeningApi()
+        api.sending = CompletableDeferred()
+        val host = NearbyLoom(api, handshakeTimeout = 1.minutes).host(Pattern("room"))
+        api.initiated.emit(ConnectionInitiated(ENDPOINT, "joiner"))
+        api.bringTo(Stage.CONNECTED, ENDPOINT, this)
+        assertEquals(1, api.waiting, "rig: the greeting is with the radio")
+
+        advanceTimeBy(9.9.seconds)
+        runCurrent()
+        val before = api.open.toSet()
+        advanceTimeBy(200.milliseconds)
+        runCurrent()
+
+        assertAll(
+            { assertEquals(setOf(ENDPOINT), before, "9.9 s in") },
+            { assertEquals(emptySet(), api.open, "10.1 s in") },
+            { assertEquals(0, api.waiting, "no send is left behind") },
+        )
+        host.close()
+    }
+
     /** A radio that knows which connections this end has asked for or accepted, and not hung up on. */
     private class OpeningApi : SilentNearbyApi() {
         val found = MutableSharedFlow<EndpointFound>(extraBufferCapacity = 16)
@@ -118,6 +146,21 @@ class NearbyCloseWhileOpeningTest {
 
         /** When set, an accept is through once the test completes this, whoever has been cancelled by then. */
         var accepting: CompletableDeferred<Unit>? = null
+
+        /** When set, a send returns once the test completes this. */
+        var sending: CompletableDeferred<Unit>? = null
+
+        /** How many sends have not returned. */
+        var waiting = 0
+
+        override suspend fun sendBytesPayload(endpointId: String, bytes: ByteArray) {
+            waiting++
+            try {
+                sending?.await()
+            } finally {
+                waiting--
+            }
+        }
 
         override suspend fun requestConnection(displayName: String, endpointId: String) {
             open += endpointId
