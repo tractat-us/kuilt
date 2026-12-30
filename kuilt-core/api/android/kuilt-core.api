@@ -267,6 +267,7 @@ public final class us/tractat/kuilt/core/InMemoryTag : us/tractat/kuilt/core/Tag
 
 public final class us/tractat/kuilt/core/KeepingTimeKt {
 	public static final fun keepingTime (Lkotlin/coroutines/CoroutineContext;)Lkotlin/coroutines/CoroutineContext;
+	public static final fun withStrictTimers (Lkotlin/coroutines/CoroutineContext;)Lkotlin/coroutines/CoroutineContext;
 }
 
 public final class us/tractat/kuilt/core/LatchingToKt {
