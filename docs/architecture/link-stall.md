@@ -543,10 +543,27 @@ loom that runs on Apple makes one.
 must not, the clock that would cut the link stops with it, and a stopped peer is never let go.
 
 Measured on a Mac with 36 cores, with twice as many coroutines computing: `delay(100)` on `Dispatchers.Default` mostly did not end
-in 2 s, and on such a queue it ended after 102 to 116 ms. A leader that sends a heartbeat every 50 ms left at most 66 ms between two,
-in 4 runs of 2 s, and a follower stands for election after 150 ms at the earliest. The queue has timers of its own for that. With
+in 2 s, and on such a queue it ended after 102 to 116 ms. A leader that sends a heartbeat every 50 ms left at most 59 ms between two,
+in 3 runs of 2 s, and a follower stands for election after 150 ms at the earliest. The queue has timers of its own for that. With
 those of the coroutines library, whose one timer thread has to wait for a core too, the longest gap was 117 to 155 ms. Other work ran
 on the Mac meanwhile. The `*AppLoadTest` classes hold this. They take the whole machine, so only `apple-nightly` runs them.
+
+**Two waits have strict timers.** Apple's systems hold a timer back to wake the processor once for several, even when nothing computes. A strict
+timer is exempt. kuilt asks for one where a tenth of a second counts:
+
+- *The Raft leader's wait between two heartbeats* (`RaftEngine`). A follower may stand for election 100 ms after one is due.
+- *This clock.* It counts a late slice as one, so a stopped peer is kept longer by as much as the slices are late.
+
+| Longest of 4 rounds, on a virtual Mac with 3 cores | Ordinary timers | Strict ones |
+|---|---|---|
+| gap between two Raft heartbeats, 50 ms apart | 209 ms | 61 ms |
+| a stopped peer is let go, with a `stallBound` of 1 s | 2.20 s | 1.03 s |
+
+**That costs some battery,** since the system cannot group these wake-ups with others. The clock runs only while the far end owes something or the
+path is gone, and then wakes ten times in each `stallBound`. On an idle link it has no timer at all, and a ping that is reported within a slice
+stops it before it fires. A Raft leader wakes 20 times a second with the default interval, idle or not. A longer `heartbeatInterval` wakes it less often.
+
+Pings, presence, reports and the signs that the app goes on have ordinary timers. With the default settings they have seconds to spare.
 
 ### From model to code
 

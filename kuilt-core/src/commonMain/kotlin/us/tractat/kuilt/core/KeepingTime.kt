@@ -31,5 +31,19 @@ public fun CoroutineContext.keepingTime(): CoroutineContext {
     return if (dispatcher === Dispatchers.Default) timeKeeper()?.let { this + it } ?: this else this
 }
 
+/**
+ * This context, with timers that the system may not hold back (#4978). It changes only what [keepingTime] has put there, and stays on the same queue.
+ *
+ * Apple's systems let a timer fire late, to wake the processor once for several. How late depends on the device and on how the program was started.
+ *
+ * **Each such timer costs a wake-up of its own, and so some battery.** It is for a wait that is short beside what depends on it: a tenth of a second late,
+ * and somebody acts. A ping every 5 s with 15 s to spare is none.
+ */
+@CoreInternalApi
+public fun CoroutineContext.withStrictTimers(): CoroutineContext = this[ContinuationInterceptor]?.let(::strictly)?.let { this + it } ?: this
+
 /** A new dispatcher whose waits end in time, or `null` where [Dispatchers.Default] is one already. */
 internal expect fun timeKeeper(): CoroutineDispatcher?
+
+/** [dispatcher] with strict timers if it is a [timeKeeper], and otherwise `null`. */
+internal expect fun strictly(dispatcher: ContinuationInterceptor): CoroutineDispatcher?

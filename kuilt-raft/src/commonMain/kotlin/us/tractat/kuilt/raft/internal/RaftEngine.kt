@@ -30,6 +30,7 @@ import us.tractat.kuilt.core.BoundedCbor
 import us.tractat.kuilt.core.PayloadTooLarge
 import us.tractat.kuilt.core.describeForLog
 import us.tractat.kuilt.core.keepingTime
+import us.tractat.kuilt.core.withStrictTimers
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.raft.AutoSerialRefusedException
 import us.tractat.kuilt.raft.ClientId
@@ -474,7 +475,7 @@ internal class RaftEngine(
 
     // Where the leader waits for its next heartbeat: a late one costs it its office (#4978). Only the wait is there. A loop that ran there as a whole would
     // fill [cmd] with ticks while the engine gets no turn, and they would all go out at once.
-    private val timed = scope.coroutineContext.keepingTime().minusKey(Job)
+    private val timed = scope.coroutineContext.keepingTime().withStrictTimers().minusKey(Job)
     private var quorumCheckJob: Job? = null
 
     // CheckQuorum: voters (other than self) from whom any response arrived in the current window.

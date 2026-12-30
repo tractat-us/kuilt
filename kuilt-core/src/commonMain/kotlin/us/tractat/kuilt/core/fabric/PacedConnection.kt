@@ -23,6 +23,7 @@ import us.tractat.kuilt.core.CoreInternalApi
 import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.asksOnlyThisDevice
 import us.tractat.kuilt.core.flushWithin
+import us.tractat.kuilt.core.withStrictTimers
 import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.ZERO
@@ -560,7 +561,9 @@ internal class PacedConnection(
         reader.start()
         writer.start()
         // Neither outlives the link: a watch on a path has no end of its own.
-        scope.launch {
+        // The clock counts a late slice as one ([LinkPace]), so a stopped peer would be kept longer by as much as its timers are late (#4978).
+        @OptIn(CoreInternalApi::class)
+        scope.launch(dispatcher.withStrictTimers().minusKey(Job)) {
             val path = (delegate.traits.path as? Path.Watched)?.let { launch { watchPath(it) } }
             watchClock()
             path?.cancel()

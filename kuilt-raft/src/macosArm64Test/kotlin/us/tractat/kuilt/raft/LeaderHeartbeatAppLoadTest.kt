@@ -44,7 +44,8 @@ class LeaderHeartbeatAppLoadTest {
         whileAppIsBusy(BusyWork.NEVER_YIELDS) { delay(LOAD) }
         val over = now()
         delay(INTERVAL)
-        val atOnce = sentAt().count { it > over - INTERVAL }
+        // This wait may itself end late, and more heartbeats are due by then. So the count has an end of its own.
+        val atOnce = sentAt().count { it > over - INTERVAL && it < over + INTERVAL }
         println("KEEPING-TIME heartbeats at once=$atOnce after $LOAD without a turn")
         assertTrue(atOnce <= 4, "$atOnce heartbeats within ${INTERVAL * 2}, one due every $INTERVAL")
     }

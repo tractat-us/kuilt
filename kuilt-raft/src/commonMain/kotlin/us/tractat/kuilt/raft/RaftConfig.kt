@@ -68,7 +68,9 @@ import kotlin.time.Duration.Companion.milliseconds
  * @param electionTimeoutMax Upper bound of the randomised election timeout window.
  * @param heartbeatInterval How often the leader sends a heartbeat. Validated at
  *   construction to be strictly less than [electionTimeoutMin], and to be at least
- *   one whole millisecond — see the constraints above.
+ *   one whole millisecond — see the constraints above. On an Apple device each
+ *   heartbeat of a leader on `Dispatchers.Default` wakes the processor by itself, so
+ *   a longer interval saves battery.
  * @param strictTestGuard When `true`, throw [IllegalStateException] at construction
  *   time if the owning [kotlinx.coroutines.CoroutineScope] contains a
  *   `kotlinx.coroutines.test.TestDispatcher`. When `false` (the default), emit a

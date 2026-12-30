@@ -92,4 +92,22 @@ class KeepingTimeAppleTest {
         val ended = withContext(Dispatchers.Default.keepingTime()) { withTimeoutOrNull(20.milliseconds) { delay(Long.MAX_VALUE - 1) } }
         assertNull(ended)
     }
+
+    @Test
+    fun strictTimersAreAskedForOnce() {
+        val timed = Dispatchers.Default.keepingTime()
+        val strict = timed.withStrictTimers()
+        assertNotSame(timed[ContinuationInterceptor], strict[ContinuationInterceptor])
+        assertSame(strict[ContinuationInterceptor], strict.withStrictTimers()[ContinuationInterceptor])
+        assertSame(strict, strict.keepingTime())
+    }
+
+    @Test
+    fun aWaitWithStrictTimersEnds() = runBlocking {
+        val answer = withContext(Dispatchers.Default.keepingTime().withStrictTimers()) {
+            delay(1.milliseconds)
+            withTimeoutOrNull(5.milliseconds) { awaitCancellation() }
+        }
+        assertNull(answer)
+    }
 }

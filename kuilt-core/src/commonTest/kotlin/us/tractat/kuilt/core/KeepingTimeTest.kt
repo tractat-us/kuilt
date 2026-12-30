@@ -29,4 +29,10 @@ class KeepingTimeTest {
     fun anotherDispatcherStays() {
         assertSame(Dispatchers.Unconfined, Dispatchers.Unconfined.keepingTime())
     }
+
+    /** A test's virtual time has no timers of the system's. */
+    @Test
+    fun strictTimersChangeNoOtherDispatcher() {
+        listOf(StandardTestDispatcher(), Dispatchers.Unconfined, Dispatchers.Default).forEach { assertSame<Any?>(it, it.withStrictTimers()) }
+    }
 }
