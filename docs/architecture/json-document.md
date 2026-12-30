@@ -398,8 +398,8 @@ stores that `:kuilt-crdt` has, and merging does not throw. As in every type here
 - **An element that one person removes while another changes it stays, with only what was changed.** Bob changes the price of a venue that Ann removes: the venue comes back with a price and
   no name. Fields work like that too, and the guide will warn of it. An app that wants all or nothing writes the whole element. @keddie, 2026-12-28.
 - **A removed element is gone at once,** with no way to read it back. @keddie, 2026-12-28.
-- **At most 100 deep, at most 512 hops in a position, and at most 256 bytes in a device's name,** and a writer is refused at each ([why](#three-limits)). None can change without a new format number. Chosen in the work on PR 3 and
-  agreed by its coordinator, 2026-12-28. @keddie has not ruled on them.
+- **At most 100 deep, at most 512 hops in a position, and at most 256 bytes in a device's name,** and a writer is refused at each ([why](#three-limits)). None can change without a new format number. Chosen in the work on PR 3.
+  @keddie ruled on 2026-12-30 to keep all three for 0.8.
 
 Turned down, with the page:
 
