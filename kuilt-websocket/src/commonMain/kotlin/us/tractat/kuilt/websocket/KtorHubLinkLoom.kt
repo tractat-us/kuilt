@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.IOException
+import us.tractat.kuilt.core.CoreInternalApi
 import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.DerivedIdScope
 import us.tractat.kuilt.core.Loom
@@ -29,6 +30,7 @@ import us.tractat.kuilt.core.fabric.Connection
 import us.tractat.kuilt.core.fabric.FeatureSupport
 import us.tractat.kuilt.core.fabric.LinkFeatures
 import us.tractat.kuilt.core.fabric.MeshLimits
+import us.tractat.kuilt.core.fabric.openOn
 import us.tractat.kuilt.core.fabric.peerMesh
 import kotlin.random.Random
 
@@ -104,7 +106,7 @@ import kotlin.random.Random
  * **HttpClient lifecycle:** the [httpClient] is not closed by this loom.
  *
  * @param httpClient the client every dial goes through, with Ktor's `WebSockets` installed.
- * @param dispatcher scheduler for each link's mesh read loop, passed to [peerMesh]; scheduling only.
+ * @param dispatcher scheduler for each link's mesh read loop, passed to [peerMesh]; scheduling only. The greeting's time limit is on its clock.
  * @param weft supplies each dial: who the link is, and what its upgrade carries. Called once per
  *   [weave], so a reconnect proves its key afresh and may dial as someone else.
  * @param random source of each link's mesh nonce; a test passes a seeded one.
@@ -219,7 +221,12 @@ internal suspend fun HttpClient.dialHubLink(
     return session.meshWithHub(dial.firstFrame, selfId, dispatcher, random, policy, limits)
 }
 
-/** [dialHubLink] from the upgrade on: [firstFrame] if there is one, and the mesh. Ends this session if it fails. */
+/**
+ * [dialHubLink] from the upgrade on: [firstFrame] if there is one, and the mesh. Ends this session if it fails.
+ *
+ * The time limits run on [dispatcher], since a caller's clock can be a test's virtual one, which would jump past them.
+ */
+@OptIn(CoreInternalApi::class)
 internal suspend fun DefaultWebSocketSession.meshWithHub(
     firstFrame: ByteArray?,
     selfId: PeerId,
@@ -231,7 +238,9 @@ internal suspend fun DefaultWebSocketSession.meshWithHub(
     val connection = SaysWhyItEnded(this, WebSocketConnection(this))
     try {
         if (firstFrame != null) connection.send(firstFrame)
-        return peerMesh(selfId, connections = listOf(connection), dispatcher = dispatcher, random = random, policy = policy, limits = limits)
+        return connection.openOn(dispatcher) {
+            peerMesh(selfId, connections = listOf(connection), dispatcher = dispatcher, random = random, policy = policy, limits = limits)
+        }
     } catch (failure: Throwable) {
         // Shielded so the link closes when `failure` is this caller's own cancellation. The mesh cuts
         // the link on its own failures already, and a close after that is a no-op.
@@ -243,7 +252,7 @@ internal suspend fun DefaultWebSocketSession.meshWithHub(
             }
         }
         currentCoroutineContext().ensureActive()
-        throw dialFailure(failure, closeReason.settledCode(), sentGraph = firstFrame != null)
+        throw dialFailure(failure, withContext(dispatcher) { closeReason.settledCode() }, sentGraph = firstFrame != null)
     }
 }
 

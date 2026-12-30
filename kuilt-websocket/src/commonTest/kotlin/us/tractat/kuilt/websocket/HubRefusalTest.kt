@@ -8,9 +8,12 @@ import io.ktor.websocket.WebSocketExtension
 import io.ktor.websocket.WebSocketSession
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: what is tested is that the wait is not on the test's own clock
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestResult
@@ -31,6 +34,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertSame
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * What a [KtorHubLinkLoom]'s failed dial throws: which close codes it reads as a hub's refusal
@@ -162,8 +166,35 @@ class HubRefusalTest {
         )
     }
 
+    /** The caller is on `runTest`'s virtual clock and the session is not, as when an app's test dials a real hub. */
+    @Test
+    fun aRefusalIsWaitedForOnTheLoomsClock(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val real = Dispatchers.Default
+        val session = SessionThatIsOver(coroutineContext.minusKey(Job))
+        val settling = CoroutineScope(real).launch {
+            delay(200.milliseconds)
+            session.closeReason.complete(CloseReason(HubCloseCode.Busy.code, ""))
+        }
+        val failure = runCatchingCancellable {
+            session.meshWithHub(byteArrayOf(1), PeerId("a"), real, Random(1), DeliveryPolicy.Reliable, MeshLimits())
+        }.exceptionOrNull()
+        settling.join()
+        assertEquals(HubCloseCode.Busy, assertIs<HubLinkRefusedException>(failure).code)
+    }
+
+    /** It takes no frame any more, and why it ended is settled only later. */
+    private class SessionThatIsOver(context: CoroutineContext) : RawSession(context), DefaultWebSocketSession {
+        override val closeReason = CompletableDeferred<CloseReason?>()
+        override val outgoing = Channel<Frame>().apply { close() }
+        override var pingIntervalMillis = 0L
+        override var timeoutMillis = 0L
+
+        @InternalAPI
+        override fun start(negotiatedExtensions: List<WebSocketExtension<*>>) = Unit
+    }
+
     /** What is under Ktor's own session: a wire whose writes wait until the test reads them. */
-    private class RawSession(context: CoroutineContext) : WebSocketSession {
+    private open class RawSession(context: CoroutineContext) : WebSocketSession {
         override val coroutineContext: CoroutineContext = context + Job()
         override val incoming = Channel<Frame>(Channel.UNLIMITED)
         override val outgoing = Channel<Frame>(Channel.RENDEZVOUS)
