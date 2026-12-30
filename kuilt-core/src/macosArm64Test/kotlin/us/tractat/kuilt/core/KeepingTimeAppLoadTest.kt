@@ -2,10 +2,12 @@
 
 package us.tractat.kuilt.core
 
+import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: which coroutines get a turn on it under load is the subject
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -48,7 +50,7 @@ class KeepingTimeAppLoadTest {
         withContext(Dispatchers.Default.keepingTime()) { delay(WAIT) }
     }
 
-    /** A flush of a paced link ends once the far end has reported the last frame, and that report waits for a timer. */
+    /** A flush of a paced link ends once the far end has reported the last frame. */
     @Test
     fun aPacedLinkReportsWhileTheAppComputes() {
         val (left, right) = connectionPair().let { (left, right) -> CannotFlush(left) to CannotFlush(right) }
@@ -95,6 +97,47 @@ class KeepingTimeAppLoadTest {
                 near.close()
                 far.close()
             }
+        }
+    }
+
+    /**
+     * The far end's app has frozen, and nothing comes from it any more. Its place is free again after the stall bound, and no event says so: only this end's
+     * clock does.
+     */
+    @Test
+    fun aPeerThatHasStoppedIsLetGoInTimeWhileTheAppComputes() {
+        val (left, right) = connectionPair()
+        val frozen = atomic(false)
+        val freezing = object : Connection by right {
+            override suspend fun send(frame: ByteArray) {
+                if (!frozen.value) right.send(frame)
+            }
+        }
+        val patience = LinkSettings().withStallBound(1.seconds)
+        RealThreadTestScope(Dispatchers.Default).use { scope ->
+            val (near, far) = runBlocking {
+                val near = async { greeted(left, PeerId("near"), Dispatchers.Default, emptySet(), settings = patience) }
+                val far = async { greeted(freezing, PeerId("far"), Dispatchers.Default, emptySet()) }
+                near.await() to far.await()
+            }
+            var took: Duration? = null
+            whileAppIsBusy(BusyWork.YIELDS) {
+                frozen.value = true
+                val began = TimeSource.Monotonic.markNow()
+                val letGo = CompletableDeferred<Duration>()
+                scope.launch(Dispatchers.Default.keepingTime()) {
+                    near.broadcast(ByteArray(1))
+                    near.state.first { it is SeamState.Torn }
+                    letGo.complete(began.elapsedNow())
+                }
+                took = withTimeoutOrNull(1.seconds + LOAD) { letGo.await() }
+            }
+            println("KEEPING-TIME let go after $took")
+            runBlocking {
+                near.close()
+                far.close()
+            }
+            assertTrue((took ?: Duration.INFINITE) < 1.seconds + IN_TIME, "a peer that had stopped was let go after $took, with a bound of 1 s")
         }
     }
 
