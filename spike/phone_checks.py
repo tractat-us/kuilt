@@ -18,6 +18,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import termios
 import threading
 import time
 
@@ -125,6 +126,9 @@ def ask(text):
 
 def wait_for_enter(text, when=""):
     PROGRESS.hold()
+    if sys.stdin.isatty():
+        # An Enter from before this question is no answer to it.
+        termios.tcflush(sys.stdin, termios.TCIFLUSH)
     # The bell, for somebody who has turned to something else.
     ask(f"YOUR TURN. {text}\n    Then press Enter here{' ' + when if when else ''}.\a")
     input()
@@ -164,7 +168,8 @@ class Peer:
         return False
 
     def spawn(self, command, **more):
-        self.process = subprocess.Popen(command, stdout=open(self.console, "w"), stderr=subprocess.STDOUT, **more)
+        # Without a keyboard of its own: `devicectl --console` reads it, and takes the Enter that is meant for this script.
+        self.process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=open(self.console, "w"), stderr=subprocess.STDOUT, **more)
 
     def pid(self):
         found = re.search(r"\] pid=(\d+)", self.console.read_text(errors="replace"))
@@ -201,7 +206,7 @@ class IPhone(Peer):
         self.label = f"{name}, the {MODELS.get(device, 'iPhone')},"
 
     def devicectl(self, *arguments):
-        done = subprocess.run(["xcrun", "devicectl", "device", *arguments, "--timeout", "20"], capture_output=True, text=True)
+        done = subprocess.run(["xcrun", "devicectl", "device", *arguments, "--timeout", "20"], stdin=subprocess.DEVNULL, capture_output=True, text=True)
         with open(self.folder / "devicectl.log", "a") as log:
             log.write(f"{now()} {' '.join(arguments)}\n{done.stdout}{done.stderr}\n")
         return done.returncode == 0
@@ -249,7 +254,7 @@ class Android(Peer):
         self.serial = serial
 
     def adb(self, *arguments):
-        return subprocess.run([ADB, "-s", self.serial, *arguments], capture_output=True, text=True).stdout
+        return subprocess.run([ADB, "-s", self.serial, *arguments], stdin=subprocess.DEVNULL, capture_output=True, text=True).stdout
 
     @property
     def app(self):
