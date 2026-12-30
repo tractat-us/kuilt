@@ -11,3 +11,12 @@ internal fun dataCommands(
     breaks: String?,
     say: (String, String) -> Unit,
 ): Map<String, suspend (String) -> Unit> = error("a kuilt from before the floor shares no data with this one")
+
+/** Nor a log. */
+@Suppress("UNUSED_PARAMETER")
+internal fun logCommands(
+    room: Room,
+    scope: CoroutineScope,
+    breaks: String?,
+    say: (String, String) -> Unit,
+): Map<String, suspend (String) -> Unit> = error("a kuilt from before the floor shares no log with this one")

@@ -214,9 +214,12 @@ one of today.
 
 **They share data too.** `ReleasedBuildDataTest` gives each of the three an `Rga` and an `LWWMap`. All of them write at once, and two lose a delta. The
 guest then cleans up the list, and after it the host, each of them alone. In the end nobody writes for a while. Nobody may then send a whole state
-or a delta, or still keep one. A shared log comes with Raft's `needs`.
+or a delta, or still keep one.
 
-**Six broken guests have to fail that test:**
+**And a log.** `ReleasedBuildLogTest` puts them in one Raft group. The two builds are the voters, and each leads in turn, the older one first. The leader takes a move of its own and one that the other forwards, answers a read, and
+hands over. The third member comes in as a learner once the log is a snapshot, becomes a voter, makes a move and leaves. The test compares the logs entry by entry, in bytes.
+
+**Six broken guests have to fail the test with the data:**
 
 - one writes the map in another order, so whole states go round for ever;
 - one adds a field to the map, and nobody can read it;
@@ -224,6 +227,8 @@ or a delta, or still keep one. A shared log comes with Raft's `needs`.
 - one never sends `Delivered`, so nobody else can clean up;
 - one ignores a clean-up;
 - one repeats a delta for ever.
+
+**Two have to fail the one with the log:** one adds a field to each entry that it writes, so the others store something else, and one never sends a snapshot.
 
 **What must fail the room.** The test runs both of these hosts too, and passes only when the guest does not come back:
 
@@ -497,7 +502,7 @@ unknown field, so this needs an app that set its format to skip unknown fields. 
 | a new default limit, such as `snapshotTotalCeiling` | refuses anything over its own, and is sent it again for ever | yes, if nothing larger is sent than an older node takes |
 | `ClientSessionTable`: its bytes, or which entry counts as a repeat | cannot install the snapshot, or applies a move that others skip | no |
 
-`kuilt-raft/module.md` then says that builds from the floor on can share a group. It keeps today's warning for older ones.
+`kuilt-raft/module.md` says that builds from the floor on can share a group, and warns of older ones.
 
 **`GamePresence` is shared data as well.** Its voter list is a bare list and cannot take a field. A new word in a phone's slot is no better: an
 old host takes that phone for a player and gives it a vote, whatever the word says. If the word is in a host's slot, an old
@@ -534,8 +539,8 @@ change to Raft must also give every message a new tag, as #2160 did, and no fram
   test data, so there the reviewer looks. Enforcer: `verifyWireFormats`.
 - **A name or a number that goes on the wire or into a store without a serializer has a vector too:** a channel, a store key, a file, a tag, a hash seed. The dump
   below cannot see it, and two builds that differ in one often do not fail but never hear each other. Enforcer: review for a new one.
-- **The released-build test also shares data and a log.**
-  - *Data,* which is built: both builds edit an `Rga` and an `LWWMap`, one delta is lost, and one build purges. Once they agree, a round sends no state.
+- **The released-build test also shares data and a log.** Both are built.
+  - *Data:* both builds edit an `Rga` and an `LWWMap`, one delta is lost, and one build purges. Once they agree, a round sends no state.
   - *Log:* each build leads in turn, commits, takes a move forwarded by the other, answers a read, hands over, and sends a snapshot. A voter and a learner
     join and leave. A third node takes its log from the older leader. The logs are compared entry by entry, not move by move.
   - *Rigs:* a build that writes a map in another order, one that adds a field to `LogEntry`, and one that no longer sends `Ack`.
@@ -551,8 +556,8 @@ change to Raft must also give every message a new tag, as #2160 did, and no fram
 - **The dump cannot see everything.** It misses `@EncodeDefault`, since the compiled serializer does not say that it is there; the value of a default, though not that there is
   one; a codec's settings; a layout written byte by byte; and a bare list or map sent as a whole. It does show `@CborArray` and the like. The first two decide whether an unused new field
   is written, which an old build then refuses. So a new field gets a vector of a state that does not use it, and that vector is the old one.
-- **Three changes are carried through the rules on paper first,** in [`floor-changes.md`](floor-changes.md): a new field in a CRDT, a state sent in
-  parts, and a type that comes into the floor later. A new kind of Raft entry is still to come. The page also lists what the rules left open, and what was decided.
+- **Four changes are carried through the rules on paper first,** in [`floor-changes.md`](floor-changes.md): a new field in a CRDT, a state sent in
+  parts, a type that comes into the floor later, and a new kind of Raft entry. The page also lists what the rules left open, and what was decided.
 
 **After the floor release, from its own jar:**
 

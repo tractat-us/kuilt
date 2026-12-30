@@ -1,10 +1,8 @@
-# Three changes, carried through the floor's rules
+# Four changes, carried through the floor's rules
 
 From kuilt 0.8 on, an old phone and a new one share a room. [`session.md`](session.md#the-floor-covers-quilter-and-raft-too) says
-which changes the old phone survives. Here three real ones go through those rules on paper, as a later author would have to do it.
-Two pass, and one does not in the form that it had. The rules left ten questions open. They are at the end, with what was decided.
-
-A fourth, a new kind of Raft entry, is missing. It follows once Raft's part is built.
+which changes the old phone survives. Here four real ones go through those rules on paper, as a later author would have to do it.
+Three pass, and one does not in the form that it had. The rules left some questions open. They are at the end, with what was decided.
 
 ## 1. A new optional field in a CRDT
 
@@ -63,9 +61,28 @@ the format and not in the rules here ([`json-document.md`](json-document.md)).
 A list in such a document is sorted by its positions, and nothing sends the order that they sort in. So a change to that order changes no byte of any
 state, and splits two builds all the same. Merge vectors have to read such a list as an app does.
 
+## 4. A new kind of Raft entry
+
+*The change:* each node keeps the number of the last request of each client, so that a retry is not applied twice. Nothing ever removes one. An app can call
+`ClientSessionTable.closeSession`, but every node has to do it at the same place in the log, and each app has to make up a move for that. Say Raft gets an entry of its own that ends a client's session.
+
+| Step | Answer |
+|---|---|
+| Which row? | "a new kind of entry of Raft's own": only with a higher `needs`, once a majority knows it, and better once all voters do |
+| As a new field in `LogEntry`? | No. An old node stores the entry without it and sends that on. What is new goes in the `command`, and `needs` is 1. |
+| What does an old member do? | It stores the entry, acks it and passes it on whole. Its app gets nothing from there on and reads `needsUpdate`. If it wins an election, it is a [caretaker](session.md#raft-a-leader-that-is-too-old-for-its-own-log). |
+| Without `needs`? | It would hand the entry to its app as a move, and go on applying retries that the others skip. |
+| What does the dump say? | Nothing changes in it. `LogEntry` stays as it is, and what is in the `command` shows in no dump. So the content gets a golden vector. |
+| When may a leader write one? | Once every voter can read it. A leader hears only whether a voter is too old for the log *so far*. So the release that reads the entry also says in its answers how much it knows, in an optional field ([question 12](#where-the-rules-gave-no-clear-answer)). |
+| And if a voter is too old all the same? | Say its app was put back to an older build. It can win, and is a caretaker. If it alone cannot reach a voter that can read the log, the others hear it and refuse that voter, so the group waits. The release that writes the entry ends that: a voter that can read the log stands by itself, once it has heard nobody but a caretaker, or nobody at all, for too long. It sends the `RequestVote` of a hand-over, which 0.8 answers (#4943). |
+| So? | **It passes, in two steps.** One release reads the entry and says so. The leader writes it once all voters have said so, and with that comes the rule of the row above. |
+
+Learners do not count for that, so a spectator with an old app can be left behind by such an entry. The leader makes no learner a voter that cannot read it. The price is an app
+that has to be updated, for an entry that nobody needs in a hurry. `closeSession` in a move of the app's own costs nothing of the kind.
+
 ## Where the rules gave no clear answer
 
-Each now has one. The coordinator of #4572 decided them on 2026-12-29, and @keddie has not ruled on them.
+The coordinator of #4572 decided these on 2026-12-29, and @keddie has not ruled on them.
 
 | # | Question | Decided |
 |---|---|---|
@@ -79,5 +96,7 @@ Each now has one. The coordinator of #4572 decided them on 2026-12-29, and @kedd
 | 8 | A later `JsonCrdt` in front of an 0.8 member cannot be read, but adds nobody to `peersAhead`, since its `needs` is 0. | #4815 comes before a new format of a document. |
 | 9 | The rule for a new kind says "each sent when it was". May a sender drop the old kind once all who listen know the new one? | Yes, if every member present has said so in a field. One that joins counts as one that has not, and what a member has said counts only until its link ends: it may come back with an older app. The row in `session.md` says it now. |
 | 10 | A rule without bytes, such as an order or a choice of a clean-up: which are there? | Only the merge vectors show one. A type gets a case for each tie that it breaks. |
+| 11 | How does a newer build tell an entry of Raft's own from a move, if `LogEntry` can get no field for it? | By `needs`. If it is above 0, the `command` begins with a number for the kind of entry. A move has 0, so no move of an app can be taken for one. A move of an app may need such an entry too one day. It then gets a kind of its own. |
+| 12 | How does a leader know that every voter can read the entry? The answers say only "too old for the log so far". | An optional number in `AppendEntriesResponse`, the highest `needs` that the voter knows. It comes with the first such entry and not in 0.8. Absent it is 0, which is what 0.8 knows, so nothing has to go into the floor for it. The leader also asks a learner for it before it makes that one a voter, since a voter that comes in later could be too old otherwise. |
 
 Questions 2, 3 and 8 are one thing to build: after 0.8, and before the first state with a higher `needs`. An 0.8 member obeys the number already, so it can wait that long.

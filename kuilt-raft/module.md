@@ -55,47 +55,45 @@ too large to rewrite, implements `RaftStorage` directly and binds
 `InMemoryRaftStorage` remains the right choice for tests and for peers that rejoin from
 scratch; it keeps nothing across a process exit.
 
-## Every peer in a group runs the same version
+## Which versions can share a group
 
-The peers in one group talk to each other in a private format, and that format is allowed
-to change between kuilt releases. When it changes, a peer on the newer build and a peer on
-the older one cannot read **any** message the other sends — not some of them, all of them.
-So upgrade a group **all at once**, not one device at a time.
+**From 0.8 on, a peer on an older build and one on a newer build can share a group.** Phones can update one at a
+time. Each build reads what the other sends, and either of them can lead. If a later build does write something
+that an older one cannot follow, the older one [says so](#when-the-log-holds-something-newer).
 
-What a mixed group does depends on how old the older peers are:
+That is about kuilt's own messages. What your app puts into a command is up to you: see
+[the moves of a game](https://github.com/tractat-us/kuilt/blob/main/docs/usage.md#the-same-for-the-moves-of-a-game).
+
+**A build from before 0.8 cannot share a group with one from 0.8 or later.** Neither reads any message of the other. So update
+such a group all at once. What happens if you don't depends on the old build:
 
 - **0.7.3 or later** drops each message it cannot read and reports a
   `RaftTraceEvent.FrameUndecodable` naming the peer it came from. The group splits as if the
   network had been cut between the two builds. If you see those events after a rollout, some
   peers are still on the old build.
 - **0.7.2 or earlier** does not survive it. Its receive loop was only ready for the link
-  closing, so the first message it cannot read stops that node — and anything else the app
-  runs in the same coroutine scope — until its process restarts. A newer peer that hears no
+  closing, so the first message it cannot read stops that node, and anything else the app
+  runs in the same coroutine scope, until its process restarts. A newer peer that hears no
   leader it can read starts an election within one election timeout, so its first vote
   request stops every such peer in the group. On Kotlin/Native the escaped exception probably
   aborts the whole process; that is likely, but untested.
 
-**When peers cannot upgrade together** — phones updating from an app store at their own
-pace, or clients already deployed against a server cluster — kuilt will not sort it out for
-you: there is no version negotiation. Refuse mixed builds in your own admission step, before
-consensus starts. For example, fold a protocol or app version into what peers must agree on
-to meet at all, such as the session name they advertise, or exchange it in your own hello
-and reject a mismatch before starting a `GameSession` or `ClusterClient`.
+A room refuses such a build by name, so a `GameSession` in a room never meets one. A `ServerCluster` and its
+`ClusterClient`s have no room, and nothing checks their versions. If you have clients out there from before 0.8, keep them away from the new
+servers: give those another address, or exchange a version in a hello of your own.
 
-The format last changed for 0.8 (#4572). An entry, a snapshot and a forwarded proposal can now
+The reason is in the messages. An entry, a snapshot and a forwarded proposal can now
 say what their reader has to know, and an older build would skip that and hand its app
-something it cannot read. So every message type got a new tag. It changed once before, in #2160
-after v0.7.3, when opaque payloads became compact byte strings. The tags only ever change
-together, so a mixed group refuses every message rather than exchanging some — votes, say —
-and failing on the rest, which would let it elect leaders it can never use.
+something it cannot read. So every message type got a new tag for 0.8 (#4572). The tags changed once before, in #2160
+after v0.7.3. They only ever change together, so a mixed group refuses every message rather than exchanging
+some, such as votes, and electing leaders that it can never use.
 
 What a node has **stored** stays readable. `DurableStoreRaftStorage` opens the log and the
 snapshot of an older build, and writes them in the new form from then on. The way back is
 closed: an older build refuses that form with a `CorruptDurableStateException` that names the
 version.
 
-Snapshot builds need care: the version rule above cannot be read off a snapshot's number. Any
-snapshot built before #4931 speaks an older format, whatever it is called.
+Snapshot builds of kuilt need care. Any that was built before #4932 counts as one from before 0.8, whatever it is called.
 
 ## When the log holds something newer
 
