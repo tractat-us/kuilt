@@ -29,8 +29,8 @@ private fun <T : Comparable<T>> Iterable<T>.inOrder(): String = sorted().toStrin
 
 private fun <S : Quilted<S>> S.with(vararg changes: (S) -> Patch<S>): S = changes.fold(this) { state, change -> state.piece(change) }
 
-/** The cases of the types marked `outside` in `api/wire/kuilt-crdt.wire`. Their vectors may change in any release. */
-internal val OUTSIDE_THE_FLOOR = setOf("JsonCrdt")
+/** The cases of the types marked `outside` in `api/wire/kuilt-crdt.wire`. Their vectors may change in any release. There are none now. */
+internal val OUTSIDE_THE_FLOOR = emptySet<String>()
 
 /** One case for each [Quilted] type of this module, and more where a type has more than one tie. */
 internal fun mergeCases(): List<MergeCase<*>> = counters() + sketches() + sets() + registers() + maps() + lists() + documents()

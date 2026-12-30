@@ -455,7 +455,7 @@ class DocumentSerializerTest {
     }
 
     private companion object {
-        // not wire vectors: a document is outside the floor until a release has it (#3126)
+        // not wire vectors: a JsonCrdt from before the floor, which is refused by name
         const val OLD_EMPTY = "bf6663617573616cbf6573746f7265bfff67636f6e74657874bf627676bfff65636c6f75649fffffffff"
         const val OLD =
             "bf6663617573616cbf6573746f7265bf646e616d65bfbf677265706c69636163616e6e6373657102ffbf617402616cbf6663" +
@@ -469,6 +469,7 @@ class DocumentSerializerTest {
                 "6442656c6f77bfffffffffff67636f6e74657874bf627676bf63616e6e01ff65636c6f75649fffffffffffffff67636f6e74" +
                 "657874bf627676bf63616e6e02ff65636c6f75649fffffffff"
 
+        // wire vectors: a JSON document
         const val NUMBERS =
             "bf6166016262799f63416e6eff616e9f0900010009000908000101000127010000041b002000000000000000010100000101" +
                 "0000051b4340000000000001000101000001010000043b001fffffffffffff000101000001010000053b3cbffffffffffffe" +

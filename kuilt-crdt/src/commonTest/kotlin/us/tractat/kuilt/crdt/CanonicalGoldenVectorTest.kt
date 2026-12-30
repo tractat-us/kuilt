@@ -9,8 +9,6 @@ import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-// not wire vectors: a JSON document is outside the floor until it has its new format
-
 /**
  * Cross-target encoding pin (issue #1957), following the `HeddlePolicyGoldenVectorTest`
  * and SRA wire byte-parity precedent.
@@ -1091,7 +1089,6 @@ class CanonicalGoldenVectorTest {
             "bf6663617573616cbf6573746f7265bf66736861726564bfbf677265706c696361647a756c756373657104ffbf68656c656d" +
                 "656e74739f65616c7068616564656c7461646d696b65647a756c75ffffffff67636f6e74657874bf627676bfff65636c6f75" +
                 "649fbf677265706c696361647a756c756373657103ffbf677265706c696361647a756c756373657104ffffffffff"
-        // not wire vectors: a JSON document is outside the floor until it has its new format
     }
 }
 
