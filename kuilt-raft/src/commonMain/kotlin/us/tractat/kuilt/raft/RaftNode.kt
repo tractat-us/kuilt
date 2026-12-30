@@ -115,6 +115,9 @@ public interface RaftNode {
      * node until it has read its storage. After that a voter starts as [RaftRole.Follower] and a
      * learner as [RaftRole.Learner]. A learner that has been a voter, and still has that in its
      * log, starts as [RaftRole.Follower] too: see [RaftRole].
+     *
+     * A node that is too old for its log ([needsUpdate]) is never shown as [RaftRole.Leader]. If it wins an election, it only brings the others
+     * up to date and hands over. Meanwhile it is shown as [RaftRole.Follower], and [leader] is `null` on every node.
      */
     public val role: StateFlow<RaftRole>
 
@@ -183,6 +186,22 @@ public interface RaftNode {
      * @sample us.tractat.kuilt.raft.sampleNeedsUpdate
      */
     public val needsUpdate: StateFlow<Boolean>
+
+    /**
+     * `true` while the group stands still until somebody updates, or somebody with a newer kuilt comes back. The log holds something that a newer kuilt wrote, and
+     * the voters that are there cannot read it. If one can, it has been asked to lead more than once and did not win, as when too few of the others can hear it.
+     * So nobody leads: [leader] is `null`, and [propose] waits. Nothing is lost.
+     *
+     * On a node that can read the log itself, [needsUpdate] is `false` and this is `true`. It is a learner then, or such a voter.
+     * Tell the user that the others have to update.
+     *
+     * **`false` does not promise a leader.** It is `false` as long as a voter that is there may still take over, also one that never gets all of the log, and
+     * in a group that has lost its majority. A node that hears nothing for an election timeout goes back to `false`, since it cannot tell a group that waits
+     * from one that it has lost.
+     *
+     * @sample us.tractat.kuilt.raft.sampleGroupWaitsForUpdate
+     */
+    public val groupWaitsForUpdate: StateFlow<Boolean>
 
     /**
      * A hot [Flow] of committed instructions in index order, delivered as [Committed] values.
@@ -530,6 +549,7 @@ public interface RaftNode {
      * - [target] must be a voter in the current cluster config, and must not be `this` node's own id.
      *   Invalid targets throw [IllegalArgumentException] immediately.
      * - While a transfer is in flight, [propose] and [changeMembership] throw [NotLeaderException].
+     * - A [target] that is too old for its log ([needsUpdate]) ignores the message, and this call times out.
      *
      * @param target The [NodeId] of the voter to transfer leadership to.
      * @throws NotLeaderException if this node is not currently the leader.
@@ -542,7 +562,7 @@ public interface RaftNode {
     /**
      * Aborts an in-flight [transferLeadership] and re-enables proposal acceptance.
      *
-     * If no transfer is in flight, this is a no-op. The suspended [transferLeadership] call
+     * If no transfer that [transferLeadership] began on this node is in flight, this is a no-op. The suspended [transferLeadership] call
      * will throw [LeadershipTransferException] with reason "cancelled".
      *
      * The target may still take over, if the message that tells it to is already on its way.
@@ -554,6 +574,9 @@ public interface RaftNode {
      * quorum-check/lease timer coroutines, and fails every in-flight or still-buffered request
      * ([propose]/[readIndex]/[changeMembership]/[transferLeadership] and the internal commit-cut) so no
      * caller's `await()` hangs.
+     *
+     * What had reached this node before is still handled and written to its storage, and that can go on after this returns. A later
+     * request, such as [readIndex], fails once it is done.
      *
      * Idempotent. This is **not** the same as cancelling the owning [CoroutineScope]: coroutines whose
      * lifecycle is tied directly to the scope — notably the transport-message and snapshot collectors

@@ -118,6 +118,12 @@ public class ClusterClient internal constructor(
     public val needsUpdate: StateFlow<Boolean> get() = raftNode.needsUpdate
 
     /**
+     * `true` while no server that is up can read the cluster's log, because a newer kuilt wrote to it. Nothing is committed until one is updated, or
+     * comes back, and [propose] waits: see [RaftNode.groupWaitsForUpdate].
+     */
+    public val groupWaitsForUpdate: StateFlow<Boolean> get() = raftNode.groupWaitsForUpdate
+
+    /**
      * Proposes [command] with an auto-minted, monotonic `requestId`.
      *
      * Suspends until a quorum commits the entry. On transport tear the Raft engine

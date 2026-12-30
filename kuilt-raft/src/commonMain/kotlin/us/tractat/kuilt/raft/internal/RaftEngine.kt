@@ -339,6 +339,9 @@ internal class RaftEngine(
     private val _needsUpdate = MutableStateFlow(false)
     override val needsUpdate: StateFlow<Boolean> = _needsUpdate.asStateFlow()
 
+    private val _groupWaitsForUpdate = MutableStateFlow(false)
+    override val groupWaitsForUpdate: StateFlow<Boolean> = _groupWaitsForUpdate.asStateFlow()
+
     private val _membership = MutableStateFlow(bootstrapConfig)
     override val membership: StateFlow<ClusterConfig> = _membership.asStateFlow()
 
@@ -462,6 +465,9 @@ internal class RaftEngine(
     // Timer jobs (cancelled/restarted by actor)
     // timer jobs are children of scope and die with it; Close only stops the actor loop
     private var electionJob: Job? = null
+
+    /** This node is too old for its log, and has already let the others stand first since it last heard a leader. See [onElectionTimeout]. */
+    private var letOthersStandFirst = false
     private var heartbeatJob: Job? = null
     private var quorumCheckJob: Job? = null
 
@@ -501,6 +507,9 @@ internal class RaftEngine(
         raftConfig = raftConfig,
         signalTimeout = { epoch -> cmd.trySend(EngineCommand.TransferTimeout(epoch)) },
     )
+
+    /** Whom this node hands over to while it is a caretaker. It outlives the term, see [SuccessorSearch]. */
+    private val successors = SuccessorSearch(scope, shortestWait = raftConfig.electionTimeoutMax)
 
     // ── Metric instrumentation state (actor-only) ─────────────────────────────
 
@@ -1145,7 +1154,7 @@ internal class RaftEngine(
                         is EngineCommand.ChangeMembership -> onChangeMembership(c.target, c.response)
                         is EngineCommand.ElectionTimeout  -> onElectionTimeout()
                         is EngineCommand.HeartbeatTick    -> onHeartbeat()
-                        is EngineCommand.LeaseExpired     -> { leaderAlive = false }
+                        is EngineCommand.LeaseExpired     -> onLeaseExpired()
                         is EngineCommand.Compact          -> onCompact()
                         is EngineCommand.CommitCut        -> onCommitCut(c)
                         is EngineCommand.QuorumCheck      -> onQuorumCheck()
@@ -1171,6 +1180,7 @@ internal class RaftEngine(
                 heartbeatJob?.cancel()
                 quorumCheckJob?.cancel()
                 leaderLeaseJob?.cancel()
+                successors.stopWaiting()
                 // Complete any in-flight (already-registered) proposals, config changes, reads, and
                 // transfers so their callers don't hang.
                 val cause = LeadershipLostException("node scope cancelled")
@@ -1802,8 +1812,13 @@ internal class RaftEngine(
     private fun resetElectionTimeout() {
         electionJob?.cancel()
         if (office is Office.Learner) return
+        armElectionTimer(randomElectionTimeoutMillis())
+    }
+
+    private fun armElectionTimer(millis: Long) {
+        electionJob?.cancel()
         electionJob = scope.launch {
-            delay(randomElectionTimeoutMillis())
+            delay(millis)
             cmd.trySend(EngineCommand.ElectionTimeout)
         }
     }
@@ -1814,11 +1829,18 @@ internal class RaftEngine(
      */
     private fun armLeaderLease() {
         leaderAlive = true
+        letOthersStandFirst = false
         leaderLeaseJob?.cancel()
         leaderLeaseJob = scope.launch {
             delay(raftConfig.electionTimeoutMin.inWholeMilliseconds)
             cmd.trySend(EngineCommand.LeaseExpired)
         }
+    }
+
+    /** No leader has spoken for an election timeout. So nobody says any more whether the group waits for an update, or has lost its leader. */
+    private fun onLeaseExpired() {
+        leaderAlive = false
+        _groupWaitsForUpdate.value = false
     }
 
     // ── Election ──────────────────────────────────────────────────────────────
@@ -1967,6 +1989,13 @@ internal class RaftEngine(
         if (!promotable) {
             debug { "onElectionTimeout: not promotable (removal committed) — no campaign" }
             resetElectionTimeout()
+            return
+        }
+        // A node that can read the log had better win, for then nobody has to hand over. So this one waits once for the longest time that another one
+        // may take. What restarts the timer meanwhile brings back the ordinary wait, so it is never later than that.
+        if (state.tooOld && !letOthersStandFirst) {
+            letOthersStandFirst = true
+            armElectionTimer(raftConfig.electionTimeoutMax.inWholeMilliseconds)
             return
         }
         val proposed = state.currentTerm + 1
@@ -2209,7 +2238,18 @@ internal class RaftEngine(
         emitMetric(RaftMetric.ElectionWon(state.currentTerm, elapsed))
         logger.debug { "[raft:${transport.selfId}] won election for term ${state.currentTerm} in ${elapsed.inWholeMilliseconds}ms" }
 
-        office = Office.Leader(transport.selfId)
+        letOthersStandFirst = false
+        _groupWaitsForUpdate.value = false
+        if (state.tooOld) {
+            office = Office.Caretaker
+            successors.begin(otherVoters)
+            logger.info {
+                "[raft:${transport.selfId}] leads term ${state.currentTerm} only to hand over: it is too old for its log. It brings the others up to " +
+                    "date, and serves nobody. The apps see no leader."
+            }
+        } else {
+            office = Office.Leader(transport.selfId)
+        }
         // Winning the term IS the establishing event for it (#1906), and it cannot collide with an
         // earlier pin: becomeLeader is reachable only from Candidate, and becoming a Candidate bumps
         // the term, which invalidates whatever was pinned for the previous one.
@@ -2373,6 +2413,7 @@ internal class RaftEngine(
         }
         leaderAlive = false
         leaderLeaseJob?.cancel()
+        _groupWaitsForUpdate.value = false
         preVoteTerm = null          // discard any in-flight pre-vote probe when stepping down
         // If we were a candidate, the election for the prior term implicitly timed out.
         if (office is Office.Candidate && electionStartTime != null) {
@@ -2397,6 +2438,8 @@ internal class RaftEngine(
         if (!state.membershipState.quorumOfContacts(contacted, transport.selfId)) {
             debug { "onQuorumCheck: lost quorum — contacted=$contacted membershipState=${state.membershipState}" }
             stepDownToFollower(StepDownReason.LostQuorum)
+        } else if (office is Office.Caretaker) {
+            _groupWaitsForUpdate.value = successors.nobodyIsThere(contacted, otherVoters)
         }
     }
 
@@ -2506,6 +2549,12 @@ internal class RaftEngine(
         return LogPosition(term = term, index = index)
     }
 
+    private fun leadsAs(): LeadsAs = when {
+        office !is Office.Caretaker -> LeadsAs.Leader
+        _groupWaitsForUpdate.value -> LeadsAs.CaretakerOfAGroupThatWaits
+        else -> LeadsAs.Caretaker
+    }
+
     private suspend fun sendAppendEntries(peer: NodeId, prev: LogPosition, entries: List<LogEntry>) {
         debug { "sendAppendEntries($peer): prevIndex=${prev.index} prevTerm=${prev.term} entries=${entries.size} commit=${state.currentCommitIndex}" }
         emitTrace(
@@ -2529,6 +2578,7 @@ internal class RaftEngine(
                 entries = entries,
                 leaderCommit = state.currentCommitIndex,
                 round = readIndexTracker.round,
+                ct = leadsAs().ct,
             )
         )
     }
@@ -2617,8 +2667,8 @@ internal class RaftEngine(
      * twenty-character ids cost 309 B in a simple payload and 445 B in a joint one at the plausibility
      * ceiling, against an envelope of 175 B with no config at all, when #2720 was found. (#2160 took
      * 58 B off every one of those — 57 B for the short frame tags, one for the empty payload's
-     * byte-string header; six such ids still cost 272 B, and a joint payload moving five to six
-     * costs 387 B.) Every full chunk was therefore
+     * byte-string header; six such ids cost 276 B now, and a joint payload moving five to six
+     * costs 391 B, 4 B of each for what a caretaker says.) Every full chunk was therefore
      * minted over the transport's budget, refused at [SeamRaftTransport.sendTo] (which must swallow
      * `PayloadTooLarge`), never acked — so [SnapshotSender] never advanced that peer's offset and the
      * leader re-sent the identical frame forever. A follower needing a snapshot could never be caught
@@ -2633,10 +2683,10 @@ internal class RaftEngine(
      * **Correctness does not rest on that floor.** [snapshotChunkReserve] is already the true worst
      * case, so dropping the `maxOf` would leave every frame inside the budget. The floor changes two
      * things, neither of them safety. It makes config-free chunks smaller — 3838 raw bytes rather than
-     * 3977 at a 4 KiB budget — and that stride is now pinned
+     * 3973 at a 4 KiB budget — and that stride is now pinned
      * (`InstallSnapshotTest.aChunkIsSizedToTheWireBudget_notTheRawOne`), so removing the floor reds.
-     * And it **decides the refusal** for a config-free snapshot at budgets from 118 B to 256 B: the
-     * measured config-free reserve is 117 B, so a one-byte chunk fits from 118 B, but the floor charges
+     * And it **decides the refusal** for a config-free snapshot at budgets from 122 B to 256 B: the
+     * measured config-free reserve is 121 B, so a one-byte chunk fits from 122 B, but the floor charges
      * 256 B and refuses everything up to it — a transfer that used to progress there, one byte per
      * chunk, before the refusal existed. No test sits in that band. The floor is kept for
      * compatibility — the existing chunking tests' arithmetic — and as the one number a reader of
@@ -2717,6 +2767,8 @@ internal class RaftEngine(
      * conservatism [proposeEnvelopeBytes] takes and for the same reason; the cost is ~40 B of
      * over-reserve early in a transfer, and it is the direction that fails safe.
      *
+     * **Why it says that a caretaker sends it.** The same transfer may go on under one, and what that says takes room.
+     *
      * **Why `needs` is that of the stored snapshot.** A transfer in flight can carry an older one, and that one needs no more.
      *
      * **Why it is not cached.** The result is a pure function of the snapshot's `config` and `needs`, which
@@ -2737,6 +2789,7 @@ internal class RaftEngine(
             config = config,
             round = Long.MAX_VALUE,
             needs = state.snapshotNeeds,
+            ct = LeadsAs.CaretakerOfAGroupThatWaits.ct,
         )
         return raftCbor.encodeToByteArray(probe).size
     }
@@ -2836,6 +2889,7 @@ internal class RaftEngine(
                 config = chunk.meta.config,
                 round = round,
                 needs = chunk.meta.needs,
+                ct = leadsAs().ct,
             )
         )
         return true
@@ -2849,6 +2903,7 @@ internal class RaftEngine(
         recentVoterContacts += from                // reachability signal for CheckQuorum
         readIndexTracker.recordAck(from, m.echoedRound)   // credit ACK to the round it actually responded to (BLOCKER 1a)
         confirmFreshReads()                        // ReadIndex: snapshot ACKs count as freshness evidence
+        if (office is Office.Caretaker && from in otherVoters) successors.hasOfItsSnapshot(from, m.nextOffset)
         when (val outcome = snapshotSender.onAck(from, m.nextOffset, m.echoedRound)) {
             SnapshotSender.AckOutcome.NoTransfer -> return
             SnapshotSender.AckOutcome.Stale -> {
@@ -3033,7 +3088,7 @@ internal class RaftEngine(
 
     /** Every answer to a leader is made here or in the function below, so that each says whether this node is too old for its log. */
     private fun installSnapshotResponse(nextOffset: Long, echoedRound: Long = 0L) =
-        RaftMessage.InstallSnapshotResponse(state.currentTerm, nextOffset, echoedRound, tooOld = state.tooOld)
+        RaftMessage.InstallSnapshotResponse(state.currentTerm, nextOffset, echoedRound)
 
     private fun appendEntriesResponse(
         success: Boolean,
@@ -3042,6 +3097,16 @@ internal class RaftEngine(
         conflictTerm: Long? = null,
         echoedRound: Long,
     ) = RaftMessage.AppendEntriesResponse(state.currentTerm, success, matchIndex, conflictIndex, conflictTerm, echoedRound, tooOld = state.tooOld)
+
+    /**
+     * [from] leads this term. A caretaker is not shown to the app: it takes no proposals, so they wait here for the next leader, as they do without one.
+     * [leaderForTerm] names it all the same.
+     */
+    private fun follow(from: NodeId, leadsAs: LeadsAs) {
+        office = restingOffice(leader = from.takeIf { leadsAs == LeadsAs.Leader })
+        if (leadsAs == LeadsAs.Leader) successors.forget()
+        _groupWaitsForUpdate.value = leadsAs == LeadsAs.CaretakerOfAGroupThatWaits
+    }
 
     /** Follower: reassemble chunks in order, then install the snapshot once the final chunk arrives. */
     private suspend fun onInstallSnapshot(from: NodeId, m: RaftMessage.InstallSnapshot) {
@@ -3062,7 +3127,7 @@ internal class RaftEngine(
         if (forged != null) { refuseFrame(from, m, forged); return }
         preVoteTerm = null          // a live leader appeared — cancel any in-flight pre-vote probe
         // The leader is [from]: the peer that authored this frame, not a payload claim (#1912).
-        office = restingOffice(leader = from)
+        follow(from, m.leadsAs)
         // §3.10 (#1243): a leader-authored message from the transfer target at a higher term is the
         // conclusive transfer-success signal — the target actually won its election.
         if (transfer.onLeaderElected(from, m.term)) {
@@ -3398,7 +3463,7 @@ internal class RaftEngine(
         if (forged != null) { refuseFrame(from, m, forged); return }
         preVoteTerm = null          // a live leader appeared — cancel any in-flight pre-vote probe
         // The leader is [from]: the peer that authored this frame, not a payload claim (#1912).
-        office = restingOffice(leader = from)
+        follow(from, m.leadsAs)
         // §3.10 (#1243): a leader-authored message from the transfer target at a higher term is the
         // conclusive transfer-success signal — the target actually won its election.
         if (transfer.onLeaderElected(from, m.term)) {
@@ -3597,6 +3662,7 @@ internal class RaftEngine(
         if (!leads || m.term != state.currentTerm) return
         if (!isReplicationTarget(from)) return
         recentVoterContacts += from                 // reachability signal for CheckQuorum (success or failure)
+        noteWhetherItCanTakeOver(from, m)
         readIndexTracker.recordAck(from, m.echoedRound)   // credit ACK to the round it actually responded to (BLOCKER 1a)
         confirmFreshReads()                         // ReadIndex: check if any pending reads can now be confirmed
         if (m.success) {
@@ -3613,6 +3679,7 @@ internal class RaftEngine(
             // §3.10 step 2: if a transfer is in flight and the target's log now fully matches ours
             // (matchIndex == lastLogIndex, not merely commitIndex), send TimeoutNow.
             if (transfer.isTargetCaughtUp(from, state.matchIndex[from] ?: 0L, state.lastLogIndex)) sendTimeoutNow(from)
+            handOverIfItIsNext(from)
             // The commit may have ended this leadership, or this peer's membership.
             if (leads && isReplicationTarget(from)) sendWhatIsNext(from, lost)
         } else if (needsSnapshot(streamTo(from))) {
@@ -3624,6 +3691,26 @@ internal class RaftEngine(
             debug { "onAppendEntriesResponse($from): REJECTED → nextIndex=$nextIndex (null: from before the last restart)" }
             if (nextIndex != null) restartStream(from, nextIndex)
         }
+    }
+
+    /** A caretaker hears from each voter whether it can take over. While one that may be able to answers, the group does not wait for an update. */
+    private fun noteWhetherItCanTakeOver(from: NodeId, m: RaftMessage.AppendEntriesResponse) {
+        if (office !is Office.Caretaker || from !in otherVoters) return
+        if (m.success && m.matchIndex >= state.lastLogIndex) successors.answered(from, m.tooOld)
+        if (successors.mayTakeOver(from)) _groupWaitsForUpdate.value = false
+    }
+
+    /**
+     * A caretaker hands over to [voter], which has just answered, if that one can take over and it is its turn. While a hand-over is on its way nobody else
+     * is asked: two that stand at once would split the vote, this node could win again, and so on. It ends after an election timeout
+     * ([onTransferTimeout]), and the next answer is the next chance, if [SuccessorSearch] does not wait longer than that.
+     */
+    private suspend fun handOverIfItIsNext(voter: NodeId) {
+        if (office !is Office.Caretaker || transfer.inFlightTarget != null || voter !in otherVoters) return
+        val upToDate = otherVoters.filterTo(mutableSetOf()) { (state.matchIndex[it] ?: 0L) >= state.lastLogIndex }
+        if (voter !in upToDate || !successors.isNext(voter, upToDate, heardSince = recentVoterContacts)) return
+        successors.handedOverTo(voter)
+        handOver(voter, response = null)
     }
 
     /** After an answer from [peer], what now has room on the way to it, and not only at the next heartbeat. */
@@ -3734,7 +3821,8 @@ internal class RaftEngine(
             _committed.emit(Committed.Entry(entry))
             // Best-effort leader cache: record on the leader only (a follower would accumulate
             // entries it never serves; the cache is leader-scoped and cleared on step-down). A leader that
-            // serves has served for its whole term, so it has remembered all of them, see [Office].
+            // serves has served for its whole term and can read all of its log, so every entry that commits comes by here (#4572).
+            // A caretaker misses those that it cannot read, and answers nobody, see [Office].
             if (serves) dedupCache.record(entry.dedupKey, entry)
         }
         _commitIndex.value = entry.index
@@ -3986,12 +4074,12 @@ internal class RaftEngine(
      * `Long`s, each of which CBOR widens from one byte to nine as the log grows, so the headroom the
      * reserve leaves an id is not a constant, and the id itself is the consumer's. Measured
      * (`raftCbor`, every `Long` in the frame at the given value), the longest [ClientId] 256 B covers
-     * is 129 characters on a fresh log, 97 at 1e9 entries, and 65 from about 4.3e9 on, where every
+     * is 125 characters on a fresh log, 93 at 1e9 entries, and 61 from about 4.3e9 on, where every
      * `Long` is already at its widest — up to [MAX_PLAUSIBLE_INDEX] / [MAX_PLAUSIBLE_TERM]. A
      * `ClientIdentity.Durable` id is whatever the consumer persists, and `ClientId.auto` is
-     * `"auto:" + NodeId + "-" + 16 hex`, so it outgrows the reserve for any `NodeId` past 43
+     * `"auto:" + NodeId + "-" + 16 hex`, so it outgrows the reserve for any `NodeId` past 39
      * characters. (Before #2160's short frame tags took 55 B off the envelope, even the shortest
-     * auto id did: 23 characters cost 268 B at the ceiling, where it now costs 213 B.)
+     * auto id did: 23 characters cost 268 B at the ceiling, where it now costs 217 B.)
      *
      * So this follows `SeamRoom.maxPayloadBytes`, which has the identical shape over a long `PeerId`:
      * **published conservatively, enforced exactly.** [HEADER_BUDGET] survives as the number a caller
@@ -4088,10 +4176,11 @@ internal class RaftEngine(
      * empty command inside the frame and the empty command encoded alone are the same value under the
      * same codec: 268 B either way for a 23-character [ClientId] at the plausibility ceiling. *The
      * short frame tags did move it*, by about 55 B — `AppendEntries`' tag went from its 58-byte
-     * fully-qualified class name to `ae` — so the same id now costs 213 B. That is what moved the
+     * fully-qualified class name to `ae` — so the same id cost 213 B then. That is what moved the
      * id-length table in [checkProposeFitsTransport] (from 81 / 48 / 11 characters, as #2156
      * measured it, to 129 / 97 / 65 under the method stated there) and what put the shortest
-     * `ClientId.auto` inside [HEADER_BUDGET]. The ~70 B of over-reserve on a young log recorded in
+     * `ClientId.auto` inside [HEADER_BUDGET]. (What a caretaker says took 4 B back since (#4572):
+     * 217 B, and 125 / 93 / 61.) The ~70 B of over-reserve on a young log recorded in
      * #2729 carries over as it stands: it is the gap between this probe and a real young-log frame,
      * and both carry the same tag, so the tag cancels. What moved for the caller besides is the
      * limit itself, because `wireBytes(command)` fell from about twice the command to the command
@@ -4102,6 +4191,9 @@ internal class RaftEngine(
      * [MAX_PLAUSIBLE_TERM] / [Long.MAX_VALUE] makes the result independent of when it is taken.
      * Reading the current values instead would be both a data race and unsound — a CBOR width step
      * between the read here and the append there is worth up to four bytes per field.
+     *
+     * **Why it says that a caretaker sends it.** An [Office.Caretaker] may have to copy the entry later, and what that says takes room. An entry that
+     * filled an ordinary leader's message would never leave it.
      *
      * **Why it is recomputed per propose rather than cached.** The result is a pure function of
      * [clientIdProbe], which never changes, so a cache would be correct — but this runs on the
@@ -4129,6 +4221,7 @@ internal class RaftEngine(
             ),
             leaderCommit = MAX_PLAUSIBLE_INDEX,
             round = Long.MAX_VALUE,
+            ct = LeadsAs.CaretakerOfAGroupThatWaits.ct,
         )
         return raftCbor.encodeToByteArray(probe).size -
             raftCbor.encodeToByteArray(ByteArraySerializer(), empty).size
@@ -4462,6 +4555,7 @@ internal class RaftEngine(
             entries = listOf(LogEntry(MAX_PLAUSIBLE_INDEX, MAX_PLAUSIBLE_TERM, byteArrayOf(), config = payload)),
             leaderCommit = MAX_PLAUSIBLE_INDEX,
             round = Long.MAX_VALUE,
+            ct = LeadsAs.CaretakerOfAGroupThatWaits.ct,
         )
         val frameBytes = raftCbor.encodeToByteArray(widest).size
         if (frameBytes <= budget) return null
@@ -4480,6 +4574,9 @@ internal class RaftEngine(
      * Simple committed: the transition is complete — this branch only wakes the [changeMembership]
      * caller. A leader that is not a voter in C_new (removed-leader / leader-replace, §6.4.1) is stepped
      * down afterwards by [advanceCommit], from live state, once C_new is durable (#3123).
+     *
+     * While the office is being handed over, the leader writes nothing, `Simple(new)` included. The target would lack that entry, and lose.
+     * Whoever leads next finishes the change, or this node does once the hand-over has failed: [writeAgain].
      */
     private suspend fun onConfigCommitted(entry: LogEntry) {
         val payload = entry.config ?: return
@@ -4504,6 +4601,8 @@ internal class RaftEngine(
             when {
                 !leads ->
                     debug { "onConfigCommitted: Joint committed — C_new is the leader's to append (office=$office)" }
+                transfer.inFlightTarget != null ->
+                    debug { "onConfigCommitted: Joint committed — C_new waits for the hand-over to ${transfer.inFlightTarget?.value}" }
                 state.membershipState is MembershipState.Joint -> {
                     debug { "onConfigCommitted: Joint committed — appending Simple(C_new=${payload.new})" }
                     appendConfigEntry(ConfigPayload(old = null, new = payload.new))
@@ -4562,9 +4661,8 @@ internal class RaftEngine(
         // lastLogIndex mid-transfer, moving the goalpost the target is chasing. So a transfer and a change
         // that this leader was asked for exclude each other in both directions.
         //
-        // A joint change that this leader inherited is not covered: it has no pendingConfigChange. If its
-        // entry commits during the transfer, [onConfigCommitted] appends C_new, and a target that already has
-        // its TimeoutNow may lack that entry and lose. That costs one election, and no safety.
+        // A joint change that this leader inherited has no pendingConfigChange. If its entry commits during
+        // the transfer, [onConfigCommitted] holds C_new back.
         if (pendingConfigChange != null) {
             response.completeExceptionally(
                 MembershipChangeInProgressException(
@@ -4577,13 +4675,16 @@ internal class RaftEngine(
         handOver(target, response)
     }
 
-    /** Give the office to [target], a voter: bring its log up to date, then tell it to stand. Whether that may be is the caller's to ask. */
-    private suspend fun handOver(target: NodeId, response: CompletableDeferred<Unit>) {
+    /**
+     * Give the office to [target], a voter: bring its log up to date, then tell it to stand. Whether that may be is the caller's to ask.
+     * [response] is the app's that asked for it, and `null` for a caretaker, which hands over by itself.
+     */
+    private suspend fun handOver(target: NodeId, response: CompletableDeferred<Unit>?) {
         // A second concurrent call while one is already in flight: reject the second. `start` arms the
         // auto-timeout timer (one election-timeout window) and parks `response`, returning false iff a
         // transfer is already in flight — in which case `inFlightTarget` is the existing target.
         if (!transfer.start(target, state.currentTerm, response)) {
-            response.completeExceptionally(IllegalStateException("transferLeadership: a transfer to ${transfer.inFlightTarget?.value} is already in flight"))
+            response?.completeExceptionally(IllegalStateException("transferLeadership: a transfer to ${transfer.inFlightTarget?.value} is already in flight"))
             return
         }
         emitTrace(RaftTraceEvent.LeadershipTransferStarted(nextClock(), transport.selfId, target))
@@ -4610,9 +4711,11 @@ internal class RaftEngine(
         val target = transfer.onTimeout(epoch) ?: return   // already resolved or superseded — ignore stale timer
         outboxes.withdrawTimeoutNow(target)
         debug { "onTransferTimeout: transfer to ${target.value} timed out — resuming normal operation" }
+        successors.turnIsOver()
         emitTrace(RaftTraceEvent.LeadershipTransferAbandoned(
             nextClock(), transport.selfId, target, LeadershipTransferAbandonReason.Timeout,
         ))
+        writeAgain()
     }
 
     /**
@@ -4625,6 +4728,12 @@ internal class RaftEngine(
         emitTrace(RaftTraceEvent.LeadershipTransferAbandoned(
             nextClock(), transport.selfId, target, LeadershipTransferAbandonReason.Cancelled,
         ))
+        writeAgain()
+    }
+
+    /** The office stays here, if it still is here: write what [onConfigCommitted] held back. */
+    private suspend fun writeAgain() {
+        if (leads) finalizeInheritedCommittedJoint()
     }
 
     /**
@@ -4755,6 +4864,12 @@ internal class RaftEngine(
         if (office is Office.Learner) {
             debug { "onTimeoutNow: self is a learner — ignoring" }
             refuseFrame(from, m, RefusalGate.TimeoutNowSelfLearner)
+            return
+        }
+        // It would win and have to hand over itself. Two such nodes could go on like that for ever.
+        if (state.tooOld) {
+            debug { "onTimeoutNow: self is too old for its log — ignoring" }
+            refuseFrame(from, m, RefusalGate.TimeoutNowSelfTooOld)
             return
         }
         // Start a real election immediately (skip pre-vote — we are already up-to-date per the leader's sync).
@@ -5251,9 +5366,9 @@ internal class RaftEngine(
          * silently dropped frame the sender believed it had sized to fit.
          *
          * ⚠ **The `InstallSnapshot` figure is a *fresh-log* number, and `offset` is the field that
-         * grows across the very transfer this reserve bounds.** The same config-free frame costs 109 B
-         * at `offset = 0` once `term` / `lastIncludedIndex` / `round` are at their ceilings, 113 B at a
-         * 2 GiB offset, and 117 B at [MAX_PLAUSIBLE_INDEX] — so a reader taking 70 B as the worst case
+         * grows across the very transfer this reserve bounds.** The same config-free frame costs 113 B
+         * at `offset = 0` once `term` / `lastIncludedIndex` / `round` are at their ceilings, 117 B at a
+         * 2 GiB offset, and 121 B at [MAX_PLAUSIBLE_INDEX] — so a reader taking 70 B as the worst case
          * is reading a number that only holds before the transfer starts. Still under 256, so this
          * constant survives as a floor for the config-free case; [chunkBytes] charges
          * [snapshotChunkReserve] at the ceilings for exactly this reason.
@@ -5266,7 +5381,7 @@ internal class RaftEngine(
          * (#2156).** It was written as though 256 B covered every envelope it is spent on. It does
          * not for every id the API admits: the `AppendEntries` envelope holds eight `Long`s, each of
          * which CBOR widens from one byte to nine as the log grows, so the slack left for an id
-         * shrinks from 129 characters on a fresh log to **65** at [MAX_PLAUSIBLE_INDEX] /
+         * shrinks from 106 characters on a fresh log to **42** at [MAX_PLAUSIBLE_INDEX] /
          * [MAX_PLAUSIBLE_TERM], and both a durable id and an auto id's `NodeId` are the consumer's to
          * choose. (It was 11 before #2160's short frame tags — below `ClientId.auto`'s own shortest
          * 23 — which made the argument sharper than it now is, not different.) So the number survives as the

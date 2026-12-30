@@ -325,7 +325,7 @@ The floor build is the one that will be old, so it has to know this rule from th
 **If the phone that wrote something new leaves, and no phone still in the room can read it, the game pauses. It goes on when that phone comes back, or when one of the others
 updates, and nothing is lost.** As long as somebody there can read it, and most of the phones are there, the game goes on by itself. The rest of this section says how.
 
-**@keddie ruled on 2026-12-29 that this is in 0.8, the pause included.** The fields and the stop are in the code, the caretaker is not yet. Until it is, a node that is too old for its log and wins an election leads in full, and gives its own app nothing. It replaces the design that was accepted on 2026-12-28. That one said that a node never leads once its log
+**@keddie ruled on 2026-12-29 that this is in 0.8, the pause included.** It is in the code: `Office.Caretaker` and `SuccessorSearch` in `:kuilt-raft`. It replaces the design that was accepted on 2026-12-28. That one said that a node never leads once its log
 holds an entry that it cannot read.
 
 *The words.* The members of a Raft group keep one *log*, a list of entries in one order. *Voters* elect one *leader*, which adds the entries, and an entry is *committed* once a majority
@@ -349,8 +349,12 @@ Waiting until a majority can read X does not help. Here a majority could. So:
 - **It hands over by itself.** Once a voter has all of its log and is not too old for it, that voter gets a `TimeoutNow`. This is `transferLeadership`, begun by the leader.
 - **To one voter at a time.** It tries another only after an election timeout. Two at once would split the vote, the caretaker could win again, and so on. The model found this.
   Until that time is over it writes nothing either, as `transferLeadership` takes no proposals meanwhile. If it finished a change of voters then, the voter that it chose would lack that entry and lose. Whoever leads next finishes it.
-- **To each such voter once before it tries any again,** and it remembers this when it is elected again. It forgets it once it follows a leader that is no caretaker. Say five voters: caretaker C, two new ones T1 and T2, and two old ones. T1's link works
-  only to C. C hands over to T1, which raises the term and so ends C's lead, but gets two votes of five. C wins again. If it chose T1 each time, this would never end, though T2 could win at once.
+- **A voter's first turn comes at once, and another one after a wait.** The wait begins at what a hand-over takes and doubles each time, up to 32 longest election timeouts. Then it asks the one whose last turn is longest ago. It
+  remembers all this when it is elected again, and forgets it once it follows a leader that is no caretaker. Say five voters: caretaker C, two new ones T1 and T2, and two old ones. T1's link works
+  only to C. C hands over to T1, which raises the term and so ends C's lead, but gets two votes of five. C wins again. If it chose T1 each time, this would never end, though T2 could win at once. And if T2 is there but never gets the rest of the log, C still asks T1 again, since T1's link may have come back.
+- **A snapshot begins again in each term,** since a follower cannot tell the snapshots of two leaders apart. A hand-over ends the caretaker's term, so a voter that needs long for its snapshot would never get it. While one is on its way
+  to a voter that had no turn yet, the wait goes on doubling past its limit, so that the voter gets it in the end. That holds only as long as the snapshot gets further. If the voter refuses it, if it gets lost, or if the voter
+  goes away, the wait goes back to its limit, and the others have their turns.
 - **If no such voter is up, it stays,** and keeps the log for whoever comes. It steps down without a majority, as any leader does.
 - **It stands late.** A node that is too old for its log waits one longest election timeout more than others before it asks for votes. So a node that can read the log usually wins first, and no hand-over is needed. The wait
   is added once, and nothing prolongs it that does not prolong everybody's. So where nobody else can win, it still stands.
@@ -363,7 +367,7 @@ the entries from the first unreadable one on, and will not until it updates. A m
 
 **Its log grows.** It gives its app nothing from that entry on, so its app cannot take a snapshot that covers more. It keeps every entry from there on until it updates.
 
-**What the messages say.** Each is an optional field, and absent it means what the floor release did. All but the last row are in the code. The old build writes or reads each of them, so they are in the floor or never:
+**What the messages say.** Each is an optional field, and absent it means what the floor release did. The old build writes or reads each of them, so they are in the floor or never:
 
 | Where | What it says | Why |
 |---|---|---|
@@ -371,8 +375,8 @@ the entries from the first unreadable one on, and will not until it updates. A m
 | a snapshot: `InstallSnapshot`, `SnapshotMeta` and what is stored | at least the highest `needs` of any entry in it | A new node may have compacted X away. An old one would give its app a state that it reads by halves. It keeps such a snapshot, passes it on, takes the voters from it, and gives its app nothing. |
 | `Forward`, a follower's proposal on its way to the leader | `needs` | An old leader would write it as an entry that anybody can read. |
 | `ForwardResponse`, when an old leader refuses that | the highest `needs` that the leader knows | The outcome is `Failed`, since trying again does not help while it leads. The number tells the new app why. |
-| the answers to `AppendEntries` and `InstallSnapshot` | "I am too old for my log" | It is how a caretaker knows that nobody who is up can take over. A later leader can also keep such a node a learner, or hold back a new entry. |
-| `AppendEntries` and `InstallSnapshot` | "I am a caretaker", and "nobody here can take over" | The others then show no leader, and can say that the group waits for an update. |
+| the answer to `AppendEntries` | "I am too old for my log" | It is how a caretaker knows whom it can hand over to. A later leader can also keep such a node a learner, or hold back a new entry. |
+| `AppendEntries` and `InstallSnapshot` | `ct`, a number: 1 is "I am a caretaker", and 2 is "I am one, and nobody here can take over". A higher one reads as 1. | The others then show no leader, and can say that the group waits for an update. |
 
 An app with a `RaftStorage` of its own has to store `needs`, in each entry and with the snapshot. `RaftStorageConformanceSuite` checks it.
 
@@ -391,18 +395,28 @@ in it, so a node keeps its log over the update. The bytes inside the messages do
 
 Beside `role` the app can read two more things:
 
-- **This node is too old for its log.** That is true whoever leads, and it is the moment to ask for an update.
-- **The group waits for an update.** The caretaker says so when every other voter that answers it has all of the log and is too old for it. The others say what they heard from it. While a hand-over is still to come, nobody says it.
+- **This node is too old for its log** (`RaftNode.needsUpdate`). That is true whoever leads, and it is the moment to ask for an update.
+- **The group waits for an update** (`RaftNode.groupWaitsForUpdate`). The caretaker says so when every other voter that answers it has all of the log, and either is too old for it or has had more than one turn in vain. An update of anybody helps
+  there. The others say what they heard from it. "No" does not promise a leader: a voter that never gets all of the log keeps it at "no".
 
 A member that hears no leader for an election timeout goes back to "no". It cannot tell a group that waits from one that it has lost. So it reads what it reads today in a group without a leader.
 
+**In a `GameSession`,** a player or spectator who comes back while the group waits gets the session, and the app reads there why nothing moves. So does one whose own app is too old, new or returning. A newcomer
+is seated only once somebody leads again, since a caretaker seats nobody. Only the host's device seats and evicts. So while the host's own app is too old, the others play on if one of them can lead, but nobody is seated or evicted.
+
+A host that comes back with a log that is too new for its app gets `LogNeedsUpdateException` from `gameHost`, for that node would never lead. Before it throws, `gameHost` closes the node, takes back that this device is the host, and waits until the node has written the last of what had reached it. So its
+vote is missing until the update. The storage keeps the game for the updated app.
+
 A proposal that waits has no time limit of its own. It stays for as long as its caller does, and goes to the next leader. In a group that waits for an update that can be long, and the second thing above tells the app so.
 
-**The limit is the pause at the top.** It needs that no voter that is up can read the log of whoever would win. One new entry on one node is enough, committed or not. Today's Raft would go on, and hand the entry to the apps as a move. Two cases
-look better than they are:
+**The limit is the pause at the top.** The caretaker has nobody to hand over to, since no voter that it can reach is able to read its log. One new entry on one node is enough, committed or not. Today's Raft would go on, and hand the entry to the apps
+as a move. Three cases look better than they are:
 
 - **A learner that can read it does not count.** It cannot lead, and a caretaker cannot make it a voter.
 - **Nor does a new voter that the caretaker has not heard of,** when the change that names it had not reached a majority.
+- **Nor does a voter that can read it, if the caretaker alone cannot reach it.** The others hear the caretaker, so they refuse that voter their votes, as they do while any leader is there. The group waits until that link works again, or
+  until the caretaker goes. A later kuilt can end this from the reader's side (#4943): voters of today answer a `RequestVote` that says it comes from a hand-over, even while they hear a caretaker. If the reader has all of the log, it wins. If it
+  lacks some, the caretaker's term ends all the same, and a voter that does reach the reader can win and bring it up to date. 0.8 has only the voters' half, and two tests in `CaretakerTest` hold it in place.
 
 So a later kuilt writes such an entry only once every voter can read it, if it can wait for that. A leader hears from each voter whether it is too old for the log so far, and an optional field can say more.
 
@@ -420,7 +434,7 @@ the example. What it cannot show:
 - *A caretaker that writes nothing.* It is as safe. But then a leader that writes no empty entry is a second kind of leader, in the code that has the most to lose from one. The empty entry commits only what a majority already
   has, and a node does not have to understand an entry to count its copies.
 
-**It is built in this order.** The first two are done.
+**It was built in this order.**
 
 1. *A refactor with no change of behaviour.* `RaftEngine` asks "am I the leader?" in 20 places. They are split into "copies the log" (heartbeats, answers, the check for a majority, snapshots, the empty entry, commits and the end of a change of voters) and "serves
    clients" (proposals, reads, a new change of voters, `transferLeadership`, the memory of request ids, and the proposals that waited).
@@ -429,8 +443,8 @@ the example. What it cannot show:
 
 Its tests all run through `RaftSimulation`, with a newer build made up for them: the example; a crash in the middle of a hand-over; a lost `TimeoutNow`; two voters to choose from among four; the five voters above; a target with an old tail in
 its log; a target that is too old and ignores `TimeoutNow`; a change of voters that becomes committed during a hand-over; a caretaker whose removal is in its log; a restart of a too-old node, which has to work it out again from disk; a snapshot with `needs` that a caretaker sends on; a refused `Forward`; the group that waits, with no new
-moves, no terms that run away, and `propose` on each kind of node; and proposals that waited, each applied once after the hand-over. That a too-old node gives its app nothing is an invariant of `RaftSimulation`. That it serves nobody becomes one
-with the caretaker.
+moves, no terms that run away, and `propose` on each kind of node; and proposals that waited, each applied once after the hand-over. Two things are invariants of `RaftSimulation`: a too-old node
+gives its app nothing, and it is never shown as the leader.
 
 **What a change to `Quilter` may be, from the floor on.** In both tables, a field that is absent means exactly what the floor release did. A newer build reads an
 older one's frames so.
@@ -476,7 +490,7 @@ unknown field, so this needs an app that set its format to skip unknown fields. 
 | any of these in more cases | still counts on the old rule | no |
 | refusing a message that was taken before | goes on sending it, and is refused each time | yes, if no build since the floor can send it |
 | a new field in a `LogEntry` | stores the entry without it. Once it leads, it sends that on, and two nodes hold different entries at one index. | no: put it in the command, with a higher `needs` if an older node must not apply it |
-| a new kind of entry of Raft's own | hands it to the app as a move, unless `needs` stops it | only with a higher `needs`, once a majority knows it, and better once all voters do. An older node then leads only as [a caretaker](#raft-a-leader-that-is-too-old-for-its-own-log). |
+| a new kind of entry of Raft's own | hands it to the app as a move, unless `needs` stops it | only with a higher `needs`, once a majority knows it, and better once all voters do. An older node then leads only as [a caretaker](#raft-a-leader-that-is-too-old-for-its-own-log). The release that writes the first such entry also lets a voter that can read it stand by itself, once it has heard nobody but a caretaker, or nobody at all, for too long (#4943). |
 | a new field in `ConfigPayload` or `ClusterConfig`, or another moment at which a new membership counts | counts another majority | no |
 | answering a read without hearing from a majority first | may have voted for another leader already | no |
 | new default timers | keeps its own | yes, while each build's heartbeat interval stays well under the other's shortest election timeout |

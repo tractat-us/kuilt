@@ -171,6 +171,12 @@ public enum class RefusalGate {
     TimeoutNowSelfLearner,
 
     /**
+     * `onTimeoutNow` guard 6: this node is too old for its log ([RaftNode.needsUpdate]). It could win the election, but only to hand over in its turn. An ordinary
+     * leader sends it such a message if its app names this node in [RaftNode.transferLeadership], and that call then times out.
+     */
+    TimeoutNowSelfTooOld,
+
+    /**
      * `RaftEngine.batchRefusal` bound 1 (#1832): an `AppendEntries` whose `prevLogIndex` is outside
      * `0 .. Long.MAX_VALUE - entries.size - 1` — a probe point below the log origin, or one so high
      * that computing the batch's expected indices would overflow.
@@ -398,6 +404,7 @@ public enum class RefusalGate {
             TimeoutNowFutureTerm -> null
             TimeoutNowSenderNotEstablishedLeader -> null
             TimeoutNowSelfLearner -> null
+            TimeoutNowSelfTooOld -> null
             AppendEntriesPrevLogIndexOutOfRange -> null
             AppendEntriesNonContiguousBatch -> null
             AppendEntriesEntryTermOutOfRange -> null

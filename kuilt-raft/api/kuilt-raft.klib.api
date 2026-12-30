@@ -79,6 +79,7 @@ final enum class us.tractat.kuilt.raft/RefusalGate : kotlin/Enum<us.tractat.kuil
     enum entry TimeoutNowFutureTerm // us.tractat.kuilt.raft/RefusalGate.TimeoutNowFutureTerm|null[0]
     enum entry TimeoutNowSelfLeaderOrCandidate // us.tractat.kuilt.raft/RefusalGate.TimeoutNowSelfLeaderOrCandidate|null[0]
     enum entry TimeoutNowSelfLearner // us.tractat.kuilt.raft/RefusalGate.TimeoutNowSelfLearner|null[0]
+    enum entry TimeoutNowSelfTooOld // us.tractat.kuilt.raft/RefusalGate.TimeoutNowSelfTooOld|null[0]
     enum entry TimeoutNowSenderNotEstablishedLeader // us.tractat.kuilt.raft/RefusalGate.TimeoutNowSenderNotEstablishedLeader|null[0]
     enum entry TimeoutNowStaleTerm // us.tractat.kuilt.raft/RefusalGate.TimeoutNowStaleTerm|null[0]
 
@@ -111,6 +112,8 @@ abstract interface us.tractat.kuilt.raft/RaftNode { // us.tractat.kuilt.raft/Raf
         abstract fun <get-committed>(): kotlinx.coroutines.flow/Flow<us.tractat.kuilt.raft/Committed> // us.tractat.kuilt.raft/RaftNode.committed.<get-committed>|<get-committed>(){}[0]
     abstract val compactionFloor // us.tractat.kuilt.raft/RaftNode.compactionFloor|{}compactionFloor[0]
         abstract fun <get-compactionFloor>(): kotlinx.coroutines.flow/StateFlow<kotlin/Long> // us.tractat.kuilt.raft/RaftNode.compactionFloor.<get-compactionFloor>|<get-compactionFloor>(){}[0]
+    abstract val groupWaitsForUpdate // us.tractat.kuilt.raft/RaftNode.groupWaitsForUpdate|{}groupWaitsForUpdate[0]
+        abstract fun <get-groupWaitsForUpdate>(): kotlinx.coroutines.flow/StateFlow<kotlin/Boolean> // us.tractat.kuilt.raft/RaftNode.groupWaitsForUpdate.<get-groupWaitsForUpdate>|<get-groupWaitsForUpdate>(){}[0]
     abstract val leader // us.tractat.kuilt.raft/RaftNode.leader|{}leader[0]
         abstract fun <get-leader>(): kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.raft/NodeId?> // us.tractat.kuilt.raft/RaftNode.leader.<get-leader>|<get-leader>(){}[0]
     abstract val membership // us.tractat.kuilt.raft/RaftNode.membership|{}membership[0]

@@ -15,6 +15,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import kotlinx.serialization.encodeToByteArray
 import us.tractat.kuilt.raft.internal.ForwardOutcome
+import us.tractat.kuilt.raft.internal.LeadsAs
 import us.tractat.kuilt.raft.internal.RaftMessage
 import us.tractat.kuilt.raft.internal.raftCbor
 import kotlin.test.assertTrue
@@ -112,6 +113,15 @@ class RaftSimulation(
         return if (knows == null) null else stored.entries().firstOrNull { it.needs > known }?.index
     }
 
+    /** Nodes that were too old for their log, and were shown to somebody as the leader, see [checkInvariants]. */
+    private val servedTooOld = mutableSetOf<String>()
+
+    private fun noteWhoServesTooOld() {
+        if (knows == null) return
+        nodes.filter { (id, node) -> node.needsUpdate.value && (node.role.value is RaftRole.Leader || node.leader.value == id) }
+            .forEach { (id, node) -> servedTooOld += "$id as ${node.role.value}, leader=${node.leader.value}" }
+    }
+
     private fun Committed.index(): Long = when (this) {
         is Committed.Entry -> entry.index
         is Committed.Internal -> index
@@ -161,6 +171,7 @@ class RaftSimulation(
      * [churnDeadline], else advance virtual time by 1 ms so the engine actors run to a quiescent point.
      */
     private suspend fun tick() {
+        noteWhoServesTooOld()
         if (churnEvents > churnDeadline) {
             throw AssertionError(withContext(NonCancellable) {
                 dumpState("election thrash exceeded $MAX_ELECTION_THRASH cycles — cluster is not converging")
@@ -266,7 +277,7 @@ class RaftSimulation(
      * recognise [from] as the new leader. Defaults describe an empty heartbeat at the log origin.
      */
     @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
-    suspend fun deliverAppendEntries(
+    internal suspend fun deliverAppendEntries(
         to: NodeId,
         from: NodeId,
         term: Long,
@@ -275,9 +286,10 @@ class RaftSimulation(
         entries: List<LogEntry> = emptyList(),
         leaderCommit: Long = 0L,
         round: Long = 0L,
+        leadsAs: LeadsAs = LeadsAs.Leader,
     ) {
         val bytes = raftCbor.encodeToByteArray<RaftMessage>(
-            RaftMessage.AppendEntries(term, prevLogIndex, prevLogTerm, entries, leaderCommit, round)
+            RaftMessage.AppendEntries(term, prevLogIndex, prevLogTerm, entries, leaderCommit, round, leadsAs.ct)
         )
         network.deliver(from = from, to = to, bytes = bytes)
     }
@@ -315,7 +327,7 @@ class RaftSimulation(
      * wire routes for a config the recipient adopts without appending an entry (#2663).
      */
     @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
-    suspend fun deliverInstallSnapshot(
+    internal suspend fun deliverInstallSnapshot(
         to: NodeId,
         from: NodeId,
         term: Long,
@@ -326,6 +338,7 @@ class RaftSimulation(
         round: Long = 0L,
         config: ConfigPayload? = null,
         needs: Int = 0,
+        leadsAs: LeadsAs = LeadsAs.Leader,
     ) {
         val bytes = raftCbor.encodeToByteArray<RaftMessage>(
             RaftMessage.InstallSnapshot(
@@ -338,6 +351,7 @@ class RaftSimulation(
                 round = round,
                 config = config,
                 needs = needs,
+                ct = leadsAs.ct,
             )
         )
         network.deliver(from = from, to = to, bytes = bytes)
@@ -608,6 +622,10 @@ class RaftSimulation(
 
         // No app is given an entry or a snapshot that its kuilt is too old for, nor anything behind one, by any of the three ways (#4572)
         assertTrue(unreadable.isEmpty(), "given to an app that cannot read it: $unreadable")
+
+        // A node that is too old for its log serves nobody
+        noteWhoServesTooOld()
+        assertTrue(servedTooOld.isEmpty(), "too old for its log, and shown as the leader: $servedTooOld")
 
         // 2. State Machine Safety: no two nodes committed different commands at same index
         val minCommit = nodes.values.minOfOrNull { it.commitIndex.value } ?: 0L

@@ -7,6 +7,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.withTimeout
 import us.tractat.kuilt.core.PayloadTooLarge
+import us.tractat.kuilt.raft.internal.LeadsAs
 import us.tractat.kuilt.raft.internal.RaftMessage
 import us.tractat.kuilt.raft.internal.raftCbor
 import us.tractat.kuilt.test.assertAll
@@ -45,6 +46,7 @@ class ConfigEntryBudgetTest {
             entries = listOf(LogEntry(number, number, byteArrayOf(), config = payload)),
             leaderCommit = number,
             round = round,
+            ct = LeadsAs.CaretakerOfAGroupThatWaits.ct,
         )
         return raftCbor.encodeToByteArray(RaftMessage.serializer(), frame).size
     }

@@ -20,6 +20,8 @@ final class us.tractat.kuilt.cluster/AttachmentDirectory { // us.tractat.kuilt.c
 final class us.tractat.kuilt.cluster/ClusterClient { // us.tractat.kuilt.cluster/ClusterClient|null[0]
     final val committed // us.tractat.kuilt.cluster/ClusterClient.committed|{}committed[0]
         final fun <get-committed>(): kotlinx.coroutines.flow/Flow<us.tractat.kuilt.raft/Committed> // us.tractat.kuilt.cluster/ClusterClient.committed.<get-committed>|<get-committed>(){}[0]
+    final val groupWaitsForUpdate // us.tractat.kuilt.cluster/ClusterClient.groupWaitsForUpdate|{}groupWaitsForUpdate[0]
+        final fun <get-groupWaitsForUpdate>(): kotlinx.coroutines.flow/StateFlow<kotlin/Boolean> // us.tractat.kuilt.cluster/ClusterClient.groupWaitsForUpdate.<get-groupWaitsForUpdate>|<get-groupWaitsForUpdate>(){}[0]
     final val needsUpdate // us.tractat.kuilt.cluster/ClusterClient.needsUpdate|{}needsUpdate[0]
         final fun <get-needsUpdate>(): kotlinx.coroutines.flow/StateFlow<kotlin/Boolean> // us.tractat.kuilt.cluster/ClusterClient.needsUpdate.<get-needsUpdate>|<get-needsUpdate>(){}[0]
     final val role // us.tractat.kuilt.cluster/ClusterClient.role|{}role[0]

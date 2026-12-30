@@ -164,6 +164,25 @@ class SpeculativeSequencerPendingTest {
 
     // ── A failed propose removes its own entry (#2767, first way in) ──────────
 
+    /** Two is with the leader and commits behind an entry that this app cannot read, so its commit never arrives here (#4572). */
+    @Test
+    fun `nothing stays predicted once the app is too old for the log`() = runRigTest {
+        val rig = Rig(this)
+        rig.commit(1)
+        val two = assertNotNull(rig.propose(2))
+        val before = rig.seq.speculativeState.value
+
+        rig.node.setNeedsUpdate(true)
+        rig.succeed(two)
+
+        assertAll(
+            { assertEquals(listOf(1, 2), before, "rig: it was predicted") },
+            { assertNull(two.outcome(), "rig: the propose returned") },
+            { assertEquals(listOf(1), rig.seq.speculativeState.value) },
+            { assertEquals(0, rig.seq.pendingCount) },
+        )
+    }
+
     @Test
     fun failedProposeRemovesItsOwnEntryNotTheNewest() = runRigTest {
         val rig = Rig(this)

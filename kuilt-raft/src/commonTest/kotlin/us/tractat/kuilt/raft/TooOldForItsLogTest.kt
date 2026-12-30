@@ -386,32 +386,28 @@ class TooOldForItsLogTest {
     fun itSaysInEachAnswerThatItIsTooOld() = raftRunTest {
         val sim = alone()
         sim.network.recording = true
-        suspend fun answerTo(send: suspend () -> Unit): RaftMessage {
+        suspend fun answerTo(send: suspend () -> Unit): RaftMessage.AppendEntriesResponse {
             sim.network.sent.clear()
             send()
             sim.settle()
-            return sim.network.sent.map { it.message }.first { it is RaftMessage.AppendEntriesResponse || it is RaftMessage.InstallSnapshotResponse }
+            return sim.network.sent.map { it.message }.filterIsInstance<RaftMessage.AppendEntriesResponse>().first()
         }
-        fun RaftMessage.tooOld() = if (this is RaftMessage.AppendEntriesResponse) tooOld else (this as RaftMessage.InstallSnapshotResponse).tooOld
 
         val before = answerTo { sim.deliverAppendEntries(to = v3, from = v1, term = 5, entries = listOf(entry(1))) }
         val stored = answerTo { sim.deliverAppendEntries(v3, v1, 5, prevLogIndex = 1, prevLogTerm = 1, entries = listOf(entry(2, needs = 1)), leaderCommit = 2) }
         val heartbeat = answerTo { sim.deliverAppendEntries(to = v3, from = v1, term = 5, prevLogIndex = 2, prevLogTerm = 1) }
         val gap = answerTo { sim.deliverAppendEntries(to = v3, from = v1, term = 5, prevLogIndex = 9, prevLogTerm = 5) }
         val stale = answerTo { sim.deliverAppendEntries(to = v3, from = v1, term = 4) }
-        val staleChunk = answerTo { sim.deliverInstallSnapshot(to = v3, from = v1, term = 4, lastIncludedIndex = 3, lastIncludedTerm = 4) }
-        val firstChunk = answerTo { sim.deliverInstallSnapshot(v3, v1, 5, lastIncludedIndex = 3, lastIncludedTerm = 5, done = false, needs = 1) }
         val haveIt = answerTo { sim.deliverInstallSnapshot(to = v3, from = v1, term = 5, lastIncludedIndex = 2, lastIncludedTerm = 1, needs = 1) }
-        val installed = answerTo { sim.deliverInstallSnapshot(to = v3, from = v1, term = 5, lastIncludedIndex = 4, lastIncludedTerm = 5, needs = 1) }
+        sim.deliverInstallSnapshot(to = v3, from = v1, term = 5, lastIncludedIndex = 4, lastIncludedTerm = 5, needs = 1)
         val after = answerTo { sim.deliverAppendEntries(to = v3, from = v1, term = 5, prevLogIndex = 4, prevLogTerm = 5, entries = listOf(entry(5, term = 5))) }
 
-        assertFalse(before.tooOld())
+        assertFalse(before.tooOld)
         assertEquals(
             emptyList(),
             listOf(
-                "stored" to stored, "heartbeat" to heartbeat, "gap" to gap, "stale" to stale, "staleChunk" to staleChunk,
-                "firstChunk" to firstChunk, "haveIt" to haveIt, "installed" to installed, "after" to after,
-            ).filterNot { it.second.tooOld() }.map { it.first },
+                "stored" to stored, "heartbeat" to heartbeat, "gap" to gap, "stale" to stale, "haveIt" to haveIt, "after" to after,
+            ).filterNot { it.second.tooOld }.map { it.first },
             "the answers that do not say it",
         )
     }

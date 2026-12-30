@@ -1,4 +1,4 @@
-@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, kotlinx.serialization.ExperimentalSerializationApi::class)
 
 package us.tractat.kuilt.raft
 
@@ -9,8 +9,14 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.encodeToByteArray
 import us.tractat.kuilt.core.runCatchingCancellable
+import us.tractat.kuilt.raft.internal.RaftEngine
+import us.tractat.kuilt.raft.internal.RaftMessage
+import us.tractat.kuilt.raft.internal.raftCbor
 import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
@@ -78,5 +84,37 @@ class EngineTeardownTest {
             nodeJob.children.count { it.isActive } <= 1,
             "close() must cancel the leader's heartbeat/quorum-check timer loops",
         )
+    }
+
+    // ── What is still written after close() ───────────────────────────────────
+
+    /** The store is slow, and three messages have come before [RaftNode.close] is called. An app that closes the store after this has to know when. */
+    @Test
+    fun aRequestAfterCloseFailsOnceTheLastWriteIsDone() = raftRunTest {
+        var writes = 0
+        val store = InMemoryRaftStorage()
+        val slow = object : RaftStorage by store {
+            override suspend fun appendEntries(entries: List<LogEntry>) {
+                delay(20)
+                store.appendEntries(entries)
+                writes++
+            }
+        }
+        val (self, leader) = NodeId("self") to NodeId("leader")
+        val network = InMemoryRaftNetwork(null, deliveryScope = backgroundScope)
+        val node = RaftEngine(ClusterConfig(setOf(self, leader)), network.transport(self), slow, fastRaftConfig(), backgroundScope, onMetric = null)
+        delay(1)
+        for (i in 1L..3L) {
+            val message = RaftMessage.AppendEntries(1, i - 1, minOf(i - 1, 1), listOf(LogEntry(i, 1, byteArrayOf(1))), 0, 1)
+            network.deliver(leader, self, raftCbor.encodeToByteArray<RaftMessage>(message))
+        }
+        delay(1)
+
+        node.close()
+        val whenClosed = writes
+        assertFailsWith<NotLeaderException> { node.readIndex() }
+        val whenRefused = writes
+        delay(1_000)
+        assertEquals(listOf(0, 3, 3), listOf(whenClosed, whenRefused, writes))
     }
 }

@@ -5,6 +5,7 @@ package us.tractat.kuilt.game
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -21,6 +22,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.FlushOutcome
@@ -31,6 +33,7 @@ import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.TransportCapability
+import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.liveness.HeartbeatPartitionDetector
@@ -40,6 +43,7 @@ import us.tractat.kuilt.quilter.checkReplicationTimeUnderTestDispatcher
 import us.tractat.kuilt.raft.ClientIdentity
 import us.tractat.kuilt.raft.ClusterConfig
 import us.tractat.kuilt.raft.InMemoryRaftStorage
+import us.tractat.kuilt.raft.LogNeedsUpdateException
 import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.raft.RaftConfig
 import us.tractat.kuilt.raft.RaftNode
@@ -493,6 +497,11 @@ internal fun CoroutineScope.bootstrapRosterGiven(
  * @throws IllegalArgumentException if [peerCount] < 1, [maxSpectators] < 0, or [placement] does
  *   not seat [AuthoritySeating.SessionPeers].
  * @throws DuplicateHostException if another peer on the same session already declared host.
+ * @throws LogNeedsUpdateException if [storage] holds a game that this kuilt is too old to read, because a newer one wrote part of it. That can
+ *   happen to a host who comes back. Ask the user for an update, and keep [storage]: the updated app calls this again with it and the game
+ *   goes on, with nothing lost. The part may be one that the group never agreed on, so a later try can succeed without an update.
+ *   Nothing uses [storage] any more, and this peer is no longer declared as the host. Close [seam] yourself: it cannot be used for another try.
+ *   This device takes no part in the game until the update. Its vote is missing too, and nobody is seated or evicted meanwhile.
  * @throws us.tractat.kuilt.core.PayloadTooLarge if seating a voter needs a membership entry larger
  *   than [seam] can carry. Thrown only before this returns. A player or spectator who does not fit
  *   later is logged and tried again, and the game goes on without them.
@@ -551,7 +560,14 @@ public suspend fun CoroutineScope.gameHost(
             channels = mux::channel,
         ),
     )
-    node.awaitLeadership()
+    if (!node.leadsUnlessTooOld()) {
+        // The caller gets no session to close these with.
+        withContext(NonCancellable) { node.close() }
+        // It fails if the link has gone. The app has to learn all the same that it must update.
+        runCatchingCancellable { presence.declareVacate() }
+        node.awaitLastWrite()
+        throw LogNeedsUpdateException()
+    }
 
     // The one membership writer the admission, spectator and eviction loops share (#3135).
     val membership = HostMembership(node, self)
@@ -575,6 +591,9 @@ public suspend fun CoroutineScope.gameHost(
  *
  * **Coming back.** A peer that returns with its old [storage] waits for the group too. That log can name it as a
  * voter although it was evicted since, so its seat counts only once a leader has spoken to it in this run.
+ *
+ * **An app that is too old.** If a newer kuilt has written something in the log that this one cannot read, this returns all the same once the peer
+ * has its seat. Watch [us.tractat.kuilt.raft.RaftNode.needsUpdate] on [GameSession.node], and ask the user for an update.
  *
  * **Roster-full detection.** If the host has already filled all `peerCount` seats and published
  * an admission-closed signal, [gameJoin] throws [RosterFullException] instead of suspending
@@ -638,7 +657,8 @@ public suspend fun CoroutineScope.gameHost(
  * @throws RosterFullException if the host has already filled all seats and this peer is not in
  *   the final voter set.
  * @throws JoinTimeoutException if neither admission nor a roster-full signal arrives within
- *   [joinAdmissionTimeout].
+ *   [joinAdmissionTimeout]. After this one and [RosterFullException] this peer's node goes on until the scope is cancelled (#4942). So
+ *   call this in a scope of its own, and cancel that before another try with the same [storage].
  *
  * @sample us.tractat.kuilt.game.sampleGameHostJoin
  */
@@ -711,6 +731,9 @@ public suspend fun CoroutineScope.gameJoin(
  * **Coming back.** A spectator who returns with his old [storage] waits for the host like any other. If the
  * host is gone, that ends in [SpectateTimeoutException].
  *
+ * **An app that is too old.** If a newer kuilt has written something in the log that this one cannot read, this returns all the same. Watch
+ * [us.tractat.kuilt.raft.RaftNode.needsUpdate] on [GameSession.node], and ask the user for an update.
+ *
  * **No promotion.** A spectator's [GameSession.node] role stays [RaftRole.Learner]. Unlike [gameJoin]'s
  * learner, he is not promoted to voter on admission. To play, he closes this session and comes back
  * through [gameJoin], under the same peer id if he likes, and gets a seat if one is open. A player the
@@ -767,7 +790,8 @@ public suspend fun CoroutineScope.gameJoin(
  * @throws IllegalArgumentException if [placement] does not seat [AuthoritySeating.SessionPeers].
  * @throws SpectatorsClosedException if the host has spectators disabled or the cap is full.
  * @throws SpectateTimeoutException if neither admission nor a spectators-closed signal arrives
- *   within [spectateAdmissionTimeout].
+ *   within [spectateAdmissionTimeout]. After this one and [SpectatorsClosedException] this peer's node goes on until the scope is
+ *   cancelled (#4942). So call this in a scope of its own, and cancel that before another try with the same [storage].
  */
 public suspend fun CoroutineScope.gameSpectate(
     seam: Seam,
@@ -894,15 +918,42 @@ private suspend fun awaitSpectatorAdmissionOrThrow(
     if (!admitted) throw SpectatorsClosedException()
 }
 
+/**
+ * Whether somebody leads the group and has spoken to this node in this run. While the whole group waits for an update, the one who leads serves
+ * nobody and no node shows a [RaftNode.leader], but [RaftNode.groupWaitsForUpdate] comes from it (#4572).
+ */
+private fun RaftNode.aLeaderSpeaks(): Flow<Boolean> = combine(leader, groupWaitsForUpdate) { leader, waits -> leader != null || waits }
+
+/** [RaftNode.awaitLeadership], which would wait for good on a node that is too old for its log. Returns `false` on such a node. */
+private suspend fun RaftNode.leadsUnlessTooOld(): Boolean =
+    combine(role, needsUpdate) { role, tooOld -> if (tooOld) false else if (role is RaftRole.Leader) true else null }.filterNotNull().first()
+
+/** For a node that was closed: it still writes what was on its way to it, and fails a later request once that is done. */
+private suspend fun RaftNode.awaitLastWrite() {
+    runCatchingCancellable { readIndex() }
+}
+
+/** Runs [host] on a [seam] that the caller of the entry point never sees, and closes it if nobody can host there because this app is too old. */
+internal suspend fun closedIfTooOld(seam: Seam, host: suspend (Seam) -> GameSession): GameSession =
+    try {
+        host(seam)
+    } catch (e: LogNeedsUpdateException) {
+        withContext(NonCancellable) { seam.close() }
+        throw e
+    }
+
 /** What the host has said to a spectator so far. */
 private enum class SpectatorAnswer { None, Admitted, Closed }
 
 /**
  * Emits `true` once a leader has let the spectator [self] in, and `false` once the gallery is closed to him.
  *
- * **Let in** is a [RaftNode.commitIndex] above zero together with a [RaftNode.leader]. A leader speaks to a node only
+ * **Let in** is a [RaftNode.commitIndex] above zero, once [aLeaderSpeaks]. A leader speaks to a node only
  * once its own config has it, and the node cannot tell a config that names it from the one it was started with. The
  * leader is asked for because a restored snapshot sets the commit index with no host in sight (#4923).
+ *
+ * On a node that is too old for the first thing in its log the commit index stays at zero. [RaftNode.needsUpdate] counts as well then, so that
+ * he gets his session, and his app can ask for the update (#4572).
  *
  * **Closed** is a mark for everybody on the board, and it stands while the gallery is full. So a spectator who comes back
  * can still have his place under it. The mark counts once no leader has spoken to him as a learner for
@@ -916,8 +967,8 @@ private fun spectatorAnswers(
     self: NodeId,
     leaderSpeaksWithin: Duration,
 ): Flow<Boolean> =
-    combine(presence.spectatorsClosed, node.commitIndex, node.leader, node.membership) { closed, commitIndex, leader, config ->
-        val heard = commitIndex > 0L && leader != null
+    combine(presence.spectatorsClosed, node.commitIndex, node.needsUpdate, node.aLeaderSpeaks(), node.membership) { closed, commitIndex, tooOld, spoken, config ->
+        val heard = spoken && (commitIndex > 0L || tooOld)
         when {
             heard && (!closed || self in config.learners) -> SpectatorAnswer.Admitted
             closed -> SpectatorAnswer.Closed
@@ -982,7 +1033,7 @@ private suspend fun awaitAdmissionOrThrow(
  * and after an early one its latest config can be the one that seated him before (#4924).
  */
 private fun RaftNode.asAdmissionFlow(self: NodeId): Flow<Boolean> =
-    combine(membership, leader) { config, leader -> leader != null && self in config.voters }
+    combine(membership, aLeaderSpeaks()) { config, spoken -> spoken && self in config.voters }
         .firstMatchThenEmit(true) { seated -> seated }
 
 /**

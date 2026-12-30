@@ -85,7 +85,12 @@ internal class PeerTable(
         test.spectatingPeer(loom.weave(Rendezvous.Existing(InMemoryTag(id), selfId = PeerId(id))), seed = ++runs)
     }
 
-    fun host(peerCount: Int, spectators: Int = 0): suspend CoroutineScope.(Seam, Long, () -> Instant) -> GameSession =
+    fun host(
+        peerCount: Int,
+        spectators: Int = 0,
+        storage: RaftStorage = InMemoryRaftStorage(),
+        placement: ConsensusPlacement = ConsensusPlacement.SessionOwned,
+    ): suspend CoroutineScope.(Seam, Long, () -> Instant) -> GameSession =
         { seam, seed, wallClock ->
             gameHost(
                 seam,
@@ -93,6 +98,8 @@ internal class PeerTable(
                 returnAt = ReturnPolicy.Quorum,
                 allowSpectators = spectators > 0,
                 maxSpectators = spectators,
+                storage = storage,
+                placement = placement,
                 raftConfig = fastRaftConfig(seed),
                 livenessConfig = livenessConfig,
                 clock = wallClock,
@@ -101,9 +108,14 @@ internal class PeerTable(
             )
         }
 
-    fun join(): suspend CoroutineScope.(Seam, Long, () -> Instant) -> GameSession = { seam, seed, wallClock ->
+    fun join(
+        storage: RaftStorage = InMemoryRaftStorage(),
+        placement: ConsensusPlacement = ConsensusPlacement.SessionOwned,
+    ): suspend CoroutineScope.(Seam, Long, () -> Instant) -> GameSession = { seam, seed, wallClock ->
         gameJoin(
             seam,
+            storage = storage,
+            placement = placement,
             raftConfig = fastRaftConfig(seed),
             presenceClock = test.monotonic(),
             presenceRandom = Random(seed),
@@ -113,10 +125,12 @@ internal class PeerTable(
 
     fun watch(
         storage: RaftStorage = InMemoryRaftStorage(),
+        placement: ConsensusPlacement = ConsensusPlacement.SessionOwned,
     ): suspend CoroutineScope.(Seam, Long, () -> Instant) -> GameSession = { seam, seed, wallClock ->
         gameSpectate(
             seam,
             storage = storage,
+            placement = placement,
             raftConfig = fastRaftConfig(seed),
             presenceClock = test.monotonic(),
             presenceRandom = Random(seed),

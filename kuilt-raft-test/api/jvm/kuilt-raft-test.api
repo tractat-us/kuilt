@@ -13,6 +13,7 @@ public final class us/tractat/kuilt/raft/test/FakeRaftNode : us/tractat/kuilt/ra
 	public fun getCommitIndex ()Lkotlinx/coroutines/flow/StateFlow;
 	public fun getCommitted ()Lkotlinx/coroutines/flow/Flow;
 	public fun getCompactionFloor ()Lkotlinx/coroutines/flow/StateFlow;
+	public fun getGroupWaitsForUpdate ()Lkotlinx/coroutines/flow/StateFlow;
 	public fun getLeader ()Lkotlinx/coroutines/flow/StateFlow;
 	public fun getMembership ()Lkotlinx/coroutines/flow/StateFlow;
 	public fun getNeedsUpdate ()Lkotlinx/coroutines/flow/StateFlow;
@@ -32,6 +33,7 @@ public final class us/tractat/kuilt/raft/test/FakeRaftNode : us/tractat/kuilt/ra
 	public fun readIndex (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun setCommitIndex (J)V
 	public final fun setCompactionFloor (J)V
+	public final fun setGroupWaitsForUpdate (Z)V
 	public final fun setLeader-Ky_-ZTo (Ljava/lang/String;)V
 	public final fun setMembership (Lus/tractat/kuilt/raft/ClusterConfig;)V
 	public final fun setNeedsUpdate (Z)V

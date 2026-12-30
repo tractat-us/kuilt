@@ -29,6 +29,8 @@ public class LeadershipLostException(message: String = "leadership lost while pr
  *
  * A leader reports it when its kuilt is too old to read the command, which a newer kuilt wrote. The message
  * then says so, and helps nobody but a developer: the leader's device needs the update, or another leader.
+ * It is about this call, which wrote nothing. An earlier try with the same request id that was never answered can still commit.
+ *
  * A reused request id with changed command bytes is reported as [RequestIdConflictException] instead, on
  * the leader and the forwarder alike.
  */

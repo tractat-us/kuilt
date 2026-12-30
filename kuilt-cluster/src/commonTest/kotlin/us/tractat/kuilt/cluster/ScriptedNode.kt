@@ -25,6 +25,7 @@ internal class ScriptedNode(initial: ClusterConfig, role: RaftRole = RaftRole.Le
     override val membership: StateFlow<ClusterConfig> = _membership.asStateFlow()
     override val commitIndex: StateFlow<Long> = MutableStateFlow(0L)
     override val needsUpdate: StateFlow<Boolean> = MutableStateFlow(false)
+    override val groupWaitsForUpdate: StateFlow<Boolean> = MutableStateFlow(false)
     override val committed: Flow<Committed> = emptyFlow()
     override fun committedFrom(fromIndex: Long): Flow<Committed> = emptyFlow()
     override val snapshots: MutableStateFlow<Snapshot?> = MutableStateFlow(null)

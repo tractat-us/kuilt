@@ -1,7 +1,9 @@
 package us.tractat.kuilt.raft
 
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.runTest
+import us.tractat.kuilt.raft.internal.RaftEngine
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -64,5 +66,24 @@ class RaftSamplesRunTest {
         sampleNeedsUpdate(node) { asked = true }
         assertTrue(asked)
         assertEquals(0L, testScheduler.currentTime, "as soon as it has read its storage")
+    }
+
+    /** `a` is the only voter, and too old for its log. `b` is a learner that can read it. */
+    @Test
+    fun groupWaitsForUpdateHolds(): TestResult = raftRunTest {
+        val (a, b) = listOf(NodeId("a"), NodeId("b"))
+        val sim = RaftSimulation(listOf(a, b), this, backgroundScope, knows = { if (it == b) 1 else 0 }) { id, transport, storage, scope ->
+            RaftEngine(ClusterConfig(setOf(a), setOf(b)), transport, storage, fastRaftConfig(), scope, onMetric = null, knows = if (id == b) 1 else 0)
+        }
+        sim.crash(a)
+        sim.storages.getValue(a).saveTermAndVotedFor(1, a)
+        sim.storages.getValue(a).appendEntries(listOf(LogEntry(index = 1, term = 1, command = byteArrayOf(1), needs = 1)))
+        sim.restart(a)
+        val shown = listOf(a, b).associateWith { mutableListOf<String?>() }
+        shown.forEach { (id, said) -> backgroundScope.launch { sampleGroupWaitsForUpdate(sim.nodes.getValue(id)) { said += it } } }
+        sim.awaitNode(b) { it.groupWaitsForUpdate.value }
+        sim.settle()
+        assertEquals("Update this app to go on.", shown.getValue(a).last())
+        assertEquals("The game waits until the others have updated.", shown.getValue(b).last())
     }
 }

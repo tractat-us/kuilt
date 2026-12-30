@@ -7,6 +7,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import us.tractat.kuilt.raft.ClientSessionTable
@@ -48,6 +49,12 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.game.SpeculativeSequ
  * stay wrong: an entry nothing retires keeps being applied for as long as it is there. The two known
  * ways in are an action whose equality does not survive the codec (#3065) and a retry answered from
  * the leader's cache (#3064).
+ *
+ * ## A log that this app is too old to read
+ *
+ * While [us.tractat.kuilt.raft.RaftNode.needsUpdate] is `true` no commit arrives, so nothing would confirm or refute a pending action. The
+ * prediction ends then: the buffer is emptied, and [speculativeState] is the committed state as far as this app can read it.
+ * An action of its own that the others did commit is missing from it until the app is updated.
  *
  * ## A rejected action leaves the state unchanged
  *
@@ -179,7 +186,11 @@ public class SpeculativeSequencer<S, A>(
     public val pendingCount: Int get() = stateLock.withLock { pendingBuffer.size }
 
     init {
-        scope.launch { collectCommitted() }
+        scope.launch {
+            val untilTooOld = launch { sequencer.needsUpdate.filter { it }.collect { endPrediction() } }
+            collectCommitted()
+            untilTooOld.cancel()
+        }
     }
 
     /**
@@ -277,6 +288,12 @@ public class SpeculativeSequencer<S, A>(
                 is TurnEvent.Reset -> onReset(event.snapshot)
             }
         }
+    }
+
+    /** This app is too old for the log, so no commit would ever retire what is pending (#4572). */
+    private fun endPrediction(): Unit = stateLock.withLock {
+        pendingBuffer.clear()
+        _speculativeState.value = replayPendingOnSnapshot()
     }
 
     /**

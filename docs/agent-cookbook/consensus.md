@@ -338,6 +338,23 @@ Without it the app only goes quiet. `committed` stops before the first entry tha
 `propose` fails at once with `LogNeedsUpdateException`. Don't retry that one, and don't wipe the storage: the node keeps every entry,
 and the updated app gets them all.
 
+**The others can be stuck too.** If nobody who is there and has a vote can read the log, the group stands still until one of them updates or comes back. `leader` is
+`null` then and `propose` waits, which looks like a lost connection. `RaftNode.groupWaitsForUpdate` tells it apart, on every member that hears the group:
+
+<!-- verbatim from kuilt-raft/src/commonSamples/kotlin/us/tractat/kuilt/raft/RaftSamples.kt#sampleGroupWaitsForUpdate -->
+```kotlin
+combine(node.needsUpdate, node.groupWaitsForUpdate) { thisOne, group ->
+    when {
+        thisOne -> "Update this app to go on."
+        group -> "The game waits until the others have updated."
+        else -> null
+    }
+}.distinctUntilChanged().collect(show)
+```
+
+A host who comes back with a log that is too new for this app gets `LogNeedsUpdateException` from `gameHost`. Close the seam, and keep the storage: the game goes on from it after the update. Until then this device
+takes no part, and nobody is seated or evicted.
+
 It is about kuilt's own format. An action of your app that an older version of it cannot read is for your app to notice.
 
 <!-- verbatim from kuilt-raft/src/commonSamples/kotlin/us/tractat/kuilt/raft/RaftSamples.kt#sampleNeedsUpdate -->
@@ -347,4 +364,4 @@ node.needsUpdate.first { it }
 askForUpdate()
 ```
 
-In a test, `FakeRaftNode.setNeedsUpdate(true)` plays it.
+In a test, `FakeRaftNode.setNeedsUpdate(true)` and `setGroupWaitsForUpdate(true)` play them.
