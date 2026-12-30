@@ -9,7 +9,10 @@ import io.ktor.server.netty.Netty
 import io.ktor.server.netty.NettyApplicationEngine
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: a real Netty server and a real client, whose sockets need real threads
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.TestResult
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import us.tractat.kuilt.conformance.CapabilityGaps
 import us.tractat.kuilt.conformance.FlushFixture
@@ -18,6 +21,7 @@ import us.tractat.kuilt.conformance.ObligationDeclaration
 import us.tractat.kuilt.conformance.PacedRig
 import us.tractat.kuilt.conformance.SeamConformanceSuite
 import us.tractat.kuilt.core.Loom
+import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
@@ -27,8 +31,11 @@ import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.fabric.ConnectionSource
 import us.tractat.kuilt.core.fabric.MeshLimits
 import us.tractat.kuilt.core.fabric.peerMesh
+import us.tractat.kuilt.test.assertAll
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.time.Duration.Companion.seconds
 import io.ktor.client.plugins.websocket.WebSockets as ClientWebSockets
 
@@ -79,7 +86,9 @@ abstract class HubSpokeConformance(
     }
 
     /** A mesh's greeting has its time limit on the caller's clock, and the virtual one of `runTest` would run out at once. */
-    private class OnRealTime(private val loom: Loom) : Loom by loom {
+    private class OnRealTime(private val loom: Loom) : Loom {
+        override fun capability(): TransportCapability = loom.capability()
+
         override suspend fun weave(rendezvous: Rendezvous): Seam = withContext(Dispatchers.Default) { loom.weave(rendezvous) }
     }
 
@@ -89,6 +98,22 @@ abstract class HubSpokeConformance(
 
         override suspend fun weave(rendezvous: Rendezvous): Seam =
             peerMesh(rendezvous.selfId ?: HUB, listOf(source.accept()), Dispatchers.Default, limits = LIMITS)
+    }
+
+    /** The suite skips what a loom says it lacks. So a loom that says too little would pass, with fewer cases run. */
+    @Test
+    fun theLoomSaysAllThatItsSeamHas(): TestResult = runTest {
+        val (hub, loom) = newLoomPair()
+        val hosting = async { hub.host(Pattern("hub")) }
+        val seam = loom.join(joinTag())
+        val has = seam.capability.value
+        val says = loom.capability()
+        seam.close()
+        hosting.await().close()
+        assertAll(
+            { assertEquals(has.features, says.features) },
+            { assertEquals(has.confirmsFlush, says.confirmsFlush) },
+        )
     }
 
     override fun joinTag(): Tag = joinTag(HUB)
