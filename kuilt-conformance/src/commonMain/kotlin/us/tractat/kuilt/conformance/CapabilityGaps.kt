@@ -83,17 +83,14 @@ public object CapabilityGaps {
      * (see [SeamConformanceSuite.payloadBudgetGap]).
      *
      * Unlike every other constant here this one is **usually not a shortfall at all**: `null` is the
-     * honest answer from a fabric with no wire limit to name (in-memory, and every relay fabric whose
-     * `Connection` publishes nothing), and the contract says so. It is *declared* rather than assumed
-     * because of the one case the suite structurally cannot test — a fabric that **enforces** a
-     * ceiling while publishing `null`, which proving would take a payload the size of the hidden
-     * limit. `NwSeam` was the known instance (16 MiB via `encodeFrame`), and it is why a declaration
-     * rather than an assertion is the right mechanism here: the *declaration* is what surfaced it.
+     * honest answer from a fabric with no wire limit to name (in-memory, and a link whose `Connection`
+     * names none and which [us.tractat.kuilt.core.fabric.Paced] does not cut into pieces), and the
+     * contract says so. It is *declared* rather than assumed because of the one case the suite
+     * structurally cannot test — a fabric that **enforces** a ceiling while publishing `null`, which
+     * proving would take a payload the size of the hidden limit.
      *
      * A fabric in that position should point [SeamConformanceSuite.payloadBudgetGap] at **its own**
-     * blocking issue rather than at this constant, which says only "no ceiling to name". `NwSeam`
-     * did: it had a ceiling and refused above it, but could not yet promise it, because its receive
-     * path dropped bytes under a multi-chunk burst (#2134). The doc section below tracks the rest.
+     * blocking issue rather than at this constant, which says only "no ceiling to name".
      */
     public const val PAYLOAD_BUDGET: String =
         "https://github.com/tractat-us/kuilt/blob/main/docs/architecture.md#payloadbudget--fabrics-that-name-no-frame-ceiling"
