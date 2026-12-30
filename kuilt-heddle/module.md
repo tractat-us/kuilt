@@ -57,8 +57,8 @@ and a snapshot to survive a restart, and no `Seam` or Raft underneath.
 - `HeddleConfig` — the pick policy, `maxHoldingsPerPeer` (the per-peer cap the §8.2 worst case
   is built from), the demand-staleness window, and the injected replication/liveness/RNG knobs.
 - `ControlOutcome` / `ControlConflict` — what a governed control call did: `Applied`, `Conflict`
-  with a `DualInbound`, `WeightBudget` or `Refused` reason, or `Indeterminate` when the peer stopped
-  at an unreadable entry with the call in flight.
+  with a `DualInbound`, `WeightBudget` or `Refused` reason, or `Indeterminate` when the peer's
+  control log stopped with the call in flight.
 - `ReconcileOwnOutcome` — what `HeddleNode.reconcileOwn` did: `Repaired`, `NothingToRepair`,
   `NoRetiredEdge` / `NoLiveEdge` (not yet seen here, call again), or `TwoLiveEdges` / `CrossParent`
   / `Refused`, which write nothing and need an operator.
@@ -215,7 +215,7 @@ and nothing else does:
 `mint`/`prepare`/`activate`/`close`/`retire`, `quiesce`/`reconcile` and `enroll`/`depart`, each of
 which returns a
 `ControlOutcome` — `Applied` when it took effect, `Conflict` carrying the structured reason when it
-was refused, or `Indeterminate` when the peer stopped at an unreadable entry with the call still in
+was refused, or `Indeterminate` when the peer's control log stopped with the call still in
 flight, so the act may yet land and must not be retried blindly (`enrolledReplicas()` reads back the
 agreed list). Reclaiming a
 crashed peer's stranded share is a fenced control-plane act whose seam is **defined but not yet

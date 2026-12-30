@@ -106,6 +106,8 @@ does nothing:
 - `Departed`: this peer said `depart`, and has not enrolled again since.
 - `UnreadableControlEntry`: this peer met a log entry it cannot read. It
   names the entry's index and format version.
+- `NeedsUpdate`: this peer's Raft is too old for the log. Ask the user for an
+  update.
 
 Enroll on every boot, even when the peer was enrolled before. The gate opens
 on this run's own applied enroll and nothing else: an enroll an earlier run
@@ -167,6 +169,16 @@ no longer knows that truth, so it stops spending rather than guess. Its gate
 closes with `UnreadableControlEntry`, no later enroll reopens it, and a
 restart stops at the same entry. It takes a version that can read the entry,
 or a fresh log, to recover.
+
+Raft can be too old for the log as well, when a newer kuilt wrote an entry
+that only a newer Raft can read. The gate then closes with `NeedsUpdate`, and
+what you should do is ask for an update. This stop alone can end without one:
+if the entry was never agreed on, another leader replaces it. The peer has then
+missed nothing, and its gate goes back to what the log says.
+
+In both cases a call made after the stop is refused, and one that was in flight
+answers `Indeterminate`. No call is left waiting for an entry that this peer
+will not get.
 
 That stop reaches the whole group, because everyone reads the same log. One
 peer on a newer version can stop the older ones until they upgrade, so

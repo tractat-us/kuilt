@@ -68,6 +68,9 @@ import kotlin.time.Instant
  * deliberately no way to skip an entry, since skipping is what lets peers disagree about who holds
  * what. So upgrade a cluster together.
  *
+ * **[raft] itself can be too old for the log** ([RaftNode.needsUpdate]). It then gives this node nothing from that entry on, so writes are
+ * refused with [GateClosed.Reason.NeedsUpdate]: ask for an update. Only this stop can end without one, if another leader replaces the entry.
+ *
  * **A durable log from v0.7.3 does not carry over.** Its `Mint` and `Prepare` no longer decode, so a
  * peer stops at the first one. Start a fresh log. There is no migrator, and that is also an accepted
  * trade rather than a gap.
@@ -178,8 +181,8 @@ private const val GOVERNED_GENESIS_NONCE: String = "heddle-governed-genesis"
  *
  * The control verbs **suspend** until their act commits and return a [ControlOutcome] — [Applied]
  * [ControlOutcome.Applied] when admitted, or [Conflict][ControlOutcome.Conflict] carrying a structured
- * [ControlConflict] when the log serialized the act as a loser. A peer that halts at a log entry it
- * cannot read while a call is in flight answers [ControlOutcome.Indeterminate]: that act may still
+ * [ControlConflict] when the log serialized the act as a loser. A peer whose control log stops
+ * while a call is in flight answers [ControlOutcome.Indeterminate]: that act may still
  * commit, so do not treat it as a refusal. The data-plane verbs are the exact H4 calls and never
  * coordinate.
  *
@@ -241,11 +244,15 @@ public class GovernedHeddleNode internal constructor(
      * ("call it after quiescing local work, or the peer keeps a promise it has already broken").
      * Stated precisely here because the fence's quantifier rests on the departure promise, and an
      * overstated "it is transitively gated" would invite a reader to assume enforcement that this
-     * class does not perform. The same goes for [GateClosed.Reason.UnreadableControlEntry], the third
+     * class does not perform. The same goes for a [GateClosed.Reason.LogStopped], the third
      * way it closes: a reservation taken before the halt can still be completed after it.
      *
      * [GateClosed.Reason.UnreadableControlEntry] outranks everything above: once this peer has met a
      * log entry it cannot read, no [enroll] reopens the gate. See [heddleGoverned].
+     *
+     * [GateClosed.Reason.NeedsUpdate] comes next: while this peer's Raft is too old for its log, the gate is closed whatever has applied. If Raft
+     * can read its log again, the gate is again what this peer's own [enroll] and [depart] made it. That is safe because Raft skips nothing: this
+     * peer was only behind, and gets what it has not seen in log order.
      */
     public val isWritable: Boolean get() = control.writeGateClosedBecause == null
 
@@ -291,7 +298,7 @@ public class GovernedHeddleNode internal constructor(
      * **Waiting for enrollment is waiting.** A call that arrives before this run's own [enroll]`(self)`
      * has applied queues at [leaf], as one that finds the leaf short does, and tries again when the
      * enroll applies, within [timeout]. A gate closed for any other reason, a [depart] or a control
-     * entry this peer cannot read, answers [GateClosed] at once, and every waiter queued when it
+     * log that has stopped, answers [GateClosed] at once, and every waiter queued when it
      * closes is answered it too. The gate is read on every try, under the node's lock, but it is
      * written under the control plane's, so a [depart] can apply between that read and the earmark,
      * as it can for [reserve]: a waiter granted in that window holds a slot taken after the
@@ -361,7 +368,7 @@ public class GovernedHeddleNode internal constructor(
     private fun readGate(): GateReading = when (val reason = control.writeGateClosedBecause) {
         null -> GateReading.Open
         GateClosed.Reason.AwaitingEnrollment -> GateReading.NotYet
-        GateClosed.Reason.Departed, is GateClosed.Reason.UnreadableControlEntry -> GateReading.Shut(GateClosed(self, reason))
+        GateClosed.Reason.Departed, is GateClosed.Reason.LogStopped -> GateReading.Shut(GateClosed(self, reason))
     }
 
     /** Complete reservation [id], charging [actualCost] ([HeddleNode.complete]). */
@@ -534,8 +541,8 @@ public class GovernedHeddleNode internal constructor(
      * peer is *exactly* the peer that may hold an unreplicated reservation crossing [edge], so it is
      * the one promise the barrier cannot do without. A crashed peer therefore leaves relocation
      * refused until it returns and acks, or formally departs — this design trades the availability of
-     * a rare recovery operation for its correctness, and stands by that trade. A peer halted at a
-     * log entry it cannot read ([GateClosed.Reason.UnreadableControlEntry]) can do neither, because
+     * a rare recovery operation for its correctness, and stands by that trade. A peer whose
+     * control log has stopped ([GateClosed.Reason.LogStopped]) can do neither, because
      * its acks and its [depart] are refused, so it blocks the fence until a build that can read the
      * entry recovers it. Use this to *see* the blockage; there is deliberately no way to proceed
      * without them.
@@ -632,8 +639,8 @@ public class GovernedHeddleNode internal constructor(
      * lost to a restart is restored before the first mutator can run. Do it on **every** boot,
      * including a restart where the replica is already enrolled: the fold is then idempotent, but the
      * act still commits, still
-     * applies, and opens the gate unless a later departure has already closed it, or this peer has
-     * halted at a log entry it cannot read, in which case the call is refused without proposing
+     * applies, and opens the gate unless a later departure has already closed it, or this peer's
+     * control log has stopped, in which case the call is refused without proposing
      * (and it is also what re-attaches a lost peer's detector, #1652).
      *
      * The gate opens on this run's own applied enroll and nothing else: a third party enrolling this
@@ -693,6 +700,6 @@ internal sealed interface GateReading {
     /** This run's own enroll has not applied yet: wait, as a short leaf does, and retry when it does. */
     data object NotYet : GateReading
 
-    /** Closed by a departure or an unreadable entry: answer [answer], at once and to every waiter. */
+    /** Closed by a departure or a log that has stopped: answer [answer], at once and to every waiter. */
     class Shut(val answer: GateClosed) : GateReading
 }

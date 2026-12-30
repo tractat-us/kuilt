@@ -155,12 +155,12 @@ public final class us/tractat/kuilt/heddle/ControlOutcome$Conflict : us/tractat/
 }
 
 public final class us/tractat/kuilt/heddle/ControlOutcome$Indeterminate : us/tractat/kuilt/heddle/ControlOutcome {
-	public fun <init> (Lus/tractat/kuilt/heddle/GateClosed$Reason$UnreadableControlEntry;)V
-	public final fun component1 ()Lus/tractat/kuilt/heddle/GateClosed$Reason$UnreadableControlEntry;
-	public final fun copy (Lus/tractat/kuilt/heddle/GateClosed$Reason$UnreadableControlEntry;)Lus/tractat/kuilt/heddle/ControlOutcome$Indeterminate;
-	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/ControlOutcome$Indeterminate;Lus/tractat/kuilt/heddle/GateClosed$Reason$UnreadableControlEntry;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/ControlOutcome$Indeterminate;
+	public fun <init> (Lus/tractat/kuilt/heddle/GateClosed$Reason$LogStopped;)V
+	public final fun component1 ()Lus/tractat/kuilt/heddle/GateClosed$Reason$LogStopped;
+	public final fun copy (Lus/tractat/kuilt/heddle/GateClosed$Reason$LogStopped;)Lus/tractat/kuilt/heddle/ControlOutcome$Indeterminate;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/heddle/ControlOutcome$Indeterminate;Lus/tractat/kuilt/heddle/GateClosed$Reason$LogStopped;ILjava/lang/Object;)Lus/tractat/kuilt/heddle/ControlOutcome$Indeterminate;
 	public fun equals (Ljava/lang/Object;)Z
-	public final fun getHalt ()Lus/tractat/kuilt/heddle/GateClosed$Reason$UnreadableControlEntry;
+	public final fun getHalt ()Lus/tractat/kuilt/heddle/GateClosed$Reason$LogStopped;
 	public fun getIndex ()J
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
@@ -233,7 +233,17 @@ public final class us/tractat/kuilt/heddle/GateClosed$Reason$Departed : us/tract
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class us/tractat/kuilt/heddle/GateClosed$Reason$UnreadableControlEntry : us/tractat/kuilt/heddle/GateClosed$Reason {
+public abstract interface class us/tractat/kuilt/heddle/GateClosed$Reason$LogStopped : us/tractat/kuilt/heddle/GateClosed$Reason {
+}
+
+public final class us/tractat/kuilt/heddle/GateClosed$Reason$NeedsUpdate : us/tractat/kuilt/heddle/GateClosed$Reason$LogStopped {
+	public static final field INSTANCE Lus/tractat/kuilt/heddle/GateClosed$Reason$NeedsUpdate;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/heddle/GateClosed$Reason$UnreadableControlEntry : us/tractat/kuilt/heddle/GateClosed$Reason$LogStopped {
 	public fun <init> (JLjava/lang/Integer;)V
 	public final fun component1 ()J
 	public final fun component2 ()Ljava/lang/Integer;
