@@ -216,13 +216,13 @@ class LinkPaceTest {
     /** The app is slow and never catches up, so the room is never empty. */
     @Test
     fun aReportIsOwedAtOnceWhenTheLastIsAHundredMillisecondsOld() {
-        arrive(4)
-        val due = listOf(99, 1, 100).map { later ->
+        arrive(6)
+        val due = listOf(99, 1, 99, 1, 100).map { later ->
             now += later.milliseconds
             pace.pieceCounted(now)
             pace.reportDueIn(now).also { if (it == ZERO) report() }
         }
-        assertEquals(listOf<Duration?>(100.milliseconds, ZERO, ZERO), due)
+        assertEquals(listOf<Duration?>(100.milliseconds, ZERO, 100.milliseconds, ZERO, ZERO), due)
     }
 
     @Test

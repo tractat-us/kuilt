@@ -195,7 +195,8 @@ A whole window unreported is always such a reason, and so is a repeat that is du
 
 - **`piecesRepeatDrained slowNet`.** The app is slow and steady, so the room is never empty, and a window takes longer than a bound to count.
 - **What it does not show.** A unit is a whole piece, which the code reports at once. The timer matters for frames far smaller than a piece,
-  and `Batch` stands for those.
+  and `Batch` stands for those. A repeated report is never late here, though in the code it goes by a timer. And a report is handed over in no
+  time, so the model cannot show reports that crowd out this end's own data. `PacedConnectionTest` has that case.
 
 The largest run is `windowCredit slowDeaf`, 37,173,723 states, and `pieces slowDeaf` is next with 34,847,332.
 `holds` means none within the scope, not a proof.

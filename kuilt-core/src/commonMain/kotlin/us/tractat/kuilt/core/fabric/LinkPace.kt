@@ -76,8 +76,8 @@ internal sealed interface StallClock {
  *
  * **When this end reports.** A timer may end after the far end has lost its patience: on a phone whose app computes on every core, nothing goes
  * on after a wait (#4978). So [reportDueIn] asks for a report at once wherever an event shows the need: a quarter window is untold, the
- * room is empty, or a piece is counted 100 ms or more after the last report. Of a reader that goes on, the timer alone tells nothing that the
- * far end has to know.
+ * room is empty, or a piece is counted 100 ms or more after the last report. Of what is counted, the timer alone
+ * tells nothing that the far end has to know. [repeatReport] is asked for by its caller, and that one does go by a timer.
  *
  * **While the path is out** ([path]) that clock stands still, and it goes on from there when the path is back. If it
  * began again, a path that comes and goes would keep a dead link for ever. A clock of its own times each outage, in the

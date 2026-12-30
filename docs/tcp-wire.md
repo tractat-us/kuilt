@@ -295,7 +295,7 @@ on. A `Report` carries that count. A piece counts once its receiver has passed i
 stopped reading stops counting. Send a `Report` within 100 ms of taking a piece, and at once when a
 quarter of the window you gave has been taken and not yet reported. Better, send it at once whenever nothing more
 waits for your program, so that no late timer holds it back. A `Report` that is due goes before the
-next piece. Nothing answers a `Report`, and an idle link sends none. One that names a lower count than the
+next piece, but while a piece of yours waits, send it between two `Report`s. Nothing answers a `Report`, and an idle link sends none. One that names a lower count than the
 last is ignored.
 
 **The same count again** says that the program goes on, though it has not come to your next piece yet. A peer
