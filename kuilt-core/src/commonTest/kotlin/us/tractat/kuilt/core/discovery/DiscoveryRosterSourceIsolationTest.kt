@@ -74,11 +74,11 @@ class DiscoveryRosterSourceIsolationTest {
     @Test
     fun aThrowingDiscoveryFeedIsolatesThatSourceOnly() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
         val mdns = MutableSharedFlow<Signal<Tag>>(extraBufferCapacity = 16)
-        val multipeer = MutableSharedFlow<Signal<Tag>>(extraBufferCapacity = 16)
+        val radio = MutableSharedFlow<Signal<Tag>>(extraBufferCapacity = 16)
         val roster = discoveryRoster(
             listOf(
                 DrivableSource(DiscoveryKind.Mdns, discoveries = mdns.drivenFeed()),
-                DrivableSource(DiscoveryKind.Multipeer, discoveries = multipeer.drivenFeed()),
+                DrivableSource(RadioKind, discoveries = radio.drivenFeed()),
             ),
             backgroundScope,
         )
@@ -87,7 +87,7 @@ class DiscoveryRosterSourceIsolationTest {
         // Precondition: BOTH feeds are live and contributing before anything fails. Without it the
         // arms below would pass against a roster that had never observed the mDNS source at all.
         mdns.emit(Signal.Item(InMemoryTag("alice")))
-        multipeer.emit(Signal.Item(InMemoryTag("bob")))
+        radio.emit(Signal.Item(InMemoryTag("bob")))
         runCurrent()
         assertEquals(setOf("alice", "bob"), keysOf(roster.value), "precondition: both feeds observed")
 
@@ -95,7 +95,7 @@ class DiscoveryRosterSourceIsolationTest {
         runCurrent()
 
         // The sibling's LATER arrival — emitted strictly after the failure — must still land.
-        multipeer.emit(Signal.Item(InMemoryTag("carol")))
+        radio.emit(Signal.Item(InMemoryTag("carol")))
         runCurrent()
 
         assertAll(
@@ -114,18 +114,18 @@ class DiscoveryRosterSourceIsolationTest {
     fun aThrowingDepartureFeedIsolatesThatFeedOnly() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
         val mdnsDisc = MutableSharedFlow<Signal<Tag>>(extraBufferCapacity = 16)
         val mdnsDep = MutableSharedFlow<Signal<String>>(extraBufferCapacity = 16)
-        val multipeer = MutableSharedFlow<Signal<Tag>>(extraBufferCapacity = 16)
+        val radio = MutableSharedFlow<Signal<Tag>>(extraBufferCapacity = 16)
         val roster = discoveryRoster(
             listOf(
                 DrivableSource(DiscoveryKind.Mdns, mdnsDisc.drivenFeed(), mdnsDep.drivenFeed()),
-                DrivableSource(DiscoveryKind.Multipeer, discoveries = multipeer.drivenFeed()),
+                DrivableSource(RadioKind, discoveries = radio.drivenFeed()),
             ),
             backgroundScope,
         )
         runCurrent()
 
         mdnsDisc.emit(Signal.Item(InMemoryTag("alice")))
-        multipeer.emit(Signal.Item(InMemoryTag("bob")))
+        radio.emit(Signal.Item(InMemoryTag("bob")))
         runCurrent()
         assertEquals(setOf("alice", "bob"), keysOf(roster.value), "precondition: both feeds observed")
 
@@ -137,7 +137,7 @@ class DiscoveryRosterSourceIsolationTest {
         mdnsDep.emit(Signal.Fail(IllegalStateException("jmdns listener removal failed")))
         runCurrent()
 
-        multipeer.emit(Signal.Item(InMemoryTag("carol")))
+        radio.emit(Signal.Item(InMemoryTag("carol")))
         mdnsDisc.emit(Signal.Item(InMemoryTag("dave")))
         runCurrent()
 
@@ -163,12 +163,12 @@ class DiscoveryRosterSourceIsolationTest {
     @Test
     fun aSourceMintedCancellationIsAbsorbedLikeAnyOtherFailure() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
         val mdns = MutableSharedFlow<Signal<Tag>>(extraBufferCapacity = 16)
-        val multipeer = MutableSharedFlow<Signal<Tag>>(extraBufferCapacity = 16)
+        val radio = MutableSharedFlow<Signal<Tag>>(extraBufferCapacity = 16)
         val failures = mutableListOf<Pair<PeerDiscoverySource, Throwable>>()
         val roster = discoveryRoster(
             listOf(
                 DrivableSource(DiscoveryKind.Mdns, discoveries = mdns.drivenFeed()),
-                DrivableSource(DiscoveryKind.Multipeer, discoveries = multipeer.drivenFeed()),
+                DrivableSource(RadioKind, discoveries = radio.drivenFeed()),
             ),
             backgroundScope,
             onSourceFailure = { source, cause -> failures += source to cause },
@@ -182,7 +182,7 @@ class DiscoveryRosterSourceIsolationTest {
         mdns.emit(Signal.Fail(CancellationException("the source's own withTimeout expired")))
         runCurrent()
 
-        multipeer.emit(Signal.Item(InMemoryTag("bob")))
+        radio.emit(Signal.Item(InMemoryTag("bob")))
         runCurrent()
 
         assertAll(
@@ -244,18 +244,18 @@ class DiscoveryRosterSourceIsolationTest {
     @Test
     fun aFailedFeedIsReportedWithItsSourceAndThrowable() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
         val mdns = MutableSharedFlow<Signal<Tag>>(extraBufferCapacity = 16)
-        val multipeer = MutableSharedFlow<Signal<Tag>>(extraBufferCapacity = 16)
+        val radio = MutableSharedFlow<Signal<Tag>>(extraBufferCapacity = 16)
         val mdnsSource = DrivableSource(DiscoveryKind.Mdns, discoveries = mdns.drivenFeed())
-        val multipeerSource = DrivableSource(DiscoveryKind.Multipeer, discoveries = multipeer.drivenFeed())
+        val radioSource = DrivableSource(RadioKind, discoveries = radio.drivenFeed())
         val failures = mutableListOf<Pair<PeerDiscoverySource, Throwable>>()
         discoveryRoster(
-            listOf(mdnsSource, multipeerSource),
+            listOf(mdnsSource, radioSource),
             backgroundScope,
             onSourceFailure = { source, cause -> failures += source to cause },
         )
         runCurrent()
 
-        multipeer.emit(Signal.Item(InMemoryTag("bob")))
+        radio.emit(Signal.Item(InMemoryTag("bob")))
         runCurrent()
         assertTrue(failures.isEmpty(), "precondition: a healthy source reports nothing")
 
@@ -278,12 +278,12 @@ class DiscoveryRosterSourceIsolationTest {
     @Test
     fun aThrowingOnSourceFailureCannotKillTheFold() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
         val mdns = MutableSharedFlow<Signal<Tag>>(extraBufferCapacity = 16)
-        val multipeer = MutableSharedFlow<Signal<Tag>>(extraBufferCapacity = 16)
+        val radio = MutableSharedFlow<Signal<Tag>>(extraBufferCapacity = 16)
         var reported = 0
         val roster = discoveryRoster(
             listOf(
                 DrivableSource(DiscoveryKind.Mdns, discoveries = mdns.drivenFeed()),
-                DrivableSource(DiscoveryKind.Multipeer, discoveries = multipeer.drivenFeed()),
+                DrivableSource(RadioKind, discoveries = radio.drivenFeed()),
             ),
             backgroundScope,
             onSourceFailure = { _, _ ->
@@ -293,7 +293,7 @@ class DiscoveryRosterSourceIsolationTest {
         )
         runCurrent()
 
-        multipeer.emit(Signal.Item(InMemoryTag("bob")))
+        radio.emit(Signal.Item(InMemoryTag("bob")))
         runCurrent()
         assertEquals(setOf("bob"), keysOf(roster.value), "precondition: the fold is live")
 
@@ -301,7 +301,7 @@ class DiscoveryRosterSourceIsolationTest {
         runCurrent()
         assertEquals(1, reported, "precondition: the throwing hook actually ran")
 
-        multipeer.emit(Signal.Item(InMemoryTag("carol")))
+        radio.emit(Signal.Item(InMemoryTag("carol")))
         runCurrent()
 
         assertTrue("carol" in keysOf(roster.value), "the fold survived the hook's own throw")

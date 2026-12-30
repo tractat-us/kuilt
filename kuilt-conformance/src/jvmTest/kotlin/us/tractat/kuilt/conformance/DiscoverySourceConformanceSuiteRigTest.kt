@@ -151,7 +151,7 @@ class DiscoverySourceConformanceSuiteRigTest {
 
     /** Its leave signal only fires while `discoveries()` is being collected — the shape #1917 describes. */
     private class ParasiticSource : PeerDiscoverySource {
-        override val kind: DiscoveryKind = DiscoveryKind.Multipeer
+        override val kind: DiscoveryKind = ReferenceKind
         private val arrivals = MutableSharedFlow<Tag>(extraBufferCapacity = 8)
         private val leaves = MutableSharedFlow<String>(extraBufferCapacity = 8)
         private var browsing = false
