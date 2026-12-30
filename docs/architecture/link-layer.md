@@ -486,7 +486,6 @@ One minor release takes all of it, with #4277 and #3048.
   fields.
   The suite's `SeamCapabilities` and `capabilityGaps()` went. `Seam.peers` changes type. `Quilter`'s constructor takes the
   state's serializer.
-  `ActiveSeamSlot`, `DiscoveryKind.Multipeer` and `NwCrossProcessProbe` went, since nothing used them.
 - *Wire:* mesh, nw, WebRTC, Nearby, and WebSocket as ruled. `QuiltMessage`, by step 9b. Not TCP, and not Raft.
 
 The scan that `reach` replaced had ruled out a required member, because it would break every consumer's `Seam` for one
