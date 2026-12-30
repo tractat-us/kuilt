@@ -133,27 +133,6 @@ public final class us/tractat/kuilt/nw/NwConnectionOpened {
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class us/tractat/kuilt/nw/NwCrossProcessProbe {
-	public static final field INSTANCE Lus/tractat/kuilt/nw/NwCrossProcessProbe;
-	public final fun runHost (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JLkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;)Lus/tractat/kuilt/nw/NwCrossProcessProbe$Result;
-	public static synthetic fun runHost$default (Lus/tractat/kuilt/nw/NwCrossProcessProbe;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JLkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lus/tractat/kuilt/nw/NwCrossProcessProbe$Result;
-	public final fun runJoin (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JLkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;)Lus/tractat/kuilt/nw/NwCrossProcessProbe$Result;
-	public static synthetic fun runJoin$default (Lus/tractat/kuilt/nw/NwCrossProcessProbe;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JLkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lus/tractat/kuilt/nw/NwCrossProcessProbe$Result;
-}
-
-public final class us/tractat/kuilt/nw/NwCrossProcessProbe$Result {
-	public fun <init> (ZLjava/lang/String;)V
-	public final fun component1 ()Z
-	public final fun component2 ()Ljava/lang/String;
-	public final fun copy (ZLjava/lang/String;)Lus/tractat/kuilt/nw/NwCrossProcessProbe$Result;
-	public static synthetic fun copy$default (Lus/tractat/kuilt/nw/NwCrossProcessProbe$Result;ZLjava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/nw/NwCrossProcessProbe$Result;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getMessage ()Ljava/lang/String;
-	public final fun getPassed ()Z
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
 public final class us/tractat/kuilt/nw/NwDiscoveryKind : us/tractat/kuilt/core/discovery/DiscoveryKind {
 	public static final field INSTANCE Lus/tractat/kuilt/nw/NwDiscoveryKind;
 	public fun getId ()Ljava/lang/String;
