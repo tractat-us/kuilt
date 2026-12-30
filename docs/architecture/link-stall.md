@@ -778,7 +778,7 @@ no feature. Step 4 is built, with 27. `aMemberThatReadsSlowlyIsKept` is one test
 Step 4 follows step 3. Step 5 depends on neither. Each PR that changes what a peer sends takes one step of
 `ProtocolVersion`, so step 2b is 23, and steps 3, 4 and 5 each take the next one when they land. The flag
 keeps a TCP link open to an older end. Whether a session then runs over it is still `ProtocolVersion`'s
-to say. WebRTC and Nearby are not in this list: `link-layer.md` has their steps.
+to say. WebRTC and Nearby are not in this list. Both are built: see `link-layer.md`.
 
 ### What it does for the open issues
 
