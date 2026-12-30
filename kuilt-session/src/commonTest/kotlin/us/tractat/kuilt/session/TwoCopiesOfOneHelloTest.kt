@@ -27,6 +27,7 @@ import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.AdmitMessage
+import us.tractat.kuilt.session.admit.AnsweredHello
 import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.session.admit.ProtocolVersion
 import us.tractat.kuilt.test.FakeSeam
@@ -77,6 +78,27 @@ class TwoCopiesOfOneHelloTest {
             return saidByJoiner().drop(before)
         }
 
+        /** A challenge for the joiner's Hello, signed by [signer] under the host's peer id. */
+        suspend fun challenge(signer: DeviceKey, hostNonce: ByteArray): Challenge {
+            val said = AdmitMessage.decode(hello) as AdmitMessage.Hello
+            return Challenge.signV3(
+                signer, null, KEY_SEAT_ROOM.value, null, ProtocolVersion.SUPPORTED, ProtocolVersion.SUPPORTED, hostId.value, bob.value,
+                assertNotNull(said.joinerNonce), hostNonce,
+            )
+        }
+
+        suspend fun challenge(signer: DeviceKey, n: Int): Challenge = challenge(signer, ByteArray(Challenge.NONCE_SIZE) { n.toByte() })
+
+        /** The direct Welcome that [signer] signs over [challenge], from a host that calls itself [hostName]. */
+        suspend fun welcome(signer: DeviceKey, challenge: Challenge, hostName: String): ByteArray = AdmitMessage.encode(
+            AdmitMessage.Welcome(
+                assignedPeerId = bob.value, displayName = "Bob", sessionId = "session-bob", key = fakeKeyStore(1).deviceKey().id,
+                roomId = challenge.roomId, answers = challenge.joinerNonce,
+            ).signedBy(signer, challenge.roomId, challenge.hostNonce, hostDisplayName = hostName),
+        )
+
+        fun joinerEvents(): List<String> = atJoiner.since(0).map { it.describe() }
+
         fun joinerHolds(): List<PeerId> = joiner.roster.value.map { it.id }
 
         fun hostHolds(): List<PeerId> = host.roster.value.map { it.id }
@@ -85,11 +107,13 @@ class TwoCopiesOfOneHelloTest {
         fun assertIn(order: String) = assertAll(
             { assertEquals(listOf(hostId), joinerHolds(), "$order: the joiner is in") },
             { assertEquals(listOf(bob), hostHolds(), "$order: the host has it") },
-            { assertEquals(listOf("Joined(host)"), atJoiner.since(0).map { it.describe() }, "$order: the joiner's events") },
+            { assertEquals(listOf("Joined(host)"), joinerEvents(), "$order: the joiner's events") },
             { assertEquals(listOf("Joined(bob)"), atHost.since(0).map { it.describe() }, "$order: the host's events") },
             { assertEquals(emptyList(), saidByHost().map(AdmitMessage::decode).filterIsInstance<AdmitMessage.Reject>(), "$order: nothing is refused") },
         )
     }
+
+    private fun Challenge.framed(): ByteArray = AdmitMessage.encode(AdmitMessage.Challenge(wire))
 
     private suspend fun TestScope.carried(): Carried {
         val hostSeam = FakeSeam(hostId, initialPeers = setOf(hostId, bob))
@@ -164,6 +188,79 @@ class TwoCopiesOfOneHelloTest {
         c.assertIn("over the second Welcome")
         c.toJoiner(first)
         c.assertIn("after the first came too")
+    }
+
+    /**
+     * Two challenges answered, and one Welcome taken: the other challenge admits nobody any more, though its own
+     * host signs a Welcome over it, and no further challenge for that Hello is answered.
+     */
+    @Test
+    fun oneHelloAdmitsOnceHoweverManyChallengesItDrew() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val c = carried()
+        val key = fakeDeviceKey(HOST_DEVICE)
+        val (one, two, three) = listOf(1, 2, 3).map { c.challenge(key, it) }
+        assertEquals(2, listOf(one, two).flatMap { c.toJoiner(it.framed()) }.size, "rig: the joiner answers two")
+        c.toJoiner(c.welcome(key, one, hostName = "first"))
+        val answersToLater = c.toJoiner(three.framed()) + c.toJoiner(two.framed()) + c.toJoiner(one.framed())
+        for (late in listOf(two, three, one)) c.toJoiner(c.welcome(key, late, hostName = "later"))
+        assertAll(
+            { assertEquals(listOf("first"), c.joiner.roster.value.map { it.identity.displayName }, "the first Welcome admits, and no other counts") },
+            { assertEquals(emptyList(), answersToLater, "no challenge for that Hello is answered any more") },
+            { assertEquals(listOf("Joined(host)"), c.joinerEvents(), "it joined once") },
+        )
+    }
+
+    /**
+     * Somebody who can write the host's peer id has seen the Hello, and signs challenges for it with keys of his
+     * own. One repeats the real host's nonce. Up to the limit they cost the host nothing: its Welcome names its own.
+     */
+    @Test
+    fun challengesSomebodyElseSignedDoNotHideTheHosts() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val c = carried()
+        val real = c.toHost(c.hello).single()
+        val proof = c.toJoiner(real).single()
+        val hostsNonce = assertNotNull(Challenge.decode((AdmitMessage.decode(real) as AdmitMessage.Challenge).statement)).hostNonce
+        c.toJoiner(c.challenge(fakeDeviceKey(66), hostsNonce).framed())
+        for (n in 1..AnsweredHello.MAX_CHALLENGES - 2) c.toJoiner(c.challenge(fakeDeviceKey(66 + n), n).framed())
+        c.toJoiner(c.toHost(proof).single())
+        c.assertIn("among the forged")
+    }
+
+    /**
+     * One more than the limit pushes the host's challenge out, and its Welcome is refused. That is no more than an
+     * unsigned `Reject` does. The challenge for the next copy of the Hello is the newest, so it still counts.
+     */
+    @Test
+    fun atTheLimitTheNewestChallengesAreKept() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val c = carried()
+        val welcome = c.toHost(c.toJoiner(c.toHost(c.hello).single()).single()).single()
+        for (n in 1..AnsweredHello.MAX_CHALLENGES) c.toJoiner(c.challenge(fakeDeviceKey(66), n).framed())
+        c.toJoiner(welcome)
+        assertEquals(emptyList(), c.joinerHolds(), "the host's challenge has been pushed out")
+        c.toJoiner(c.toHost(c.toJoiner(c.toHost(c.hello).single()).single()).single())
+        c.assertIn("over the challenge for the next copy")
+    }
+
+    /**
+     * The host has seated the joiner, which leaves before it hears so. It says one Goodbye for the two challenges of
+     * the host, and one to whoever else signed one, even the last. The host takes its own.
+     */
+    @Test
+    fun aJoinerThatLeavesBeforeItsWelcomeIsLetGoByTheHost() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val c = carried()
+        val proof = c.toJoiner(c.toHost(c.hello).single()).single()
+        c.toHost(proof)
+        c.toJoiner(c.toHost(c.hello).single())
+        c.toJoiner(c.challenge(fakeDeviceKey(66), 1).framed())
+        assertEquals(listOf(bob), c.hostHolds(), "rig: the host has seated it")
+        c.joiner.leave()
+        val goodbyes = c.saidByJoiner().filter { AdmitMessage.decode(it) is AdmitMessage.Goodbye }
+        goodbyes.forEach { c.toHost(it) }
+        assertAll(
+            { assertEquals(2, goodbyes.size, "one for each host key it answered") },
+            { assertEquals(emptyList(), c.hostHolds(), "the host lets it go") },
+            { assertEquals(0, c.host.retainedChallenges, "and ends the exchange that was open") },
+        )
     }
 
     /**
