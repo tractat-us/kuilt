@@ -85,7 +85,8 @@ public class NwUnreachableException(message: String) : Exception(message)
  * [NwSeam.settledEndpoints] to know which endpoints are already reached (a connected peer's endpoint,
  * or a self-resolved endpoint) and dials only the complement; the moment an endpoint settles the loop
  * parks, and the moment its peer drops (the seam re-forms to [us.tractat.kuilt.core.SeamState.Weaving],
- * #1513) it redials. A fresh `endpointFound` sighting resets that endpoint's backoff. The whole
+ * #1513) it redials. A fresh `endpointFound` sighting resets that endpoint's backoff. So does this device's own path when it comes
+ * back or gains an interface ([NwApi.pathState]), and the next dial is then made at once. The whole
  * mechanism lives on the seam scope, so [Seam.close] cancels it.
  *
  * ## Deferring the dial until identity resolves (#1709)
@@ -1181,6 +1182,9 @@ private class ListenSupervisor(
  * **One dial for each endpoint at a time.** [NwApi.connect] returns once the dial has opened or failed, and one that does neither is
  * given up after [NwLoom.DIAL_BOUND].
  *
+ * **A path that comes back ends the backoff.** So does one that gains an interface, since a phone with a mobile network always has a path.
+ * What was tried before says nothing about the new path.
+ *
  * ## Why key on [NwSeam.settledEndpoints], not on this loom's own connections
  * The full-mesh double-dial means the dedup loser's `connectionClosed` fires for an endpoint whose peer is
  * still reached via the *surviving* (inbound) link. Keyed on our own outbound connection liveness, that
@@ -1253,10 +1257,13 @@ private class RedialCoordinator(
     }
 
     /** What one [redialLoop] iteration decided under [lock], acted on (and logged) outside it. */
-    private class RedialStep(val delayMs: Long, val attempts: Long, val reachedCeiling: Boolean)
+    private class RedialStep(val delayMs: Long, val attempts: Long, val reachedCeiling: Boolean, val pathReturns: Int)
 
     /** endpoint id → its redial state. Guarded by [lock]. Append-only: an entry is never removed. */
     private val redialers = mutableMapOf<String, Redialer>()
+
+    /** How often the path has come back, or gained an interface. */
+    private val pathReturns = MutableStateFlow(0)
 
     private val _armedEndpoints = MutableStateFlow(0)
 
@@ -1339,6 +1346,18 @@ private class RedialCoordinator(
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             api.endpointLost.collect { onEndpointLost(it) }
         }
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            var before = api.pathState.value
+            api.pathState.collect { path ->
+                if (path.leadsFurtherThan(before)) onPathReturned()
+                before = path
+            }
+        }
+    }
+
+    private fun onPathReturned() {
+        lock.withLock { redialers.values.forEach { it.backoffMs = NwLoom.INITIAL_REDIAL_BACKOFF.inWholeMilliseconds } }
+        pathReturns.update { it + 1 }
     }
 
     private fun onEndpointFound(endpoint: NwEndpoint) {
@@ -1602,6 +1621,8 @@ private class RedialCoordinator(
                     delayMs = w + jitterRandom.nextLong(0, (w / 4).coerceAtLeast(1)),
                     attempts = r.attempts,
                     reachedCeiling = reachedCeiling,
+                    // With the backoff, so that a path that comes back from here on ends the wait below.
+                    pathReturns = pathReturns.value,
                 )
             }
             // The campaign's ONE health line (#2420). Until now a peer dialled forever at the ceiling was
@@ -1620,13 +1641,20 @@ private class RedialCoordinator(
                 }
             }
             // Wait the backoff, but wake the instant the endpoint settles so we stop dialing promptly, and the instant the
-            // mesh asks for another dial at once ([AddedLink.Stale]).
+            // mesh asks for another dial at once ([AddedLink.Stale]), or the path comes back.
             withTimeoutOrNull(step.delayMs.milliseconds) {
-                seam.dials.first { endpointId in it.settled || endpointId in it.stale }
+                combine(seam.dials, pathReturns) { dials, returns ->
+                    endpointId in dials.settled || endpointId in dials.stale || returns != step.pathReturns
+                }.first { it }
             }
         }
     }
 }
+
+/** Whether a peer that could not be reached over [before] may be in reach now. */
+private fun NwPathState?.leadsFurtherThan(before: NwPathState?): Boolean =
+    this?.status == NwPathStatus.Satisfied &&
+        (before?.status != NwPathStatus.Satisfied || !before.interfaces.containsAll(interfaces))
 
 /** What every seam and loom of this fabric says, whatever its binding. */
 internal fun nwCapability(
