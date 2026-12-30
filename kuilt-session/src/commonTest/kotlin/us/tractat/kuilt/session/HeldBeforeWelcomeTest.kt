@@ -15,6 +15,7 @@ import us.tractat.kuilt.identity.HostMemberNotice.News
 import us.tractat.kuilt.identity.test.fakeDeviceKey
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.session.admit.AdmitMessage
+import us.tractat.kuilt.session.admit.AnsweredHello
 import us.tractat.kuilt.session.admit.HostStatementJudge
 import us.tractat.kuilt.test.FakeSeam
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
@@ -41,12 +42,12 @@ class HeldBeforeWelcomeTest {
         fun hellos(): List<AdmitMessage.Hello> =
             (seam.broadcasts + seam.directed.map { it.second }).mapNotNull { AdmitMessage.decode(it) as? AdmitMessage.Hello }
 
-        suspend fun hears(message: AdmitMessage) {
-            seam.deliver(hostId, AdmitMessage.encode(message))
+        suspend fun hears(message: AdmitMessage, from: PeerId = hostId) {
+            seam.deliver(from, AdmitMessage.encode(message))
             test.testScheduler.runCurrent()
         }
 
-        suspend fun challenged() = hears(handChallenge(hellos().last(), bob, hostId, hostKey, room))
+        suspend fun challenged(signer: DeviceKey = hostKey, from: PeerId = hostId) = hears(handChallenge(hellos().last(), bob, from, signer, room), from)
 
         /** One more than a joiner holds, each about somebody else and signed by [signer]. */
         suspend fun flooded(signer: DeviceKey) {
@@ -88,6 +89,55 @@ class HeldBeforeWelcomeTest {
             { assertEquals(1, joining.hellos().size, "it says one Hello") },
             { assertEquals(listOf(hostId), joining.joiner.roster.value.map { it.id }, "and the host's Welcome admits it") },
         )
+    }
+
+    /**
+     * Whoever can write the host's peer id can sign any number of challenges, each with a key of its own, and the joiner
+     * answers them all. It listens only to the signers of those it keeps, so what one says after newer challenges pushed
+     * it out is refused, as if the joiner had never answered it.
+     */
+    @Test
+    fun aSignerWhoseChallengeWasPushedOutIsAStrangerAgain() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val joining = joining()
+        val pushedOut = fakeDeviceKey(66)
+        joining.challenged(pushedOut)
+        for (n in 1 until AnsweredHello.MAX_CHALLENGES) joining.challenged(fakeDeviceKey(66 + n))
+        joining.challenged()
+        joining.flooded(pushedOut)
+        assertEquals(1, joining.hellos().size, "its flood is refused, not held")
+        joining.welcomed()
+        assertEquals(listOf(hostId), joining.joiner.roster.value.map { it.id }, "and the host's Welcome admits the joiner")
+
+        val kept = joining()
+        kept.challenged(pushedOut)
+        kept.flooded(pushedOut)
+        assertEquals(2, kept.hellos().size, "control: while its challenge is kept, its flood is held, and runs over")
+    }
+
+    /** Each peer has its own share of the challenges kept. So the many that one signs cost the host nothing. */
+    @Test
+    fun theHostIsHeardHoweverManyChallengesAnotherPeerSigns() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val joining = joining()
+        joining.challenged()
+        for (n in 0..AnsweredHello.MAX_CHALLENGES) joining.challenged(fakeDeviceKey(66 + n), from = PeerId("mallory"))
+        joining.flooded(hostKey)
+        assertEquals(2, joining.hellos().size, "what the host says is held, and runs over")
+    }
+
+    /** The host and another peer challenge the first Hello, and only the host the second. */
+    @Test
+    fun whoChallengedAnEarlierHelloIsAStrangerUnderTheNext() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val joining = joining()
+        val earlier = fakeDeviceKey(66)
+        joining.challenged()
+        joining.challenged(earlier, from = PeerId("mallory"))
+        joining.flooded(earlier)
+        assertEquals(2, joining.hellos().size, "rig: under the first Hello it was heard, and the joiner says a second")
+        joining.challenged()
+        joining.flooded(earlier)
+        assertEquals(2, joining.hellos().size, "under the second its flood is refused, not held")
+        joining.welcomed()
+        assertEquals(listOf(hostId), joining.joiner.roster.value.map { it.id }, "and the host's Welcome admits the joiner")
     }
 
     /**

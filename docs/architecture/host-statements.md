@@ -118,7 +118,7 @@ the last notice it took, and the last one its `Welcome` listed.
    list, as `Unobserved`, and sets *high* and *expected* again. A new run drops everyone from the old one.
 6. **Between a `Hello` and the `Welcome` that answers it, statements are held**, in order, and judged after.
    So nothing is judged under a key no `Welcome` has proved. Only statements signed for
-   a host whose challenge the member answered are held, so a stranger's take no place.
+   a host whose challenge the member answered, and still keeps, are held. So a stranger's take no place.
 
 **The host judges a `Goodbye`** by the key it seated. It takes one that names the exchange that last gave
 that seat, or the one now open with that member, and whose run and admission, if given, are the seat's.

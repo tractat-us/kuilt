@@ -120,7 +120,7 @@ goes by the delivery, which it can see.
 
 ### A Hello that comes again while the policy decides
 
-**The app's `AdmissionPolicy` is asked once about a `Hello`, however many copies of it come (#4917).** A joiner says the same `Hello` to a
+**While the app's `AdmissionPolicy` decides on a `Hello`, a copy of it does not ask the policy again (#4917).** A joiner says the same `Hello` to a
 host that leaves its peer list and comes back, and a hub can deliver one twice. Once the host has the proof, it drops a copy: the same key
 and joiner nonce, on a link attested as the same principal. A fresh challenge would throw away an answer that may have cost
 the app a one-use code, or a person's "yes".
@@ -160,7 +160,8 @@ Enforcer: tests, `SlowLinkAdmissionTest`.
 
 A joiner broadcasts its `Hello`, and sends the same one to each peer that its seam lists later (#4536). A host can get both. A hub that
 hosts a room as a chosen id does: it tells the joiner its new id in answer to the first copy, and the joiner sees somebody it has not greeted.
-The host challenges each copy, holds only the challenge it opened last, and signs them side by side. So the two can
+The host challenges a copy too, unless it is deciding on the proof for the first (*A Hello that comes again while the policy decides*).
+It holds only the challenge it opened last, and signs them side by side. So the two can
 arrive in either order, and either can be the one that the `Welcome` closes (#4917).
 
 **The joiner keeps the challenges it answered for its latest `Hello`, and the `Welcome` names the one it closes.** The host needs no
@@ -169,7 +170,8 @@ change for that, so it works with an older host too.
 - **One `Hello` admits once.** After the first `Welcome`, another for the same `Hello` is refused unread, and no further challenge for it
   is answered. The host may have given the seat back over the second proof meanwhile. That is the same admission, and nobody is told anything.
 - **It keeps the newest 8 for each sender.** Whoever can write the host's peer id can sign challenges for a `Hello` that he has seen, and 8 of them push
-  out the host's. Before #4917 one was enough. He gains nothing by it: one unsigned `Reject` ends the join too.
+  out the host's. Before #4917 one was enough. He gains nothing by it: one unsigned `Reject` ends the join too. Before the first `Welcome` the joiner
+  holds what the signers of the challenges it keeps say of the others, and nothing more of a signer whose challenge has been pushed out.
 - **After the first `Welcome` the host is pinned**, so a challenge with another key or room is neither kept nor answered (#4427).
 
 Enforcer: tests, `TwoCopiesOfOneHelloTest`.

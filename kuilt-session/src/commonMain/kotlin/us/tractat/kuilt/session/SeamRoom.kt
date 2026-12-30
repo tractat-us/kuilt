@@ -4249,7 +4249,7 @@ internal class SeamRoom(
      * comes back is told again: what it had of this joiner went with its link.
      *
      * A host can get both the broadcast and this, as one does that takes another id on the channel in answer to the first
-     * (a hub that hosts as a chosen id). It challenges each copy, and the joiner takes the `Welcome` over either
+     * (a hub that hosts as a chosen id). It may challenge each copy, and the joiner takes the `Welcome` over either
      * ([AnsweredHello], #4917).
      */
     private suspend fun sayHelloToNewcomers(hello: ByteArray, listed: Set<PeerId>) = coroutineScope {
@@ -4997,7 +4997,7 @@ internal class SeamRoom(
                 held != null && held.isClosed -> "a Welcome from it already admitted that Hello"
                 else -> {
                     (held ?: AnsweredHello(answer.challenge.joinerNonce).also { answeredHellos[sender] = it }).answered(answer.challenge)
-                    judge.answered(answer.challenge.roomId, answer.challenge.hostKey)
+                    judge.answered(answeredHellos.values.filter { it.answers(answer.challenge.joinerNonce) }.flatMapTo(HashSet()) { it.signers })
                     null
                 }
             }
