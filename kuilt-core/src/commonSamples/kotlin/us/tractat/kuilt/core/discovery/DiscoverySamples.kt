@@ -16,6 +16,11 @@ import us.tractat.kuilt.core.Tag
  * the build instead of silently producing stale documentation.
  */
 
+/** An app's own kind, for a transport that kuilt does not have. */
+private object BleKind : DiscoveryKind {
+    override val id: String = "ble"
+}
+
 /** Merge two discovery feeds into one live roster; a departure drops a peer. */
 @Suppress("unused")
 internal fun sampleDiscoveryRoster() = runTest {
@@ -27,14 +32,14 @@ internal fun sampleDiscoveryRoster() = runTest {
         override fun discoveries(): Flow<Tag> = mdnsPeers
         override fun departures(): Flow<String> = mdnsGone
     }
-    val multipeer = object : PeerDiscoverySource {
-        override val kind = DiscoveryKind.Multipeer
+    val ble = object : PeerDiscoverySource {
+        override val kind = BleKind
         override fun discoveries(): Flow<Tag> = emptyFlow() // idle in this sample
         override fun departures(): Flow<String> = emptyFlow() // idle too — nothing to leave
     }
 
     // One StateFlow the lobby UI renders directly — no hand-rolled merge.
-    val roster = discoveryRoster(listOf(mdns, multipeer), backgroundScope)
+    val roster = discoveryRoster(listOf(mdns, ble), backgroundScope)
     runCurrent()
 
     mdnsPeers.emit(InMemoryTag("alice"))
@@ -52,7 +57,7 @@ internal fun sampleDiscoveryRoster() = runTest {
 @Suppress("unused")
 internal fun sampleDiscoveryRosterSourceFailure() = runTest {
     val mdnsPeers = MutableSharedFlow<Tag>(extraBufferCapacity = 8)
-    val multipeerPeers = MutableSharedFlow<Tag>(extraBufferCapacity = 8)
+    val blePeers = MutableSharedFlow<Tag>(extraBufferCapacity = 8)
     val mdns = object : PeerDiscoverySource {
         override val kind = DiscoveryKind.Mdns
 
@@ -64,23 +69,23 @@ internal fun sampleDiscoveryRosterSourceFailure() = runTest {
 
         override fun departures(): Flow<String> = emptyFlow()
     }
-    val multipeer = object : PeerDiscoverySource {
-        override val kind = DiscoveryKind.Multipeer
-        override fun discoveries(): Flow<Tag> = multipeerPeers
+    val ble = object : PeerDiscoverySource {
+        override val kind = BleKind
+        override fun discoveries(): Flow<Tag> = blePeers
         override fun departures(): Flow<String> = emptyFlow()
     }
 
     // kuilt-core is logger-free, so this callback is the only signal a dead feed can produce.
     val dead = mutableListOf<DiscoveryKind>()
     val roster = discoveryRoster(
-        listOf(mdns, multipeer),
+        listOf(mdns, ble),
         backgroundScope,
         onSourceFailure = { source, _ -> dead += source.kind },
     )
     runCurrent()
 
     mdnsPeers.emit(InMemoryTag("alice"))
-    multipeerPeers.emit(InMemoryTag("bob"))
+    blePeers.emit(InMemoryTag("bob"))
     runCurrent()
     check(roster.value.map { it.peerKey }.toSet() == setOf("alice", "bob"))
 
@@ -88,8 +93,8 @@ internal fun sampleDiscoveryRosterSourceFailure() = runTest {
     runCurrent()
     check(dead == listOf(DiscoveryKind.Mdns))
 
-    // Multipeer carries on, and alice lingers — nothing ever observed her leave.
-    multipeerPeers.emit(InMemoryTag("carol"))
+    // BLE carries on, and alice lingers — nothing ever observed her leave.
+    blePeers.emit(InMemoryTag("carol"))
     runCurrent()
     check(roster.value.map { it.peerKey }.toSet() == setOf("alice", "bob", "carol"))
 }

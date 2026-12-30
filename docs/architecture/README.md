@@ -8,7 +8,7 @@ A dated log of how large this repo's instruction files have grown and how many w
 - [`host-statements.md`](host-statements.md): what a host tells its members about each other, and when a member may believe it.
 - [`personas.md`](personas.md): who can link a player across rooms, and what anonymous play rests on.
 - [`presence.md`](presence.md): who is nearby right now, and how soon someone who left stops being listed.
-- [`session.md`](session.md): who reads a connection while a lobby hands it to a room, so no message is lost.
+- [`session.md`](session.md): who reads a connection while a lobby hands it to a room, so no message is lost, and what a newer kuilt may say to an older one.
 - [`floor-changes.md`](floor-changes.md): three real changes tried against the rules for old and new phones in one room, and what the rules left open.
 - [`link-stall.md`](link-stall.md): how a link tells a slow reader from one that has stopped. Accepted, partly built.
 - [`link-layer.md`](link-layer.md): what a fabric says its link can do, and the one layer that supplies the rest. Built for 0.8, with the list of what 0.8 breaks.

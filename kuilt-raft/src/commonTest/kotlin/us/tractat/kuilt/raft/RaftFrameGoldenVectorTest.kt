@@ -3,6 +3,7 @@
 package us.tractat.kuilt.raft
 
 import kotlinx.serialization.SerializationException
+import kotlinx.serialization.cbor.Cbor
 import us.tractat.kuilt.raft.internal.ForwardOutcome
 import us.tractat.kuilt.raft.internal.LeadsAs
 import us.tractat.kuilt.raft.internal.RaftMessage
@@ -130,6 +131,15 @@ class RaftFrameGoldenVectorTest {
         *full.map { (_, frame) ->
             { assertEquals(emptyList(), fieldsLeftOut(RaftMessage.serializer(), frame), "${frame.messageType}") }
         }.toTypedArray(),
+    )
+
+    /** What a later build may add to any frame, or to a type inside one, as long as this one can do without it (#4572). */
+    @Test
+    fun aFieldNobodyKnowsIsSkippedInEveryTypeOfEveryFrame() = assertUnknownFieldsAreSkipped(
+        RaftMessage.serializer(),
+        (full + short).map { (hex, _) -> hex.hexToByteArray() },
+        strict = Cbor { alwaysUseByteString = true },
+        reread = { encoded(decode(it.toHexString())).hexToByteArray() },
     )
 
     /** The dedup marks an application stores in its own snapshot, so they reach other peers and disks. */

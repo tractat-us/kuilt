@@ -114,6 +114,18 @@ class RelayEnvelopeTest {
         )
     }
 
+    /** What a later build may add to the envelope or to its destination, as long as this one can do without it (#4572). */
+    @Test
+    fun `a field nobody knows is skipped in the envelope and in each destination`() {
+        fun ByteArray.withoutPrefix() = copyOfRange(1, size)
+        assertUnknownFieldsAreSkipped(
+            RelayEnvelope.serializer(),
+            listOf(RelayDest.Everyone, RelayDest.One(target)).map { RelayEnvelope.encode(RelayEnvelope(origin, it, payload)).withoutPrefix() },
+            strict = Cbor { alwaysUseByteString = true },
+            reread = { RelayEnvelope.encode(assertNotNull(RelayEnvelope.decode(byteArrayOf(RoomFramePrefix.Relay.byte) + it))).withoutPrefix() },
+        )
+    }
+
     /**
      * Byte-level substring search. Deliberately not `decodeToString().contains(…)`: CBOR bodies are
      * not valid UTF-8, and a malformed lead byte can swallow the ASCII run that follows it.

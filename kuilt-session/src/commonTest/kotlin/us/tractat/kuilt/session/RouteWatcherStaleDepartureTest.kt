@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.session.admit.AdmitMessage
@@ -189,11 +190,11 @@ internal class ParkingPeersSeam(private val delegate: Seam) : Seam by delegate {
     val parked = CompletableDeferred<Set<PeerId>>()
 
     fun hide(peer: PeerId) {
-        view.value = view.value - peer
+        view.value = Roster(selfId, view.value.others - peer)
     }
 
     fun show(peer: PeerId) {
-        view.value = view.value + peer
+        view.value = Roster(selfId, view.value.others + peer)
     }
 
     /** Once only: the next collector to read a list without [peer] waits for [release]. */
@@ -210,11 +211,11 @@ internal class ParkingPeersSeam(private val delegate: Seam) : Seam by delegate {
         gate.complete(Unit)
     }
 
-    override val peers: StateFlow<Set<PeerId>> = object : StateFlow<Set<PeerId>> {
-        override val value: Set<PeerId> get() = view.value
-        override val replayCache: List<Set<PeerId>> get() = view.replayCache
+    override val peers: StateFlow<Roster> = object : StateFlow<Roster> {
+        override val value: Roster get() = view.value
+        override val replayCache: List<Roster> get() = view.replayCache
 
-        override suspend fun collect(collector: FlowCollector<Set<PeerId>>): Nothing = view.collect { read ->
+        override suspend fun collect(collector: FlowCollector<Roster>): Nothing = view.collect { read ->
             val park = parkWhen
             if (park != null && park(read)) {
                 parkWhen = null

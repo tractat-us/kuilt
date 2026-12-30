@@ -58,6 +58,24 @@ class ClusterWireGoldenVectorTest {
         )
     }
 
+    /** What a later build may add to either envelope, as long as this one can do without it (#4572). */
+    @Test
+    fun aFieldNobodyKnowsIsSkippedInBothEnvelopes() {
+        val strict = Cbor { alwaysUseByteString = true }
+        assertAll(
+            {
+                assertUnknownFieldsAreSkipped(RaftRelay.serializer(), listOf(RAFT_RELAY.hexToByteArray()), strict) {
+                    RaftRelay.encode(RaftRelay.decode(it))
+                }
+            },
+            {
+                assertUnknownFieldsAreSkipped(RoutingEnvelope.serializer(), listOf(ROUTING_ENVELOPE.hexToByteArray()), strict) {
+                    RoutingEnvelope.encode(RoutingEnvelope.decode(it))
+                }
+            },
+        )
+    }
+
     /**
      * Before #2747 both envelopes wrote their bytes as a list of numbers. Every frame has such bytes, even if there are none in it, so
      * none is read by halves: each build refuses all of the other's.

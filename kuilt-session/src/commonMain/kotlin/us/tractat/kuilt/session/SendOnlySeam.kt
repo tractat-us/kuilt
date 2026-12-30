@@ -7,6 +7,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Principal
 import us.tractat.kuilt.core.PrincipalAttested
 import us.tractat.kuilt.core.PrincipalRoster
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.TransportCapability
@@ -21,7 +22,7 @@ import kotlin.time.Duration
  */
 internal class SendOnlySeam(private val wire: Seam) {
     val selfId: PeerId get() = wire.selfId
-    val peers: StateFlow<Set<PeerId>> get() = wire.peers
+    val peers: StateFlow<Roster> get() = wire.peers
     val state: StateFlow<SeamState> get() = wire.state
     val capability: StateFlow<TransportCapability> get() = wire.capability
     val maxPayloadBytes: Int? get() = wire.maxPayloadBytes

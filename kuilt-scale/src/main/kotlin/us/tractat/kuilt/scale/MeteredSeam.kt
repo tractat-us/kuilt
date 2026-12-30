@@ -8,6 +8,7 @@ import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PlyId
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
@@ -34,7 +35,7 @@ public class MeteredSeam(private val delegate: Seam) : Seam {
     override val selfId: PeerId get() = delegate.selfId
     override val capability: StateFlow<TransportCapability> get() = delegate.capability
     override val maxPayloadBytes: Int? get() = delegate.maxPayloadBytes
-    override val peers: StateFlow<Set<PeerId>> get() = delegate.peers
+    override val peers: StateFlow<Roster> get() = delegate.peers
     override val state: StateFlow<SeamState> get() = delegate.state
     override val plies: StateFlow<Map<PlyId, SeamState>> get() = delegate.plies
 

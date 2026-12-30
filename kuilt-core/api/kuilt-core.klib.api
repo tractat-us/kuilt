@@ -97,11 +97,6 @@ abstract interface us.tractat.kuilt.core.discovery/DiscoveryKind { // us.tractat
         final val id // us.tractat.kuilt.core.discovery/DiscoveryKind.Mdns.id|{}id[0]
             final fun <get-id>(): kotlin/String // us.tractat.kuilt.core.discovery/DiscoveryKind.Mdns.id.<get-id>|<get-id>(){}[0]
     }
-
-    final object Multipeer : us.tractat.kuilt.core.discovery/DiscoveryKind { // us.tractat.kuilt.core.discovery/DiscoveryKind.Multipeer|null[0]
-        final val id // us.tractat.kuilt.core.discovery/DiscoveryKind.Multipeer.id|{}id[0]
-            final fun <get-id>(): kotlin/String // us.tractat.kuilt.core.discovery/DiscoveryKind.Multipeer.id.<get-id>|<get-id>(){}[0]
-    }
 }
 
 abstract interface us.tractat.kuilt.core.discovery/PeerDiscoverySource { // us.tractat.kuilt.core.discovery/PeerDiscoverySource|null[0]
@@ -163,7 +158,7 @@ abstract interface us.tractat.kuilt.core/Seam { // us.tractat.kuilt.core/Seam|nu
     abstract val incoming // us.tractat.kuilt.core/Seam.incoming|{}incoming[0]
         abstract fun <get-incoming>(): kotlinx.coroutines.flow/Flow<us.tractat.kuilt.core/Swatch> // us.tractat.kuilt.core/Seam.incoming.<get-incoming>|<get-incoming>(){}[0]
     abstract val peers // us.tractat.kuilt.core/Seam.peers|{}peers[0]
-        abstract fun <get-peers>(): kotlinx.coroutines.flow/StateFlow<kotlin.collections/Set<us.tractat.kuilt.core/PeerId>> // us.tractat.kuilt.core/Seam.peers.<get-peers>|<get-peers>(){}[0]
+        abstract fun <get-peers>(): kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.core/Roster> // us.tractat.kuilt.core/Seam.peers.<get-peers>|<get-peers>(){}[0]
     abstract val selfId // us.tractat.kuilt.core/Seam.selfId|{}selfId[0]
         abstract fun <get-selfId>(): us.tractat.kuilt.core/PeerId // us.tractat.kuilt.core/Seam.selfId.<get-selfId>|<get-selfId>(){}[0]
     abstract val state // us.tractat.kuilt.core/Seam.state|{}state[0]
@@ -1028,14 +1023,6 @@ final class us.tractat.kuilt.core.util/ExponentialBackoff { // us.tractat.kuilt.
     constructor <init>(kotlin.time/Duration, kotlin.time/Duration, kotlin/Double = ..., kotlin.random/Random) // us.tractat.kuilt.core.util/ExponentialBackoff.<init>|<init>(kotlin.time.Duration;kotlin.time.Duration;kotlin.Double;kotlin.random.Random){}[0]
 
     final fun delay(kotlin/Int): kotlin.time/Duration // us.tractat.kuilt.core.util/ExponentialBackoff.delay|delay(kotlin.Int){}[0]
-}
-
-final class us.tractat.kuilt.core/ActiveSeamSlot { // us.tractat.kuilt.core/ActiveSeamSlot|null[0]
-    constructor <init>(kotlin/String = ...) // us.tractat.kuilt.core/ActiveSeamSlot.<init>|<init>(kotlin.String){}[0]
-
-    final fun <#A1: us.tractat.kuilt.core/Seam> occupy(kotlin/Function0<#A1>): #A1 // us.tractat.kuilt.core/ActiveSeamSlot.occupy|occupy(kotlin.Function0<0:0>){0§<us.tractat.kuilt.core.Seam>}[0]
-    final fun grabAndRelease(): us.tractat.kuilt.core/Seam? // us.tractat.kuilt.core/ActiveSeamSlot.grabAndRelease|grabAndRelease(){}[0]
-    final fun release(us.tractat.kuilt.core/Seam) // us.tractat.kuilt.core/ActiveSeamSlot.release|release(us.tractat.kuilt.core.Seam){}[0]
 }
 
 final class us.tractat.kuilt.core/BoundedCbor : kotlinx.serialization/BinaryFormat { // us.tractat.kuilt.core/BoundedCbor|null[0]
