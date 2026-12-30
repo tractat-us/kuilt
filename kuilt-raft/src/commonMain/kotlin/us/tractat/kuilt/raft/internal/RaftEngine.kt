@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ByteArraySerializer
 import kotlinx.serialization.decodeFromByteArray
 import kotlinx.serialization.encodeToByteArray
@@ -471,8 +472,9 @@ internal class RaftEngine(
     private var letOthersStandFirst = false
     private var heartbeatJob: Job? = null
 
-    // Where the leader's timer waits: a late heartbeat costs it its office (#4978). All that happens there is a `trySend` into [cmd].
-    private val timed = scope.coroutineContext.keepingTime()
+    // Where the leader waits for its next heartbeat: a late one costs it its office (#4978). Only the wait is there. A loop that ran there as a whole would
+    // fill [cmd] with ticks while the engine gets no turn, and they would all go out at once.
+    private val timed = scope.coroutineContext.keepingTime().minusKey(Job)
     private var quorumCheckJob: Job? = null
 
     // CheckQuorum: voters (other than self) from whom any response arrived in the current window.
@@ -2268,7 +2270,7 @@ internal class RaftEngine(
         // value, which the onTimeoutNow guards below lean on. Keep both.
         state.resetPeerIndices(otherMembers, firstIndex = state.lastLogIndex + 1L)
         emitTrace(RaftTraceEvent.BecomeLeader(nextClock(), transport.selfId, state.currentTerm))
-        heartbeatJob = scope.launch(timed) {
+        heartbeatJob = scope.launch {
             while (true) {
                 cmd.trySend(EngineCommand.HeartbeatTick)
                 // The Duration overload, NOT `inWholeMilliseconds` (#1991). That floors, so any interval
@@ -2276,7 +2278,7 @@ internal class RaftEngine(
                 // schedule it — a hot loop on the leader in production, and under virtual time a loop that
                 // never yields the clock, so a test hangs rather than fails. delay(Duration) quantises to
                 // the same millisecond grid but rounds *up*, so it has no zero to fall into.
-                delay(raftConfig.heartbeatInterval)
+                withContext(timed) { delay(raftConfig.heartbeatInterval) }
             }
         }
         recentVoterContacts.clear()

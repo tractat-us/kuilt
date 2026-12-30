@@ -22,11 +22,13 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PayloadTooLarge
 import us.tractat.kuilt.core.PumpVerdict
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.keepingTime
 import us.tractat.kuilt.core.pumpIn
 import us.tractat.kuilt.gossip.FullFanout
 import us.tractat.kuilt.gossip.GossipSeam
@@ -253,13 +255,17 @@ public class LeasedPresence private constructor(
     }
 
     private suspend fun keepSaying() {
+        // Only the wait is there: a late heartbeat takes this device off the others' boards (#4978). It signs with the app's key, and that stays here.
+        val timed = scope.coroutineContext.keepingTime().minusKey(Job)
         var failed = false
         while (true) {
             val current = said.filterNotNull().first()
-            withTimeoutOrNull(config.lease / 3) {
-                combine(said, unheard, gossip.activePeers) { latest, nobodyHeard, neighbours ->
-                    latest !== current || (nobodyHeard && !failed && neighbours.isNotEmpty())
-                }.first { it }
+            withContext(timed) {
+                withTimeoutOrNull(config.lease / 3) {
+                    combine(said, unheard, gossip.activePeers) { latest, nobodyHeard, neighbours ->
+                        latest !== current || (nobodyHeard && !failed && neighbours.isNotEmpty())
+                    }.first { it }
+                }
             }
             // A key that is locked now is likely still locked at once, so a failure waits its full turn.
             failed = !sayAgain(current)

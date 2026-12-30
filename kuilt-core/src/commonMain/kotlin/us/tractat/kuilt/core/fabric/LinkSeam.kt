@@ -87,7 +87,7 @@ import us.tractat.kuilt.core.SeamTorn
  * dropped. A frame larger than the whole limit goes in once the queue is empty.
  *
  * @param dispatcher The scope for the seam's read/write loops. Production callers pass
- *   `Dispatchers.Default.limitedParallelism(1)`; test callers pass a
+ *   `Dispatchers.Default`; test callers pass a
  *   `TestCoroutineDispatcher` derived from the test scheduler so that the seam's
  *   read/write loops share the same virtual clock as the test's `withTimeout`.
  * @param policy how much may wait for the app, in frames and in bytes, and what becomes of the next frame.

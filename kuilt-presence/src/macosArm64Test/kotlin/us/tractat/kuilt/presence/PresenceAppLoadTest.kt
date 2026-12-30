@@ -6,6 +6,7 @@ import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: which coroutines get a turn on it under load is the subject
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.identity.test.FakeKeyScheme
@@ -48,7 +49,11 @@ class PresenceAppLoadTest {
                 link, fakeDeviceKey(1), FakeKeyScheme(Random(1)), BOARD, scope, Random(2), Clock.System, TimeSource.Monotonic,
                 PresenceConfig(lease = INTERVAL * 3),
             )
-            runBlocking { presence.publish(ByteArray(1)) }
+            runBlocking {
+                presence.publish(ByteArray(1))
+                // The second is one that its timer sent.
+                withTimeout(5.seconds) { while (spoken.value < 2) delay(10.milliseconds) }
+            }
             var sent = 0
             whileAppIsBusy(BusyWork.YIELDS) {
                 val before = spoken.value

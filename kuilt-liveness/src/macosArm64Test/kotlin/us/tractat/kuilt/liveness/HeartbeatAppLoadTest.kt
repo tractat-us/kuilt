@@ -4,6 +4,7 @@ import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: which coroutines get a turn on it under load is the subject
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.test.BusyWork
@@ -36,6 +37,7 @@ class HeartbeatAppLoadTest {
         RealThreadTestScope(Dispatchers.Default).use { scope ->
             val detector = HeartbeatPartitionDetector(link, peer, config, clock = Clock.System::now)
             detector.start(scope)
+            runBlocking { withTimeout(5.seconds) { while (pings.value < 2) delay(10.milliseconds) } }
             var sent = 0
             whileAppIsBusy(BusyWork.YIELDS) {
                 val before = pings.value
