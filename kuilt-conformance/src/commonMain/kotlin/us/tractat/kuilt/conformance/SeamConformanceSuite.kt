@@ -2638,8 +2638,8 @@ public abstract class SeamConformanceSuite {
     // **Where the joiner arms can fail, and where they cannot.** No fixture supplies a self-dial —
     // unlike the roster, which a shared registry can fill ([JoinerRosterOrigin] is the declaration for
     // exactly that) — so the joiner arms rest entirely on the joining seam's own guard. On every
-    // in-tree harness that declares Proven, both ends are the same class (`NwSeam`, `BridgePeerLink`,
-    // `MCSessionLink`) or the guard is a factory-level `require` (mDNS), so the arms currently pass by
+    // in-tree harness that declares Proven, both ends are the same class (`NwSeam`) or the guard is a
+    // factory-level `require` (mDNS), so the arms currently pass by
     // sharing an implementation rather than by two independent guards agreeing. That is worth writing
     // down rather than counting as proof: the row's value is that a fabric which later splits its ends
     // — or gains a joiner whose guard lives elsewhere — cannot regress on the joining device while the
@@ -2660,7 +2660,7 @@ public abstract class SeamConformanceSuite {
      * whether self-dial makes a fresh, peerless seam flip from [SeamState.Weaving] to [SeamState.Woven].
      * The state arms only sample after the echo probes; even a later transient re-weave can be missed
      * if it returns to Woven before that sample. A fabric-specific fresh-link test must cover the
-     * first-transition case; `MCSessionLinkSelfDialTest.aSelfDialNeverWeavesTheSeam` shows that fixture.
+     * first-transition case.
      *
      * When binding a fabric, ask: **on which conforming implementations is this arm unable to fail?**
      * A green result establishes only the observations above, not absence of an internal self-binding.

@@ -131,7 +131,7 @@ feature off, for a test that plays an older end.
 A transport that hears of a lost link in a callback also implements `LossSignalled`, so that the seam ends even when the
 app has stopped reading.
 
-If you write your own `Connection`, subclass `ConnectionSendConformanceSuite` (`:kuilt-conformance`) once per way your link can die: it holds `send` to throwing an ordinary exception into a live caller rather than a `CancellationException`, and to leaving a cancelled caller cancelled. `abort()` must not flush or wait for the peer, whatever `close()` does: a mesh calls it on a link that has not taken a frame within `stallBound` (10 s by default, a parameter of `peerMesh` and `hubMesh`).
+If you write your own `Connection`, subclass `ConnectionSendConformanceSuite` (`:kuilt-conformance`) once per way your link can die: it holds `send` to throwing an ordinary exception into a live caller rather than a `CancellationException`, and to leaving a cancelled caller cancelled. Its `stalledLink()` asks for a link whose far end reads nothing. If a send waits there, `abort()` has to end it with an ordinary exception too. `abort()` must not flush or wait for the peer, whatever `close()` does: a mesh calls it on a link that has not taken a frame within `stallBound` (10 s by default, a parameter of `peerMesh` and `hubMesh`).
 
 **The size ceiling is symmetric, and publishing it matters as much as enforcing it.**
 `maxFrameSize` (default `DEFAULT_MAX_FRAME_SIZE`, 16 MiB) is checked in both directions: an oversize

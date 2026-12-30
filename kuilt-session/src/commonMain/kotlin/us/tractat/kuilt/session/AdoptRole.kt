@@ -28,10 +28,3 @@ public sealed interface AdoptRole {
     /** Join the room: the host admits this peer. */
     public data object Joiner : AdoptRole
 }
-
-/** The [SessionRole] a room adopted under this role reports. */
-internal val AdoptRole.sessionRole: SessionRole
-    get() = when (this) {
-        is AdoptRole.Host -> SessionRole.Host
-        AdoptRole.Joiner -> SessionRole.Joiner
-    }

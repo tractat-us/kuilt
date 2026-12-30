@@ -81,6 +81,7 @@ BOM = "kuilt-bom/build.gradle.kts"
 START_HERE = [
     ("README.md", "README", "What kuilt is, and the Maven coordinates to add it to a build."),
     ("docs/usage.md", "Using kuilt in an application", "Setup, dependency wiring and the platform notes a consumer needs."),
+    ("docs/upgrading-to-0.8.md", "Upgrading from 0.7 to 0.8", "Everything that breaks: on the wire, in stored data, in Kotlin, and what an app sees differently."),
 ]
 OPTIONAL = [
     ("docs/architecture.md", "Architecture", "The design behind the contract — read this to extend kuilt, not to use it."),

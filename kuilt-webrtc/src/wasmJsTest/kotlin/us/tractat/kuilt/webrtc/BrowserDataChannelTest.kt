@@ -13,6 +13,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import us.tractat.kuilt.conformance.CancelledCallerFixture
 import us.tractat.kuilt.conformance.ConnectionSendConformanceSuite
+import us.tractat.kuilt.conformance.StalledLinkFixture
 import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
@@ -70,6 +71,8 @@ class ClosedDataChannelSendConformanceTest : ConnectionSendConformanceSuite() {
     }
 
     override fun cancelledCaller(): CancelledCallerFixture = CancelledCallerFixture.Observes
+
+    override suspend fun stalledLink(): StalledLinkFixture = unreadDataChannel()
 }
 
 /** A real data channel whose far end closed. */
@@ -82,11 +85,18 @@ class DataChannelClosedByTheFarEndSendConformanceTest : ConnectionSendConformanc
     }
 
     override fun cancelledCaller(): CancelledCallerFixture = CancelledCallerFixture.Observes
+
+    override suspend fun stalledLink(): StalledLinkFixture = unreadDataChannel()
 }
 
 private val TAG = object : Tag {
     override val sessionName = "bob"
     override val peerKey = "room"
+}
+
+/** Nobody collects what the far end of it gets. */
+private suspend fun unreadDataChannel(): StalledLinkFixture = realTime {
+    StalledLinkFixture.NeverWaits(DataChannelConnection(openPair().first), "the browser takes each message at once, into a buffer of its own")
 }
 
 /** Two real peer connections whose data channel is open. */

@@ -64,6 +64,8 @@ import io.ktor.websocket.Frame as KtorFrame
  * their outgoing queue when the socket closes, and an OkHttp session closes its queue with one. A
  * caller nobody cancelled must not hear that as a cancellation (see [Connection.send]), so this tells
  * the two apart by asking whether the caller's own job is cancelled.
+ * It waits only for room in the session's own queue. That has no limit unless the app gives Ktor one, so a peer that has stopped reading holds
+ * up no send, and only kuilt's pacing finds it.
  *
  * **close:** closes the underlying session. Idempotent — Ktor's
  * [io.ktor.websocket.close] is a no-op once the session is already closing.

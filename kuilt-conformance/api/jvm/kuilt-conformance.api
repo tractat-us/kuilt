@@ -101,10 +101,12 @@ public abstract class us/tractat/kuilt/conformance/CloseableLifecycleConformance
 
 public abstract class us/tractat/kuilt/conformance/ConnectionSendConformanceSuite {
 	public fun <init> ()V
+	public final fun anAbortEndsASendThatWaitsWithAnOrdinaryException ()V
 	protected abstract fun cancelledCaller ()Lus/tractat/kuilt/conformance/CancelledCallerFixture;
 	protected abstract fun deadLink (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun sendIntoADeadLinkFailsALiveCallerWithAnOrdinaryException ()V
 	public final fun sendIntoADeadLinkLeavesACancelledCallerCancelled ()V
+	protected abstract fun stalledLink (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public abstract interface class us/tractat/kuilt/conformance/DeadLink {
@@ -1318,6 +1320,20 @@ public final class us/tractat/kuilt/conformance/StallRig {
 	public final fun getRelease ()Lkotlin/jvm/functions/Function1;
 	public final fun getSendsHeld ()Lkotlin/jvm/functions/Function0;
 	public final fun getStop ()Lkotlin/jvm/functions/Function3;
+}
+
+public abstract interface class us/tractat/kuilt/conformance/StalledLinkFixture {
+}
+
+public final class us/tractat/kuilt/conformance/StalledLinkFixture$NeverWaits : us/tractat/kuilt/conformance/StalledLinkFixture {
+	public fun <init> (Lus/tractat/kuilt/core/fabric/Connection;Ljava/lang/String;)V
+	public final fun getLink ()Lus/tractat/kuilt/core/fabric/Connection;
+	public final fun getReason ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/conformance/StalledLinkFixture$Waits : us/tractat/kuilt/conformance/StalledLinkFixture {
+	public fun <init> (Lus/tractat/kuilt/core/fabric/Connection;)V
+	public final fun getLink ()Lus/tractat/kuilt/core/fabric/Connection;
 }
 
 public abstract interface class us/tractat/kuilt/conformance/StalledMember {

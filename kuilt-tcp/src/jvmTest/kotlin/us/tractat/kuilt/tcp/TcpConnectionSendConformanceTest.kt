@@ -12,6 +12,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import us.tractat.kuilt.conformance.CancelledCallerFixture
 import us.tractat.kuilt.conformance.ConnectionSendConformanceSuite
+import us.tractat.kuilt.conformance.StalledLinkFixture
 import us.tractat.kuilt.core.fabric.Connection
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -45,6 +46,9 @@ abstract class TcpConnectionSendConformanceRig : ConnectionSendConformanceSuite(
         dialed = tcpConnection(dialedSocket, Dispatchers.IO)
         accepted = tcpConnection(acceptedSocket, Dispatchers.IO, Lateness(silence = 50.milliseconds))
     }
+
+    /** Nothing collects [accepted], and it reads its socket only for a collector. */
+    override suspend fun stalledLink(): StalledLinkFixture = StalledLinkFixture.Waits(dialed)
 
     @AfterTest
     fun disconnect() {

@@ -8,6 +8,7 @@ import us.tractat.kuilt.conformance.ConnectionSendConformanceSuite
 import us.tractat.kuilt.conformance.FlushFixture
 import us.tractat.kuilt.conformance.JoinerRosterOrigin
 import us.tractat.kuilt.conformance.SeamConformanceSuite
+import us.tractat.kuilt.conformance.StalledLinkFixture
 import us.tractat.kuilt.core.CoreInternalApi
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.PeerId
@@ -60,10 +61,14 @@ private class PlainLoom(private val loom: Loom) : Loom by loom {
     override fun capability(): TransportCapability = loom.capability().copy(features = LinkFeatures.none("switched off"))
 }
 
+private suspend fun toAnEndThatNeverReads(): StalledLinkFixture = StalledLinkFixture.Waits(RpcConnection(RpcServer("office").connect()))
+
 class RpcLocalCloseSendConformanceTest : ConnectionSendConformanceSuite() {
     override suspend fun deadLink(): Connection = RpcConnection(RpcServer("office").connect()).also { it.close() }
 
     override fun cancelledCaller(): CancelledCallerFixture = CancelledCallerFixture.Observes
+
+    override suspend fun stalledLink(): StalledLinkFixture = toAnEndThatNeverReads()
 }
 
 class RpcRemoteCloseSendConformanceTest : ConnectionSendConformanceSuite() {
@@ -73,4 +78,6 @@ class RpcRemoteCloseSendConformanceTest : ConnectionSendConformanceSuite() {
     }
 
     override fun cancelledCaller(): CancelledCallerFixture = CancelledCallerFixture.Observes
+
+    override suspend fun stalledLink(): StalledLinkFixture = toAnEndThatNeverReads()
 }
