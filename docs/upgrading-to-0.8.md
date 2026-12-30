@@ -106,12 +106,15 @@ that is torn at once.
 - **`Mesh.addLink`** returns an `AddedLink`, where it returned nothing. It can say that the peer is kept out for now, and it throws if the link does not open.
 - **A `Mesh` of your own** needs `links()` and `refused`.
 - **A `when` over `MeshDisplacement`** needs an `else`, since more cases can come.
-- **Nearby:** `ChunkCodec` and `DecodedChunk` are gone, and so is `maxChunkPayload`, a parameter of `NearbyLoom` and `nearbyLoom`. A `NearbyApi` of your own has to report `payloadLost`.
+- **Nearby:** `ChunkCodec` and `DecodedChunk` are gone, and so is `maxChunkPayload`, a parameter of `NearbyLoom` and `nearbyLoom`. A `NearbyApi` of your own has to report `payloadLost`, and its
+  `sendBytesPayload` has to end when it is cancelled.
 
 ### Tests
 
 - **`QuiltedConformanceSuite`** is in `:kuilt-crdt-test`, where it was in `:kuilt-conformance`. Its package stays, so only the dependency changes. The types that it uses, such as `RetirementReAssertion`, went with it.
 - **`SeamCapabilities` and `capabilityGaps()`** are gone, also from `MatrixEntry`. The suite reads `capability` instead.
+- **`ConnectionSendConformanceSuite`** asks for `stalledLink()`, a link whose far end reads nothing. Say that a send `Waits` there, or that it `NeverWaits` and why. If it
+  waits, `abort()` has to end it with an ordinary exception.
 - **`MeshConformanceSuite`** asks for `deadLink()` and `stalledMember()`, `DurableStoreFilenameConformanceSuite` for `plantInterruptedWrite()` and `rawFileNames()`, and
   `PersonaKeyStoreFixture` for six more ways to break a store.
 - **`LatticeLawHarness`** takes its operations in a builder, where it took a list.
