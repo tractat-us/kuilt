@@ -661,8 +661,8 @@ internal fun ancestorPath(nodeId: String, parents: Map<String, String>): List<St
 
 /**
  * The one order of all ops: ascending `ts`, then `replica.value`. Whoever keeps to [ReplicaId]'s terms never makes two ops
- * that are alike in both. The rest decides between ops of one name (#4968). The value has no
- * order. Two ops that differ in it alone are taken for one, and [MovableTree.addNode] makes none, as the id of a node holds its value.
+ * that are alike in both. The rest decides between ops of one name (#4968). The value has no order,
+ * so two ops that differ in it alone are taken for one. [MovableTree.addNode] puts the value's text in the node's id, so its ops differ there.
  */
 private fun compareOps(a: MoveOp<*>, b: MoveOp<*>): Int {
     val byTime = a.ts.compareTo(b.ts)
