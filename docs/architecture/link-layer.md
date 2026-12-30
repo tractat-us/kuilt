@@ -297,6 +297,7 @@ on a new seam, since a client's seam ends with its link. A rig whose end does no
 |---|---|
 | TCP, WebSocket, gossip, `MeshSeam` in memory, `:kuilt-nw` | lets the peer back, on the same seam and on a new one |
 | `InMemoryLoom`, `CompositeLoom` | never has two links between the same two peers |
+| Nearby | never has two links either: a host takes one joiner, and the session ends with its link. A session has two peers, too few for this suite, so `NearbyHostAcceptanceTest.aHostNeverHasTwoLinksToAPeerThatComesBack` holds it |
 | `:kuilt-nw-sockets` | cannot kill a link at one end only, so nothing is checked |
 
 `aLinkThatNeitherEndKnowsIsDead` stages the other case: nobody has noticed, and one end doubts the link and dials with `redialOf`. The new link

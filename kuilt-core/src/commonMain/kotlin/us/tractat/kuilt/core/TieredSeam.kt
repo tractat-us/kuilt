@@ -109,7 +109,7 @@ internal class TieredSeam(
 
     // Only its roster is used: this seam's state is its two tiers', and not that of who is there.
     private val roster = RosterGate(selfId, EmptyRoster.SaysNothing, localTier.peers.value + peerTier.peers.value)
-    override val peers: StateFlow<Set<PeerId>> = roster.peers
+    override val peers: StateFlow<Roster> = roster.peers
 
     // Composed lifecycle, terminal-latched. The state pump feeds recoverable rollups (Woven/Weaving)
     // through update(); a both-tiers-torn rollup and close() both latch the terminal Torn via tear()

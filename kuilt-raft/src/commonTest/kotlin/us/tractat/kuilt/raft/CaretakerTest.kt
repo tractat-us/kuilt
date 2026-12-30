@@ -2,8 +2,10 @@
 
 package us.tractat.kuilt.raft
 
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.withTimeout
@@ -382,6 +384,81 @@ class CaretakerTest {
         g.sim.checkInvariants()
     }
 
+    /** `n2` takes no snapshot of that size. It gets part of it in each term, and then no more. */
+    @Test
+    fun aSnapshotThatIsRefusedHoldsUpNobodyForLong() = raftRunTest {
+        assertLedSoonAfterN1IsBack(refusedBy = n2)
+    }
+
+    /** Heartbeats get through to `n2`, and it answers them. */
+    @Test
+    fun aSnapshotThatGetsLostHoldsUpNobodyForLong() = raftRunTest {
+        assertLedSoonAfterN1IsBack { it.message is RaftMessage.InstallSnapshot && it.to == n2 }
+    }
+
+    /** `n2` goes away only once a snapshot that got further has made the wait long. */
+    @Test
+    fun aSnapshotWhoseVoterGoesAwayLateHoldsUpNobodyForLong() = raftRunTest {
+        val g = groupWithN1CutOff(bytes = 2_000_000)
+        g.sim.network.setLinkPace(o, n2, 100_000, window = 2048)
+        fun lastWait() = g.turns.takeLast(2).let { it.last().second - it.first().second }
+        g.sim.awaitTrue("the wait is long", within = 20.seconds) { g.turns.isNotEmpty() && lastWait() > 2000 }
+        delay(50)
+        g.sim.crash(n2)
+        assertN1LeadsSoon(g)
+    }
+
+    /** `n2` can read the log and gets a long snapshot, but it is a learner. */
+    @Test
+    fun aSnapshotForALearnerHoldsUpNobody() = raftRunTest {
+        val voters = listOf(n1, o, o2, o3)
+        val g = group(voters + n2, up = emptySet(), voters = ClusterConfig(voters.toSet(), learners = setOf(n2)), onlyOWinsFirst = Int.MAX_VALUE, budget = 1024)
+        g.startWithASnapshot(on = voters, bytes = 2_000_000)
+        g.sim.network.setLinkPace(o, n2, 100_000, window = 2048)
+        g.sim.partition(setOf(n1), setOf(n2, o2, o3))
+        (voters + n2).forEach { g.sim.restart(it) }
+        assertN1LeadsSoonAfterItsNextTurn(g)
+    }
+
+    /**
+     * `n1` hears only `o` for a while and stands in vain, and the snapshot for `n2` never gets there. Then `n1`'s links are back, just after a turn. It has to
+     * lead within one longest wait, which is 320 ms here. That was half as long again as the fault had lasted.
+     */
+    private suspend fun TestScope.assertLedSoonAfterN1IsBack(refusedBy: NodeId? = null, loses: (InMemoryRaftNetwork.Sent) -> Boolean = { false }) {
+        val g = groupWithN1CutOff(bytes = 100_000, takesOnlyHalf = refusedBy)
+        g.losesToo = loses
+        assertN1LeadsSoonAfterItsNextTurn(g)
+    }
+
+    private suspend fun TestScope.assertN1LeadsSoonAfterItsNextTurn(g: Group) {
+        delay(10.seconds)
+        val had = g.turns.size
+        g.sim.awaitTrue("n1 has one more turn", within = 20.seconds) { g.turns.size > had }
+        delay(50)
+        assertN1LeadsSoon(g)
+    }
+
+    private suspend fun TestScope.groupWithN1CutOff(bytes: Int, takesOnlyHalf: NodeId? = null): Group {
+        val ids = listOf(n1, n2, o, o2)
+        val g = group(ids, up = emptySet(), onlyOWinsFirst = Int.MAX_VALUE, budget = 1024, ceilings = mapOf(takesOnlyHalf to bytes / 2))
+        g.startWithASnapshot(on = ids - n2, bytes = bytes)
+        g.sim.partition(setOf(n1), setOf(n2, o2))
+        // A refused snapshot is sent again at once, so without this no time would pass.
+        (ids - n2).forEach { g.sim.network.setLinkLatency(it, n2, 5.milliseconds) }
+        ids.forEach { g.sim.restart(it) }
+        return g
+    }
+
+    private suspend fun TestScope.assertN1LeadsSoon(g: Group) {
+        assertNull(g.sim.leader(), "the rig: nobody could lead so far")
+        g.sim.heal()
+        val from = testScheduler.currentTime
+        val leader = g.sim.awaitLeader(within = 60.seconds)
+        assertEquals(n1, g.idOf(leader))
+        assertTrue(testScheduler.currentTime - from <= 400, "it took ${testScheduler.currentTime - from} ms, ${g.turns.takeLast(5)}")
+        g.sim.checkInvariants()
+    }
+
     /** `n1` never gets the message, so nothing ends `o`'s term. */
     @Test
     fun itAsksMoreAndMoreSeldomAndNeverGivesUp() = raftRunTest {
@@ -439,6 +516,20 @@ class CaretakerTest {
 
         assertEquals(last, g.turns[4].first)
         assertEquals(listOf(o), g.won)
+    }
+
+    /** The wait is 320 ms by then. In an app it is ten seconds and more. */
+    @Test
+    fun aNodeThatIsClosedDoesNotWaitAnyMore() = raftRunTest {
+        val g = group(listOf(n1, o), logs = mapOf(o to withX), onlyOWinsFirst = 1)
+        g.loseTimeoutNowUntil = Long.MAX_VALUE
+        g.sim.awaitTrue("the wait has grown") { g.turns.size == 7 }
+        val running = g.scopes.getValue(o).coroutineContext.job.children.toList()
+        g.sim.nodes.getValue(o).close()
+        delay(1)
+
+        // What stays is what listens to the transport and to the app's snapshots. It lives as long as the node's scope.
+        assertEquals(1, running.count { it.isActive }, "of ${running.size}")
     }
 
     /** `n2` goes away while a snapshot is on its way to it. Nobody waits for that. */
@@ -504,6 +595,54 @@ class CaretakerTest {
         g.sim.heal()
         assertEquals(n1, g.idOf(g.sim.awaitLeader()))
         g.sim.awaitTrue("nobody says so any more") { g.sim.nodes.values.none { it.groupWaitsForUpdate.value } }
+        g.sim.checkInvariants()
+    }
+
+    // ── What a later kuilt can do about a group that stands still ─────────────
+    //
+    // This build owes these two to later ones. The voter that could lead always runs the newer build. So a later kuilt can let it stand by itself after a while,
+    // as if it had been told to: that is a `RequestVote` with `leadershipTransfer`. It works only if the voters of this build heed it.
+
+    /** `o2` hears a caretaker, and knows of no hand-over. */
+    @Test
+    fun aVoterThatHearsACaretakerVotesForOneThatStandsAsIfItWereTold() = raftRunTest {
+        val g = group(listOf(n1, o, o2), logs = mapOf(o to withX), onlyOWinsFirst = 1)
+        g.loseTimeoutNowUntil = Long.MAX_VALUE
+        g.awaitCaretaker(o)
+        delay(200)
+        val votes = g.votesOf(o2)
+
+        g.standsAsIfItWereTold(n1, tells = o2, yes = false)
+        assertEquals(listOf(false), votes, "the rig: it hears a leader")
+        g.standsAsIfItWereTold(n1, tells = o2, yes = true)
+        assertEquals(listOf(false, true), votes)
+        assertEquals(n1, g.idOf(g.sim.awaitLeader()))
+        assertEquals(listOf(o, n1), g.won)
+        g.sim.checkInvariants()
+    }
+
+    /**
+     * Only `o` cannot hear `n1`, and `o` leads. So `n1` lacks the last entry, and nobody votes for it. But its message ends `o`'s term. Once `o2` wins, it
+     * brings `n1` up to date and hands over.
+     */
+    @Test
+    fun aVoterThatTheCaretakerCannotHearCanEndItsTerm() = raftRunTest {
+        val ids = listOf(n1, o, o2)
+        val g = group(ids, logs = ids.associateWith { withX }, onlyOWinsFirst = 1)
+        g.sim.dropLink(o, n1)
+        g.sim.dropLink(n1, o)
+        delay(1000)
+        g.standsAsIfItWereTold(n1, tells = o2, yes = false)
+        delay(200)
+        assertEquals(listOf(o), g.won, "the rig: o keeps its majority, and the group stands still")
+        assertTrue(g.turns.isEmpty(), "the rig: nobody was told to stand")
+
+        repeat(20) {
+            if (g.sim.leader() == null) g.standsAsIfItWereTold(n1, tells = o2, yes = true)
+            delay(100)
+        }
+        assertEquals(n1, g.idOf(g.sim.awaitLeader()))
+        assertEquals(listOf(o2, n1), g.won.takeLast(2))
         g.sim.checkInvariants()
     }
 
@@ -866,7 +1005,7 @@ class CaretakerTest {
 
     // ── The rig ───────────────────────────────────────────────────────────────
 
-    private class Group(val sim: RaftSimulation, private val test: TestScope, val updated: MutableSet<NodeId>) {
+    private class Group(val sim: RaftSimulation, private val test: TestScope, val updated: MutableSet<NodeId>, val scopes: Map<NodeId, CoroutineScope>) {
         /** Who won an election, in order. */
         val won = mutableListOf<NodeId>()
 
@@ -913,6 +1052,18 @@ class CaretakerTest {
             return now < loseTimeoutNowUntil || (loseTheFirstTimeoutNow && turns.size == 1)
         }
 
+        /** What [id] answers from now on to those who ask for its vote. */
+        fun votesOf(id: NodeId): List<Boolean> = mutableListOf<Boolean>().also { votes ->
+            onSend = { sent -> (sent.message as? RaftMessage.RequestVoteResponse)?.let { if (sent.from == id) votes += it.voteGranted } }
+        }
+
+        /** [id] asks [tells] for its vote in the next term. If [yes], it says that it was told to stand. */
+        suspend fun standsAsIfItWereTold(id: NodeId, tells: NodeId, yes: Boolean) {
+            val last = sim.storages.getValue(id).entries().last()
+            sim.deliverRequestVote(tells, from = id, sim.storages.getValue(tells).term() + 1, last.index, last.term, leadershipTransfer = yes)
+            delay(1)
+        }
+
         fun idOf(node: RaftNode) = sim.nodes.entries.first { it.value === node }.key
 
         /** Whether the last change of voters is complete in the log of [id]. */
@@ -931,15 +1082,19 @@ class CaretakerTest {
         onlyOWinsFirst: Int = 0,
         budget: Int? = null,
         timers: RaftConfig = fastRaftConfig(),
+        ceilings: Map<NodeId?, Int> = emptyMap(),
     ): Group {
         val updated = ids.filter { it.value.startsWith("n") }.toMutableSet()
         val config = timers.copy(random = kotlin.random.Random(RAFT_TEST_SEED + seed))
         fun knows(id: NodeId) = if (id in updated) 1 else 0
         lateinit var group: Group
+        val scopes = mutableMapOf<NodeId, CoroutineScope>()
         val sim = RaftSimulation(ids, this, backgroundScope, budget, knows = ::knows) { id, transport, storage, scope ->
-            RaftEngine(voters, transport, storage, config, scope, onMetric = { if (it is RaftMetric.ElectionWon) group.won += id }, knows = knows(id))
+            scopes[id] = scope
+            val own = ceilings[id]?.let { config.copy(snapshotTotalCeiling = it) } ?: config
+            RaftEngine(voters, transport, storage, own, scope, onMetric = { if (it is RaftMetric.ElectionWon) group.won += id }, knows = knows(id))
         }
-        group = Group(sim, this, updated)
+        group = Group(sim, this, updated, scopes)
         group.onlyOWinsFirst = onlyOWinsFirst
         sim.network.loses = group::loses
         ids.forEach { sim.crash(it) }

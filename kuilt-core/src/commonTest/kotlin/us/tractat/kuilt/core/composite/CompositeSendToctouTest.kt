@@ -19,6 +19,7 @@ import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.PeerNotConnected
 import us.tractat.kuilt.core.PlyId
 import us.tractat.kuilt.core.Rendezvous
@@ -174,8 +175,8 @@ class CompositeSendToctouTest {
     ) : Seam {
         override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
         override val selfId: PeerId = PeerId("$label-self")
-        override val peers: StateFlow<Set<PeerId>> =
-            MutableStateFlow(setOf(selfId, transportPeer)).asStateFlow()
+        override val peers: StateFlow<Roster> =
+            MutableStateFlow(Roster(selfId, setOf(transportPeer))).asStateFlow()
         override val state: StateFlow<SeamState> =
             MutableStateFlow<SeamState>(SeamState.Woven).asStateFlow()
         private val inbound = MutableSharedFlow<Swatch>(extraBufferCapacity = 4)
@@ -216,7 +217,7 @@ class CompositeSendToctouTest {
     private class TearOnSendSeam : Seam {
         override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
         override val selfId: PeerId = PeerId("bad-self")
-        override val peers: StateFlow<Set<PeerId>> = MutableStateFlow(setOf(selfId, PeerId("bad-peer"))).asStateFlow()
+        override val peers: StateFlow<Roster> = MutableStateFlow(Roster(selfId, setOf(PeerId("bad-peer")))).asStateFlow()
         override val state: StateFlow<SeamState> = MutableStateFlow<SeamState>(SeamState.Woven).asStateFlow()
         override val incoming: Flow<Swatch> = emptyFlow()
 

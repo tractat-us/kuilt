@@ -42,6 +42,7 @@ import us.tractat.kuilt.core.PlyId
 import us.tractat.kuilt.core.PumpFailure
 import us.tractat.kuilt.core.PumpVerdict
 import us.tractat.kuilt.core.Reach
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.RosterGate
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
@@ -320,7 +321,7 @@ internal class CompositeSeam(
 
     // Only its roster is used: this seam's state is its plies', and [stateGate] holds it.
     private val roster = RosterGate(selfId, EmptyRoster.SaysNothing)
-    override val peers: StateFlow<Set<PeerId>> = roster.peers
+    override val peers: StateFlow<Roster> = roster.peers
 
     private val tally = ArrivalTally<PlyLink>(peers)
 

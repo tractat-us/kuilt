@@ -24,6 +24,7 @@ morning-report-*.md
 
 # Device logs pulled by spike/collect-logs.sh — evidence from a hardware run, not source
 spike-logs/
+phone-checks/
 
 # Xcode per-user data (spike/ Xcode project)
 **/xcuserdata/

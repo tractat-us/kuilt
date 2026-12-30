@@ -85,7 +85,12 @@ internal class PeerTable(
         test.spectatingPeer(loom.weave(Rendezvous.Existing(InMemoryTag(id), selfId = PeerId(id))), seed = ++runs)
     }
 
-    fun host(peerCount: Int, spectators: Int = 0, storage: RaftStorage = InMemoryRaftStorage()): suspend CoroutineScope.(Seam, Long, () -> Instant) -> GameSession =
+    fun host(
+        peerCount: Int,
+        spectators: Int = 0,
+        storage: RaftStorage = InMemoryRaftStorage(),
+        placement: ConsensusPlacement = ConsensusPlacement.SessionOwned,
+    ): suspend CoroutineScope.(Seam, Long, () -> Instant) -> GameSession =
         { seam, seed, wallClock ->
             gameHost(
                 seam,
@@ -94,6 +99,7 @@ internal class PeerTable(
                 allowSpectators = spectators > 0,
                 maxSpectators = spectators,
                 storage = storage,
+                placement = placement,
                 raftConfig = fastRaftConfig(seed),
                 livenessConfig = livenessConfig,
                 clock = wallClock,

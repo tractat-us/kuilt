@@ -62,7 +62,8 @@ val deliberatelyUnpublished = setOf(
     ":demo-tap", // Patchwork demo reach-in harness (plain kotlinJvm application, never published)
     ":demo-workspace-state", // agent-workspace M1 state probe (plain KMP jvm, never published)
 ) + if (providers.gradleProperty("includeSpike").isPresent) {
-    setOf(":spike") // Phase-0 kuilt-nw connectivity spike (#1403), opt-in via -PincludeSpike; throwaway
+    // Phase-0 kuilt-nw connectivity spike (#1403) and the Android app of its phone checks, opt-in via -PincludeSpike; throwaway
+    setOf(":spike", ":spike-nearby")
 } else {
     emptySet()
 } + setOfNotNull(guardProbeModule) // mutation-receipt probe (#2272), opt-in; see the block above

@@ -96,11 +96,11 @@ final class Model: ObservableObject {
         stormProbe.start(onLine: sink)
     }
 
-    /// #4368 measurement: `stall-send` broadcasts, `stall-read` is stopped from outside by `stalled-reader.sh`.
-    func startStalled(role: String, frame: Int32, gap: Int32, seconds: Int32) {
+    /// One phone of a run in PHONE-CHECKS.md. A Mac starts it, with e.g. `stall-send frame=65536 gap=100 seconds=120`.
+    func startStalled(arguments: [String]) {
         guard !running else { return }
-        begin("stall-" + role)
-        stalledProbe.start(role: role, frameBytes: frame, gapMs: gap, seconds: seconds, onLine: sink)
+        begin("stall-" + (arguments.first ?? ""))
+        stalledProbe.start(arguments: arguments, onLine: sink)
     }
 
     private func begin(_ role: String) {
@@ -302,15 +302,10 @@ struct ContentView: View {
             // per element, but the recover launch passes both-looking args nowhere near each
             // other only by convention, and ordering the specific case first is the same
             // discipline the `-s4`/`-s6` variants above already needed.
-            // Numbers for the stalled-reader roles, e.g. `stall-send frame=65536 gap=100 seconds=120`.
-            func number(_ name: String, _ standard: Int32) -> Int32 {
-                args.first { $0.hasPrefix(name + "=") }.flatMap { Int32($0.dropFirst(name.count + 1)) } ?? standard
-            }
-            if let stall = args.first(where: { $0 == "stall-send" || $0 == "stall-read" }) {
-                model.startStalled(
-                    role: String(stall.dropFirst("stall-".count)),
-                    frame: number("frame", stall == "stall-send" ? 65_536 : 0), gap: number("gap", 100), seconds: number("seconds", 120)
-                )
+            // The roles of PHONE-CHECKS.md, e.g. `stall-send frame=65536 gap=100 seconds=120`. Kotlin reads the numbers.
+            if let stall = args.firstIndex(where: { $0.hasPrefix("stall-") }) {
+                let role = String(args[stall].dropFirst("stall-".count))
+                model.startStalled(arguments: [role] + args[(stall + 1)...].filter { $0.contains("=") })
             }
             else if args.contains("storm-cost") { model.startStormCost() }
             else if args.contains("presence-cost") { model.startPresenceCost() }

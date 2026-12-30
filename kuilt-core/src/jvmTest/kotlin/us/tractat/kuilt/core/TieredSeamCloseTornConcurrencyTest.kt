@@ -49,7 +49,7 @@ class TieredSeamCloseTornConcurrencyTest {
         private val _state = MutableStateFlow<SeamState>(SeamState.Woven)
         override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
         override val state: StateFlow<SeamState> get() = _state
-        override val peers: StateFlow<Set<PeerId>> = MutableStateFlow(setOf(selfId))
+        override val peers: StateFlow<Roster> = MutableStateFlow(Roster(selfId))
 
         // Never completes on its own — the tiered seam's incoming teardown is irrelevant to the
         // state race; keeping it open avoids the spool closing early and adding unrelated noise.

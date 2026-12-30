@@ -3,6 +3,7 @@
 package us.tractat.kuilt.game
 
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -20,6 +21,7 @@ import us.tractat.kuilt.raft.InMemoryRaftStorage
 import us.tractat.kuilt.raft.LogEntry
 import us.tractat.kuilt.raft.LogNeedsUpdateException
 import us.tractat.kuilt.raft.NodeId
+import us.tractat.kuilt.raft.NotLeaderException
 import us.tractat.kuilt.raft.RaftStorage
 import us.tractat.kuilt.raft.Snapshot
 import us.tractat.kuilt.raft.StoredSnapshot
@@ -135,6 +137,46 @@ class TooOldForTheGameTest {
             { assertEquals(writes, store.writes) },
             { assertEquals(IN_GAME, another.outcome(), "zed can host") },
         )
+    }
+
+    /**
+     * An app may close its store as soon as it has the exception. A closed node still writes what was on its way to it, and fails a later request once that is
+     * done (`EngineTeardownTest`).
+     */
+    @Test
+    fun `a host is told so only once his node has written the last of it`() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val node = FakeRaftNode(selfId = NodeId("host")).apply { setNeedsUpdate(true) }
+        node.readIndexBehavior = {
+            delay(100.milliseconds)
+            throw NotLeaderException("node is closed")
+        }
+        val peers = PeerTable(this)
+        val old = peers.start("host", peers.host(peerCount = 1, placement = ConsensusPlacement.preBuilt(node)))
+        peers.advance(90.milliseconds)
+        val outcomeBefore = old.outcome()
+        peers.advance(1.seconds)
+
+        assertAll(
+            { assertEquals("still waiting", outcomeBefore) },
+            { assertEquals("LogNeedsUpdateException", old.outcome()) },
+        )
+    }
+
+    /** He is on a bad link. What he has to know is still that he must update. */
+    @Test
+    fun `a host whose link goes while his log is read is told so too`() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val peers = PeerTable(this)
+        val stored = tooNew()
+        val slow = object : RaftStorage by stored {
+            override suspend fun term(): Long = stored.term().also { delay(100.milliseconds) }
+        }
+        val old = peers.start("host", peers.host(peerCount = 1, storage = slow))
+        peers.advance(50.milliseconds)
+        assertEquals("still waiting", old.outcome(), "rig: his log is not read yet")
+        old.seam.close()
+        peers.advance(1.seconds)
+
+        assertEquals("LogNeedsUpdateException", old.outcome())
     }
 
     /** These two make the link themselves, so the app has nothing to close it with either. */

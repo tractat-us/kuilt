@@ -87,7 +87,7 @@ API and a `@Test` that reads a gate and returns early reports **passed**, not `s
   launders the proof of a malformed or forged frame into a valid-looking value, and the forger
   simply receives whichever in-range value the reshaping picks.
 - **A seam's `peers` is a `RosterGate`, not a bare `MutableStateFlow<Set<PeerId>>`** (`:kuilt-core`, `public`), unless
-  its roster never changes but for the close. No lexical guard backs this (#2654): of the 23 bare flows of peer
+  its roster never changes but for the close, and then it holds a `Roster`, which cannot lack the seam's own id. No lexical guard backs this (#2654): of the 23 bare flows of peer
   ids in production sources, 10 are the roster of a `Seam` or `Room` and 13 are something else, such as who has yet to
   answer. The text of the two is the same, so it takes types to tell them apart.
   `SeamConformanceSuite.peersCollapseToSelfIdWhenTorn` holds each fabric to the result.

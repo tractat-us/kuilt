@@ -13,6 +13,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.fabric.connectionPair
 import kotlin.coroutines.coroutineContext
@@ -258,7 +259,7 @@ class MeshSeamBestEffortCloseTest {
         assertAll(
             { assertEquals(listOf(PeerId("conn-rejected")), closed.value, "the rejected conn must be closed") },
             {
-                assertEquals(
+                assertEquals<Set<PeerId>?>(
                     setOf(self, admitted),
                     mesh?.peers?.value,
                     "rejection is per-link and non-fatal: a rejected conn whose close mints a cancellation " +

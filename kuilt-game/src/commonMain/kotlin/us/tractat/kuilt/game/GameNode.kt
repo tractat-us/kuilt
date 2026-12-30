@@ -33,6 +33,7 @@ import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.TransportCapability
+import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.liveness.HeartbeatPartitionDetector
@@ -562,7 +563,9 @@ public suspend fun CoroutineScope.gameHost(
     if (!node.leadsUnlessTooOld()) {
         // The caller gets no session to close these with.
         withContext(NonCancellable) { node.close() }
-        presence.declareVacate()
+        // It fails if the link has gone. The app has to learn all the same that it must update.
+        runCatchingCancellable { presence.declareVacate() }
+        node.awaitLastWrite()
         throw LogNeedsUpdateException()
     }
 
@@ -654,7 +657,8 @@ public suspend fun CoroutineScope.gameHost(
  * @throws RosterFullException if the host has already filled all seats and this peer is not in
  *   the final voter set.
  * @throws JoinTimeoutException if neither admission nor a roster-full signal arrives within
- *   [joinAdmissionTimeout].
+ *   [joinAdmissionTimeout]. After this one and [RosterFullException] this peer's node goes on until the scope is cancelled (#4942). So
+ *   call this in a scope of its own, and cancel that before another try with the same [storage].
  *
  * @sample us.tractat.kuilt.game.sampleGameHostJoin
  */
@@ -786,7 +790,8 @@ public suspend fun CoroutineScope.gameJoin(
  * @throws IllegalArgumentException if [placement] does not seat [AuthoritySeating.SessionPeers].
  * @throws SpectatorsClosedException if the host has spectators disabled or the cap is full.
  * @throws SpectateTimeoutException if neither admission nor a spectators-closed signal arrives
- *   within [spectateAdmissionTimeout].
+ *   within [spectateAdmissionTimeout]. After this one and [SpectatorsClosedException] this peer's node goes on until the scope is
+ *   cancelled (#4942). So call this in a scope of its own, and cancel that before another try with the same [storage].
  */
 public suspend fun CoroutineScope.gameSpectate(
     seam: Seam,
@@ -922,6 +927,11 @@ private fun RaftNode.aLeaderSpeaks(): Flow<Boolean> = combine(leader, groupWaits
 /** [RaftNode.awaitLeadership], which would wait for good on a node that is too old for its log. Returns `false` on such a node. */
 private suspend fun RaftNode.leadsUnlessTooOld(): Boolean =
     combine(role, needsUpdate) { role, tooOld -> if (tooOld) false else if (role is RaftRole.Leader) true else null }.filterNotNull().first()
+
+/** For a node that was closed: it still writes what was on its way to it, and fails a later request once that is done. */
+private suspend fun RaftNode.awaitLastWrite() {
+    runCatchingCancellable { readIndex() }
+}
 
 /** Runs [host] on a [seam] that the caller of the entry point never sees, and closes it if nobody can host there because this app is too old. */
 internal suspend fun closedIfTooOld(seam: Seam, host: suspend (Seam) -> GameSession): GameSession =

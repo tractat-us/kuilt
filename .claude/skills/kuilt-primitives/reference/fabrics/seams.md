@@ -7,7 +7,7 @@ Rows pair `;`-separated groups in order.
 
 |You're about to write…|Use instead|Jump to|
 |---|---|---|
-|a peer-supplied id straight into a `Set<PeerId>`|`PeerIdentityRegistry`|`fabrics.md#a-peer-id-off-the-wire-straight-into-a-setpeerid`|
+|a peer-supplied id straight into a `Set<PeerId>`|`fabricMesh`/`peerMesh`, which greets and judges it|`fabrics.md#a-peer-id-off-the-wire-straight-into-a-setpeerid`|
 |a 4-byte length prefix, a reassembly loop over a socket|`framed()` → `greeted()`|`fabrics.md#your-own-transport`|
 |that, over plain TCP|`TcpLoom.host`/`.join`|`fabrics.md#plain-tcp-is-already-assembled`|
 |looping a frame back to yourself, a `peers.forEach { sendTo(it, …) }` fan-out|`broadcast`; `sendTo(selfId, …)` throws|`fabrics.md#sending-to-yourself`|
@@ -16,7 +16,7 @@ Rows pair `;`-separated groups in order.
 |`collectLatest`, `mapLatest` before `pumpIn`, work the next item should cancel|`Flow.pumpLatestIn`|`fabrics.md#when-the-next-item-should-cancel-the-last-ones-work`|
 |a `MutableStateFlow<SeamState>` or a `closed` flag|`SeamStateGate`|`fabrics.md#a-seams-terminal-state`|
 |a `catch (IllegalStateException)` round a send that reads `state` to tell a tear from a bug|`SeamTorn`|`fabrics.md#a-send-that-a-torn-seam-refused`|
-|a `MutableStateFlow<Set<PeerId>>` for a seam's `peers`; a closed seam that still lists peers|`RosterGate` + `EmptyRoster`|`fabrics.md#who-a-seam-can-reach`|
+|a `MutableStateFlow<Set<PeerId>>` for a seam's `peers`; a closed seam that still lists peers; `others + selfId` by hand|`RosterGate` + `EmptyRoster`; `Roster`|`fabrics.md#who-a-seam-can-reach`|
 |a drop counter or timestamp so that a hub drops the dead link and not the new one|a plain dial, which wins|`fabrics.md#a-peer-that-comes-back`|
 |a redial of a peer still in `peers`, since the app came back or the network changed; closing the old link first|`Mesh.addLink(conn, redialOf = peer)`, and its `AddedLink`|`fabrics.md#a-peer-that-comes-back`|
 |a timeout round `broadcast`, a queue in front of a mesh, a guess from `peers` why somebody left|`MeshLimits`, and `MeshEvent` in the mesh's `onEvent`|`fabrics.md#how-long-a-mesh-waits-and-what-it-did`|

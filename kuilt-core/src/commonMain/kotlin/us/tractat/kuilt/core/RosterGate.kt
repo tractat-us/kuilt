@@ -32,13 +32,15 @@ public class RosterGate(
     internal val whenEmpty: EmptyRoster,
     others: Set<PeerId> = emptySet(),
 ) {
-    /** [others] never has [selfId] in it. A torn seam has none, and nothing follows it. [met]: somebody has been there. */
-    private data class Standing(val others: Set<PeerId>, val peers: Set<PeerId>, val state: SeamState, val met: Boolean)
+    /** A torn seam has no others, and nothing follows it. [met]: somebody has been there. */
+    private data class Standing(val peers: Roster, val state: SeamState, val met: Boolean) {
+        val others: Set<PeerId> get() = peers.others
+    }
 
     private val standing = MutableStateFlow(live(others - selfId, met = false))
 
     /** This peer and everybody it can reach. */
-    public val peers: StateFlow<Set<PeerId>> = ProjectedStateFlow(standing) { it.peers }
+    public val peers: StateFlow<Roster> = ProjectedStateFlow(standing) { it.peers }
 
     /** What [EmptyRoster] makes of [peers], until [SeamState.Torn]. */
     public val state: StateFlow<SeamState> = ProjectedStateFlow(standing) { it.state }
@@ -81,10 +83,10 @@ public class RosterGate(
             is EmptyRoster.WaitsThenEnds -> !hasMet
             EmptyRoster.SaysNothing, is EmptyRoster.Ends -> false
         }
-        return Standing(others, others + selfId, if (waiting) SeamState.Weaving else SeamState.Woven, hasMet)
+        return Standing(Roster(selfId, others), if (waiting) SeamState.Weaving else SeamState.Woven, hasMet)
     }
 
-    private fun torn(reason: CloseReason) = Standing(emptySet(), setOf(selfId), SeamState.Torn(reason), met = true)
+    private fun torn(reason: CloseReason) = Standing(Roster(selfId), SeamState.Torn(reason), met = true)
 }
 
 /** What it means for a seam that nobody else is there. */

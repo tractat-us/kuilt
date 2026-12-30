@@ -165,6 +165,7 @@ The matrix takes about 45 minutes with four runs at once (`JOBS=4`) on a busy la
   unlikely to go on, and not impossible. In the same way it does not say how late a too-old node stands.
 - **A second turn while another voter still catches up.** The code gives it after a wait. Without a wait it is `sameAgain`, which goes round for ever, so the model cannot have it. In the model every voter that is up gets the log in the end. In a network one may not, and
   the wait is there for that. The model does not show that it is long enough, nor when the group says that it waits. That rests on `CaretakerTest`.
+- **A voter that can read the log, but that the caretaker alone cannot reach** (#4943). The others hear the caretaker and refuse that voter, so the group waits. *Able* leaves it out, since it asks for a voter that the one elected can reach.
 - **Reads, proposals that wait, and what the app is told.** `session.md` says what they do.
 - **The fields that say who is too old, and who is a caretaker.** The model looks at the other node itself. In the code the answer to a copy says it, and nobody but the caretaker writes to that log in its term. So the answer stays true.
 - **A group that today's Raft leaves stuck as well.** `randomChange` found one, with no entry in it that is too new for anybody. A leader wrote a change that makes a learner a voter, and only it has that change. Another leader's

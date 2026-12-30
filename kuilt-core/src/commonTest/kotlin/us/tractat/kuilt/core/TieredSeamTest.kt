@@ -415,9 +415,9 @@ class TieredSeamTest {
         override val selfId: PeerId,
         initialPeers: Set<PeerId>,
     ) : Seam {
-        private val _peers = MutableStateFlow(initialPeers)
+        private val _peers = MutableStateFlow(Roster(selfId, initialPeers))
         override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
-        override val peers: StateFlow<Set<PeerId>> = _peers
+        override val peers: StateFlow<Roster> = _peers
 
         private val _state = MutableStateFlow<SeamState>(SeamState.Woven)
         override val state: StateFlow<SeamState> = _state
@@ -426,7 +426,7 @@ class TieredSeamTest {
 
         /** Conforming: `Seam.peers` collapses to `{ selfId }` *before* the terminal latch (#1816). */
         fun tear(reason: CloseReason) {
-            _peers.value = setOf(selfId)
+            _peers.value = Roster(selfId)
             _state.value = SeamState.Torn(reason)
         }
 
@@ -437,7 +437,7 @@ class TieredSeamTest {
 
         /** **Non-conforming.** A torn fabric reaches nobody, so no real seam emits this. */
         fun admitWhileTorn(peer: PeerId) {
-            _peers.value = _peers.value + peer
+            _peers.value = Roster(selfId, _peers.value.others + peer)
         }
 
         override suspend fun broadcast(payload: ByteArray) = Unit

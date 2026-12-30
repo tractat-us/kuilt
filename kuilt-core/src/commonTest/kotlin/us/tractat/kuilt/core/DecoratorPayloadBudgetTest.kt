@@ -460,7 +460,7 @@ private class BudgetedSeam(
         budget = bytes
     }
 
-    override val peers: StateFlow<Set<PeerId>> = MutableStateFlow(setOf(selfId))
+    override val peers: StateFlow<Roster> = MutableStateFlow(Roster(selfId))
     override val state: StateFlow<SeamState> = MutableStateFlow(SeamState.Woven)
     override val incoming: Flow<Swatch> = emptyFlow()
 

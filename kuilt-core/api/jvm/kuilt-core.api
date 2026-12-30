@@ -407,33 +407,6 @@ public final class us/tractat/kuilt/core/PeerIdKt {
 	public static final fun freshPeerId ()Ljava/lang/String;
 }
 
-public final class us/tractat/kuilt/core/PeerIdentityRegistry {
-	public synthetic fun <init> (Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun bind-t5-yf_A (Ljava/lang/String;Ljava/lang/Object;)Lus/tractat/kuilt/core/PeerIdentityRegistry$BindResult;
-	public final fun clear ()V
-	public final fun getPeers ()Ljava/util/Set;
-	public final fun holderOf-ngToHgY (Ljava/lang/String;)Ljava/lang/Object;
-	public final fun idHeldBy-tx2eHEg (Ljava/lang/Object;)Ljava/lang/String;
-	public final fun unbind-t5-yf_A (Ljava/lang/String;Ljava/lang/Object;)Z
-}
-
-public final class us/tractat/kuilt/core/PeerIdentityRegistry$BindResult : java/lang/Enum {
-	public static final field ALREADY_BOUND Lus/tractat/kuilt/core/PeerIdentityRegistry$BindResult;
-	public static final field BOUND Lus/tractat/kuilt/core/PeerIdentityRegistry$BindResult;
-	public static final field COLLISION Lus/tractat/kuilt/core/PeerIdentityRegistry$BindResult;
-	public static final field REFUSED_BLANK Lus/tractat/kuilt/core/PeerIdentityRegistry$BindResult;
-	public static final field REFUSED_SELF Lus/tractat/kuilt/core/PeerIdentityRegistry$BindResult;
-	public static fun getEntries ()Lkotlin/enums/EnumEntries;
-	public static fun valueOf (Ljava/lang/String;)Lus/tractat/kuilt/core/PeerIdentityRegistry$BindResult;
-	public static fun values ()[Lus/tractat/kuilt/core/PeerIdentityRegistry$BindResult;
-}
-
-public final class us/tractat/kuilt/core/PeerIdentityRejectedException : java/lang/Exception {
-	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
-	public final fun getEndpoint ()Ljava/lang/String;
-	public final fun getReason ()Ljava/lang/String;
-}
-
 public final class us/tractat/kuilt/core/PeerNotConnected : java/lang/IllegalStateException {
 	public synthetic fun <init> (Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun getPeer-PaHlmAU ()Ljava/lang/String;
@@ -591,6 +564,17 @@ public final class us/tractat/kuilt/core/RoomHubSeam : us/tractat/kuilt/core/Pri
 	public fun sendTo-PW_baCY (Ljava/lang/String;[BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
+public final class us/tractat/kuilt/core/Roster : kotlin/collections/AbstractSet {
+	public synthetic fun <init> (Ljava/lang/String;Ljava/util/Set;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/util/Set;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun contains (Ljava/lang/Object;)Z
+	public fun contains-ngToHgY (Ljava/lang/String;)Z
+	public final fun getOthers ()Ljava/util/Set;
+	public final fun getSelf-PaHlmAU ()Ljava/lang/String;
+	public fun getSize ()I
+	public fun iterator ()Ljava/util/Iterator;
+}
+
 public final class us/tractat/kuilt/core/RosterGate {
 	public synthetic fun <init> (Ljava/lang/String;Lus/tractat/kuilt/core/EmptyRoster;Ljava/util/Set;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public synthetic fun <init> (Ljava/lang/String;Lus/tractat/kuilt/core/EmptyRoster;Ljava/util/Set;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
@@ -598,6 +582,10 @@ public final class us/tractat/kuilt/core/RosterGate {
 	public final fun getState ()Lkotlinx/coroutines/flow/StateFlow;
 	public final fun tear (Lus/tractat/kuilt/core/CloseReason;)Z
 	public final fun update (Lkotlin/jvm/functions/Function1;)Lus/tractat/kuilt/core/RosterUpdate;
+}
+
+public final class us/tractat/kuilt/core/RosterKt {
+	public static final fun asRosterOf-fVQFtjk (Lkotlinx/coroutines/flow/StateFlow;Ljava/lang/String;)Lkotlinx/coroutines/flow/StateFlow;
 }
 
 public final class us/tractat/kuilt/core/RosterUpdate : java/lang/Enum {

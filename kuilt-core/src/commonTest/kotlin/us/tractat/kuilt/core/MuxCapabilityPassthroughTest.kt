@@ -117,7 +117,7 @@ private class CapabilityReportingSeam(initial: TransportCapability) : Seam {
     private val _capability = MutableStateFlow(initial)
 
     override val selfId: PeerId = PeerId("mux-capability-base")
-    override val peers: StateFlow<Set<PeerId>> = MutableStateFlow(setOf(PeerId("mux-capability-base")))
+    override val peers: StateFlow<Roster> = MutableStateFlow(Roster(selfId))
     override val state: StateFlow<SeamState> = MutableStateFlow(SeamState.Woven)
     override val capability: StateFlow<TransportCapability> = _capability.asStateFlow()
     override val incoming: Flow<Swatch> = emptyFlow()
