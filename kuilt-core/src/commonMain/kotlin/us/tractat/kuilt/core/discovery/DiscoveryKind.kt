@@ -8,18 +8,13 @@ package us.tractat.kuilt.core.discovery
  * modules can supply their own kinds without amending `:kuilt-core` —
  * mirroring the policy on [us.tractat.kuilt.core.Tag].
  *
- * The two kinds defined today are [Mdns] (Bonjour over the LAN) and
- * [Multipeer] (Apple's MultipeerConnectivity). No kuilt module produces
- * [Multipeer] any more; it stays for a consumer's own browser.
+ * [Mdns] (Bonjour over the LAN) is the one kind defined here. For a browser of your own, declare an
+ * `object` that implements this interface, with an [id] that no other kind in your app has.
  */
 public interface DiscoveryKind {
     public val id: String
 
     public object Mdns : DiscoveryKind {
         override val id: String = "mdns"
-    }
-
-    public object Multipeer : DiscoveryKind {
-        override val id: String = "multipeer"
     }
 }
