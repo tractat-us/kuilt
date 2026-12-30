@@ -57,7 +57,7 @@ class RpcConnection(private val session: RpcSession) : Connection {
 
     override suspend fun close() = session.close()
 
-    override suspend fun abort() = session.close() // allowed, since that waits for nobody
+    override suspend fun abort() = session.cancel() // and not close(), which leaves a waiting send where it is
 }
 ```
 
@@ -69,8 +69,8 @@ What each member owes:
 - **`incoming` gives whole messages in order, and loses none.** kuilt collects it once. When the link is over, the flow ends, and it throws if the stream was cut in the middle of
   a message.
 - **`close` returns without waiting for the other end,** and may be called twice. What was sent before it may still go out.
-- **`abort` cuts the link now.** kuilt calls it for a device that has stopped reading, where `close` could wait for ever. So it may be `close` only if
-  that neither flushes, nor blocks, nor waits for the other end. It also ends a `send` that is waiting.
+- **`abort` cuts the link now, and ends a `send` that is waiting.** kuilt calls it for a device that has stopped reading, where `close` could wait for ever. That a call returns at once
+  is not enough: the `close` of many libraries does, and leaves a waiting `send` where it is. So call the hard end of your library here. It is often named `cancel`, `abort` or `terminate`.
 
 `send` need not wait until the other end has read a message. kuilt counts what the other end has taken, and stays at most 256 KiB ahead.
 

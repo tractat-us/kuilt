@@ -53,7 +53,7 @@ class RpcConnection(private val session: RpcSession) : Connection {
 
     override suspend fun close() = session.close()
 
-    override suspend fun abort() = session.close() // allowed, since that waits for nobody
+    override suspend fun abort() = session.cancel() // and not close(), which leaves a waiting send where it is
 }
 
 data class RpcAddress(val server: RpcServer) : Tag {

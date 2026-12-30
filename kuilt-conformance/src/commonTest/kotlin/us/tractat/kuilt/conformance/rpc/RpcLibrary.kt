@@ -4,6 +4,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ClosedSendChannelException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.receiveAsFlow
 
 /**
@@ -14,8 +15,8 @@ import kotlinx.coroutines.flow.receiveAsFlow
 class RpcSession internal constructor(private val leaving: Channel<ByteArray>, private val arriving: Channel<ByteArray>) {
     val maxMessageBytes: Int get() = 1024 * 1024
 
-    /** What the other end sent. It ends when either end is closed. */
-    val messages: Flow<ByteArray> = arriving.receiveAsFlow()
+    /** What the other end sent. It ends when either end has closed or cancelled the session. */
+    val messages: Flow<ByteArray> = arriving.receiveAsFlow().catch { if (it !is CancellationException) throw it }
 
     suspend fun send(message: ByteArray) {
         try {
@@ -25,10 +26,16 @@ class RpcSession internal constructor(private val leaving: Channel<ByteArray>, p
         }
     }
 
-    /** Neither end can send any more. What has arrived can still be read. It waits for nobody. */
+    /** The polite end: nobody can begin a [send] any more. What was sent can still be read, and a [send] that waits for room goes on waiting. */
     fun close() {
         leaving.close()
         arriving.close()
+    }
+
+    /** The hard end: it also ends a [send] that waits for room, and what nobody has read is lost. */
+    fun cancel() {
+        leaving.cancel()
+        arriving.cancel()
     }
 }
 
