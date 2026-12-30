@@ -408,6 +408,18 @@ class CaretakerTest {
         assertN1LeadsSoon(g)
     }
 
+    /** `n2` can read the log and gets a long snapshot, but it is a learner. */
+    @Test
+    fun aSnapshotForALearnerHoldsUpNobody() = raftRunTest {
+        val voters = listOf(n1, o, o2, o3)
+        val g = group(voters + n2, up = emptySet(), voters = ClusterConfig(voters.toSet(), learners = setOf(n2)), onlyOWinsFirst = Int.MAX_VALUE, budget = 1024)
+        g.startWithASnapshot(on = voters, bytes = 2_000_000)
+        g.sim.network.setLinkPace(o, n2, 100_000, window = 2048)
+        g.sim.partition(setOf(n1), setOf(n2, o2, o3))
+        (voters + n2).forEach { g.sim.restart(it) }
+        assertN1LeadsSoonAfterItsNextTurn(g)
+    }
+
     /**
      * `n1` hears only `o` for a while and stands in vain, and the snapshot for `n2` never gets there. Then `n1`'s links are back, just after a turn. It has to
      * lead within one longest wait, which is 320 ms here. That was half as long again as the fault had lasted.
@@ -415,6 +427,10 @@ class CaretakerTest {
     private suspend fun TestScope.assertLedSoonAfterN1IsBack(refusedBy: NodeId? = null, loses: (InMemoryRaftNetwork.Sent) -> Boolean = { false }) {
         val g = groupWithN1CutOff(bytes = 100_000, takesOnlyHalf = refusedBy)
         g.losesToo = loses
+        assertN1LeadsSoonAfterItsNextTurn(g)
+    }
+
+    private suspend fun TestScope.assertN1LeadsSoonAfterItsNextTurn(g: Group) {
         delay(10.seconds)
         val had = g.turns.size
         g.sim.awaitTrue("n1 has one more turn", within = 20.seconds) { g.turns.size > had }

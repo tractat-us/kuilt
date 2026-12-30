@@ -4,6 +4,7 @@ package us.tractat.kuilt.raft
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.job
 import kotlinx.coroutines.test.TestScope
 import us.tractat.kuilt.raft.internal.SuccessorSearch
@@ -12,7 +13,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
-/** What [SuccessorSearch] leaves running. Whom it chooses, and when, is in `CaretakerTest`. */
+/** What [SuccessorSearch] leaves running, and whose snapshot counts. Whom else it chooses, and when, is in `CaretakerTest`. */
 class SuccessorSearchTest {
     private val voter = NodeId("n1")
 
@@ -31,6 +32,24 @@ class SuccessorSearchTest {
         search.begin(setOf(voter))
         search.forget()
         assertEquals(0, running(scope))
+    }
+
+    /** The longer wait is there for a voter that had no turn yet. This one gets its snapshot anew before each of its turns. */
+    @Test
+    fun aVoterThatHadATurnDoesNotWaitForItsOwnSnapshot() = raftRunTest {
+        val search = SuccessorSearch(backgroundScope, shortestWait = 1.seconds)
+        search.begin(setOf(voter))
+        search.answered(voter, tooOld = false)
+        var bytes = 0L
+        repeat(8) {
+            search.handedOverTo(voter)
+            search.hasOfItsSnapshot(voter, ++bytes)
+        }
+        repeat(33) {
+            search.hasOfItsSnapshot(voter, ++bytes)
+            delay(1.seconds)
+        }
+        assertTrue(search.isNext(voter, upToDate = setOf(voter), heardSince = setOf(voter)), "32 waits have gone by")
     }
 
     private fun TestScope.searchThatWaits(): Pair<SuccessorSearch, CoroutineScope> {
