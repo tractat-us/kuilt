@@ -517,8 +517,8 @@ So on Apple a link does not wait there. Its reading loop, writer and clock run o
 (`keepingTime` in `:kuilt-core`), which gets a thread even when every core is taken. The reading loop has to be there with the
 clock. If only the clock kept time, a busy device would let go a peer whose reports it had not read. The bytes that `:kuilt-nw`
 takes from its sockets come in on such a queue too, for the same reason. So does the word that a connection has closed, 100 ms behind
-its last bytes. If that is late, the clock ends the link instead, after `stallBound`, and a peer that has come back waits as long
-until the app reads it. Both timers that tell a far end that the app goes on run
+its last bytes. If that is late, the clock ends the link instead, once its path has been out for `pathBound`, and a peer that has come
+back waits as long until the app reads it. Both timers that tell a far end that the app goes on run
 there as well: `AppProgress.giveSigns` and `PeerArrivals.awaitRoom`.
 
 A room's pings, the Raft leader's heartbeats and those of `LeasedPresence` only wait there, and go on where they always ran. A loop
