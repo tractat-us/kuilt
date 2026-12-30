@@ -41,6 +41,15 @@ tasks.withType<Test>().configureEach {
     jvmArgs("--enable-native-access=ALL-UNNAMED")
 }
 
+// `*AppLoadTest` keeps every core busy for some seconds (#4978), so it is left out of every test task unless
+// `-Papple.load.tests=true`. The nightly passes that on macosArm64, in a step of its own once the other tests are through.
+// On `AbstractTestTask`, since a native test task is no `Test`. What is left out has no row in the results
+// (`forbidRuntimeSelfSkippingProbe`).
+val runAppleLoad = providers.gradleProperty("apple.load.tests").orNull == "true"
+tasks.withType<AbstractTestTask>().configureEach {
+    if (!runAppleLoad) filter.excludeTestsMatching("*AppLoadTest")
+}
+
 kotlin {
     sourceSets {
         commonMain.dependencies {
