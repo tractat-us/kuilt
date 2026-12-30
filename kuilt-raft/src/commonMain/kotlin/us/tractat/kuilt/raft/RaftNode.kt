@@ -575,6 +575,9 @@ public interface RaftNode {
      * ([propose]/[readIndex]/[changeMembership]/[transferLeadership] and the internal commit-cut) so no
      * caller's `await()` hangs.
      *
+     * What had reached this node before is still handled and written to its storage, and that can go on after this returns. A later
+     * request, such as [readIndex], fails once it is done.
+     *
      * Idempotent. This is **not** the same as cancelling the owning [CoroutineScope]: coroutines whose
      * lifecycle is tied directly to the scope — notably the transport-message and snapshot collectors
      * launched at construction, and messages that a slow peer has not taken yet — end only when that scope is cancelled. For a full teardown that also
