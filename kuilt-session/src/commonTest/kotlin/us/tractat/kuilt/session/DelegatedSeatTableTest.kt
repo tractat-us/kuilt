@@ -90,8 +90,14 @@ class DelegatedSeatTableTest {
 
     /** A pass given for anyone but whom the agent shows now counts for nothing: the same as no pass, everywhere. */
     @Test
-    fun aPassGivenForAnotherCountsForNothing() = runTest {
-        val differing = SEATS.flatMap { mine ->
+    fun aPassGivenForAnotherCountsForNothing() = runTest { passesForOthersCountForNothing(SEATS.take(4)) }
+
+    /** The other half of the table. */
+    @Test
+    fun aPassGivenForAnotherCountsForNothingInTheOtherSeats() = runTest { passesForOthersCountForNothing(SEATS.drop(4)) }
+
+    private suspend fun TestScope.passesForOthersCountForNothing(seats: String) {
+        val differing = seats.flatMap { mine ->
             SEATS.flatMap { theirs ->
                 BASES.flatMap { shown ->
                     val without = exchange(mine, theirs, shown, pass = null, admits = true)

@@ -15,6 +15,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.raft.InMemoryRaftStorage
+import us.tractat.kuilt.raft.RaftConfig
 import us.tractat.kuilt.raft.RaftNode
 import us.tractat.kuilt.raft.RaftStorage
 import us.tractat.kuilt.crdt.ReplicaId
@@ -42,8 +43,10 @@ internal class Life(val seam: Seam, private val scope: CoroutineScope, private v
         seam.close()
     }
 
+    val answered: Boolean get() = game.isCompleted
+
     fun outcome(): String = when {
-        !game.isCompleted -> "still waiting"
+        !answered -> "still waiting"
         else -> game.getCompletionExceptionOrNull()?.let { it::class.simpleName } ?: IN_GAME
     }
 
@@ -56,16 +59,31 @@ internal class Life(val seam: Seam, private val scope: CoroutineScope, private v
     fun boardEntryOf(id: String): String? = game.getCompleted().lobbyPresence?.slotOf(ReplicaId(id))?.value
 }
 
-/** Peers that come and go through the real entry points, each run on a scope and a link of its own. */
+/** Longer than any of the calls waits for an answer. */
+private val LONGER_THAN_A_CALL_WAITS = 11.seconds
+
+/**
+ * Peers that come and go through the real entry points, each run on a scope and a link of its own.
+ *
+ * Nearly all of a test's work is heartbeats. So one that waits for seconds, and is not about elections, takes [calmRaftConfig].
+ */
 internal class PeerTable(
     private val test: TestScope,
     private val livenessConfig: HeartbeatConfig? = fastLivenessConfig(),
     private val scope: CoroutineScope = test.backgroundScope,
+    private val raftConfig: (seed: Long) -> RaftConfig = ::fastRaftConfig,
 ) {
     private val loom = InMemoryLoom()
     private var runs = 0L
 
     fun advance(duration: Duration) = test.advance(duration)
+
+    /** Until the call of [life] has answered or given up, and one second more. */
+    fun awaitAnswer(life: Life) {
+        val start = test.testScheduler.currentTime
+        while (!life.answered && test.testScheduler.currentTime - start < LONGER_THAN_A_CALL_WAITS.inWholeMilliseconds) advance(100.milliseconds)
+        advance(1.seconds)
+    }
 
     suspend fun start(
         id: String,
@@ -100,7 +118,7 @@ internal class PeerTable(
                 maxSpectators = spectators,
                 storage = storage,
                 placement = placement,
-                raftConfig = fastRaftConfig(seed),
+                raftConfig = raftConfig(seed),
                 livenessConfig = livenessConfig,
                 clock = wallClock,
                 presenceClock = test.monotonic(),
@@ -116,7 +134,7 @@ internal class PeerTable(
             seam,
             storage = storage,
             placement = placement,
-            raftConfig = fastRaftConfig(seed),
+            raftConfig = raftConfig(seed),
             presenceClock = test.monotonic(),
             presenceRandom = Random(seed),
             presenceWallClock = wallClock.asClock(),
@@ -131,7 +149,7 @@ internal class PeerTable(
             seam,
             storage = storage,
             placement = placement,
-            raftConfig = fastRaftConfig(seed),
+            raftConfig = raftConfig(seed),
             presenceClock = test.monotonic(),
             presenceRandom = Random(seed),
             presenceWallClock = wallClock.asClock(),

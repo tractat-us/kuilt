@@ -43,16 +43,20 @@ class NwCrossingDialsTest {
 
     /** One phone sleeps for long enough to be let go. The other one dials it all the while, and its radio takes the calls. */
     @Test
-    fun numbersStayInOrderAsAPhoneWakes() = nwTest {
-        check(meetings = 30) { random ->
-            phones.last().awake.value = false
-            delay(random.nextInt(9_000, 25_000).milliseconds)
-            phones.last().awake.value = true
-        }
+    fun numbersStayInOrderAsAPhoneWakes() = nwTest { check(seeds = 0..14) { sleepsForAWhile(it) } }
+
+    /** The same with other seeds. In one test, all thirty took longer than a test may on a slow machine. */
+    @Test
+    fun numbersStayInOrderAsAnotherPhoneWakes() = nwTest { check(seeds = 15..29) { sleepsForAWhile(it) } }
+
+    private suspend fun Room.sleepsForAWhile(random: Random) {
+        phones.last().awake.value = false
+        delay(random.nextInt(9_000, 25_000).milliseconds)
+        phones.last().awake.value = true
     }
 
-    private suspend fun TestScope.check(meetings: Int = 100, midSession: suspend Room.(Random) -> Unit) {
-        val runs = List(meetings) { seed -> seed to meeting(Random(seed), midSession) }
+    private suspend fun TestScope.check(seeds: IntRange = 0..99, midSession: suspend Room.(Random) -> Unit) {
+        val runs = seeds.map { seed -> seed to meeting(Random(seed), midSession) }
         assertAll(
             *runs.map { (seed, heard) ->
                 { assertEquals(heard.map { it.sorted().distinct() }, heard, "seed $seed: out of order, or twice") }
@@ -113,7 +117,7 @@ class NwCrossingDialsTest {
     }
 
     private suspend fun say(seam: Seam, phone: SlowRadio, number: Int, pause: Duration = 5.milliseconds) {
-        phone.awake.first { it }
+        if (!phone.awake.value) phone.awake.first { it }   // `first` throws to end a flow, which is slow on Kotlin/Native
         if (seam.peers.value.size > 1) seam.broadcast(number.toString().encodeToByteArray())
         delay(pause)
     }

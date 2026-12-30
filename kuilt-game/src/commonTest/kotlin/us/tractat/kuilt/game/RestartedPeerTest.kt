@@ -120,6 +120,6 @@ class RestartedPeerTest {
 
     private fun withEitherWallClock(body: suspend PeerTable.(back: Duration) -> Unit) =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
-            inEachOf(0..1) { hours, round -> PeerTable(this, scope = round).body(hours.hours) }
+            inEachOf(0..1) { hours, round -> PeerTable(this, scope = round, raftConfig = ::calmRaftConfig).body(hours.hours) }
         }
 }

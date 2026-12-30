@@ -129,13 +129,12 @@ class SpectatorReturnsWithSnapshotTest {
 
     private class Wendy(private val table: Table, private val store: RaftStorage) {
         suspend fun comesBack(storage: RaftStorage = store): Life =
-            table.watcher(WENDY, storage).also { table.peers.advance(LONGER_THAN_THE_CALL_WAITS) }
+            table.watcher(WENDY, storage).also { table.peers.awaitAnswer(it) }
     }
 
     private companion object {
         const val HOST = "host"
         const val ADA = "ada"
         const val WENDY = "wendy"
-        val LONGER_THAN_THE_CALL_WAITS = 11.seconds
     }
 }

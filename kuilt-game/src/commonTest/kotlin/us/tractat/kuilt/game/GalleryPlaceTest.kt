@@ -138,7 +138,7 @@ class GalleryPlaceTest {
         }
 
     private fun atTheTable(livenessConfig: HeartbeatConfig? = fastLivenessConfig(), body: suspend PeerTable.() -> Unit) =
-        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) { PeerTable(this, livenessConfig).body() }
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) { PeerTable(this, livenessConfig, raftConfig = ::calmRaftConfig).body() }
 
     /** The host and Yan are seated, with room for one spectator. With three [seats] one is open. */
     private suspend fun PeerTable.tableOf(seats: Int): Life {

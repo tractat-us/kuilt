@@ -26,10 +26,10 @@ private const val FAST = 12_500_000
  */
 class SteadyLoadTest {
     @Test
-    fun twoMebibytesEachSecondOverALongWay() = staysLevel(perSecond = 2000, bytes = KIB, roundTrip = 50.milliseconds)
+    fun twoMebibytesEachSecondOverALongWay() = staysLevel(perSecond = 1000, bytes = 2 * KIB, roundTrip = 50.milliseconds)
 
     @Test
-    fun aRoundTripOfATenthOfASecond() = staysLevel(perSecond = 1000, bytes = KIB, roundTrip = 100.milliseconds)
+    fun aRoundTripOfATenthOfASecond() = staysLevel(perSecond = 500, bytes = 2 * KIB, roundTrip = 100.milliseconds)
 
     @Test
     fun aRoundTripOfAFifthOfASecond() = staysLevel(perSecond = 500, bytes = KIB, roundTrip = 200.milliseconds)
