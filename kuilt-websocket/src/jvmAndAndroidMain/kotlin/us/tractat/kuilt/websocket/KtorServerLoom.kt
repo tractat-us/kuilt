@@ -29,6 +29,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.yield
 import us.tractat.kuilt.core.CoreInternalApi
 import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.Loom
@@ -176,6 +177,7 @@ public class KtorServerLoom internal constructor(
                 val seam = answered(client) ?: return@webSocket hangUp()
                 // Keep the WebSocket handler alive while the woven seam has the remote peer.
                 seam.peers.first { client.peerId !in it }
+                letTheCloseOut()
             }
         }
     }
@@ -259,7 +261,21 @@ public class KtorServerLoom internal constructor(
         withTimeoutOrNull(CLOSE_GRACE) {
             close(reason)
             session.join()
+            letTheCloseOut()
         } ?: throw CancellationException("the client did not answer the Close within $CLOSE_GRACE")
+    }
+
+    /**
+     * Returns once the Close of a session that is over is ahead of the end of this handler.
+     *
+     * Ktor sends a Close of its own, for a frame that is too large or breaks the protocol, and waits for no answer. Then the
+     * handler is over at once, and its end closes the socket. Netty writes the Close on the socket's own thread. If the
+     * handler runs on that thread too and never lets go of it, the socket is closed first, and the client is not told why
+     * (#4945). [flush] waits until the Close is handed to Netty, and [yield] goes to the back of the queue, behind it.
+     */
+    private suspend fun DefaultWebSocketServerSession.letTheCloseOut() {
+        flush()
+        yield()
     }
 
     /** [client] went away by itself, which is no fault of anybody's. */
