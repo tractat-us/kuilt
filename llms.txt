@@ -15,6 +15,7 @@ This file is generated from the repository by `.github/scripts/llms-txt.py` — 
 - [kuilt](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/overview.md): The guide's opening page — what kuilt gives you, in plain language.
 - [README](https://raw.githubusercontent.com/tractat-us/kuilt/main/README.md): What kuilt is, and the Maven coordinates to add it to a build.
 - [Using kuilt in an application](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/usage.md): Setup, dependency wiring and the platform notes a consumer needs.
+- [Upgrading from 0.7 to 0.8](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/upgrading-to-0.8.md): Everything that breaks: on the wire, in stored data, in Kotlin, and what an app sees differently.
 - [API reference](https://tractat-us.github.io/kuilt/api/): Generated API documentation for every module, cross-linked.
 - [Guide](https://tractat-us.github.io/kuilt/guide/): The rendered guide, if you would rather read it as a site than as markdown.
 
