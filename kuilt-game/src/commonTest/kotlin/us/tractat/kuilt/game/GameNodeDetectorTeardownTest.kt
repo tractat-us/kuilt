@@ -13,6 +13,7 @@ import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
@@ -40,7 +41,7 @@ class GameNodeDetectorTeardownTest {
     private class FakeHeartbeatSeam(self: PeerId, target: PeerId) : Seam {
         override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
         override val selfId: PeerId = self
-        override val peers: StateFlow<Set<PeerId>> = MutableStateFlow(setOf(self, target))
+        override val peers: StateFlow<Roster> = MutableStateFlow(Roster(self, setOf(target)))
         override val state: StateFlow<SeamState> = MutableStateFlow<SeamState>(SeamState.Woven)
         override val incoming: Flow<Swatch> = MutableSharedFlow()
         override suspend fun broadcast(payload: ByteArray) = Unit

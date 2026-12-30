@@ -26,6 +26,7 @@ import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Principal
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.TransportCapability
@@ -573,9 +574,9 @@ private class FakeMesh(
     private val addLinkFailure: (() -> Exception)? = null,
     private val answer: (PeerId) -> AddedLink = { AddedLink.Stale(it) },
 ) : Mesh {
-    private val _peers = MutableStateFlow(initialPeers + selfId)
+    private val _peers = MutableStateFlow(Roster(selfId, initialPeers))
     override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
-    override val peers: StateFlow<Set<PeerId>> = _peers.asStateFlow()
+    override val peers: StateFlow<Roster> = _peers.asStateFlow()
 
     private val _addLinkCount = atomic(0)
     val addLinkCount: Int get() = _addLinkCount.value
@@ -587,7 +588,7 @@ private class FakeMesh(
     private val _refused = MutableStateFlow(emptySet<PeerId>())
     override val refused: StateFlow<Set<PeerId>> = _refused.asStateFlow()
 
-    fun drop(peer: PeerId) = _peers.update { it - peer }
+    fun drop(peer: PeerId) = _peers.update { Roster(selfId, it.others - peer) }
 
     fun refuse(peer: PeerId) = _refused.update { it + peer }
 
@@ -604,7 +605,7 @@ private class FakeMesh(
         addLinkFailure?.let { throw it() }
         val peer = (conn as FakeConnection).peer
         if (!republishOnAddLink) return answer(peer)
-        _peers.update { it + peer }
+        _peers.update { Roster(selfId, it.others + peer) }
         return AddedLink.Live(peer)
     }
 

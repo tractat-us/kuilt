@@ -17,6 +17,7 @@ import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Reach
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
@@ -85,8 +86,8 @@ internal class ManagedSeam(
     // Null until the first swap. Sends before that are dropped (debug-logged).
     private var current: Seam? = null
 
-    private val _peers: MutableStateFlow<Set<PeerId>> = MutableStateFlow(setOf(selfId))
-    override val peers: StateFlow<Set<PeerId>> = _peers.asStateFlow()
+    private val _peers = MutableStateFlow(Roster(selfId))
+    override val peers: StateFlow<Roster> = _peers.asStateFlow()
 
     // This logical seam never tears — it outlives individual backing seams, which is
     // the reason it exists. Constant Woven.
@@ -195,11 +196,8 @@ internal class ManagedSeam(
      * The roster this seam publishes for a backing seam: that seam's **remotes**, under **this**
      * seam's identity.
      *
-     * The two edits are one idea seen from either end of the swap. Adding [selfId] is
-     * [Seam.peers]' invariant — *"Live set of peers currently connected. Includes `selfId`"* — and
-     * this seam's id is a constructor parameter, so a backing roster naming the fabric's own choice
-     * of id does not contain it. Dropping [backingSelfId] is the same property's addressability
-     * pairing: *"A peer in `peers` must be addressable by [sendTo] … an implementation that
+     * A [Roster] cannot lack [selfId], so only [backingSelfId] is left to drop here. That is
+     * [Seam.peers]' addressability pairing: *"A peer in `peers` must be addressable by [sendTo] … an implementation that
      * publishes a peer it has no route to is the bug, not the caller that believed it."* Nothing can
      * address the backing seam's own id through here — [sendTo] would hand it to that seam, which
      * refuses its own id, and the refusal is swallowed into a debug line.
@@ -210,8 +208,8 @@ internal class ManagedSeam(
      * upstream server in it and one `RoutedRaftTransport.playerServerHop` reads as a mis-wired
      * multi-peer relay channel, dropping every relayed send.
      */
-    private fun reattributed(roster: Set<PeerId>, backingSelfId: PeerId): Set<PeerId> =
-        roster - backingSelfId + selfId
+    private fun reattributed(roster: Set<PeerId>, backingSelfId: PeerId): Roster =
+        Roster(selfId, roster - backingSelfId)
 
     private fun startRelay(seam: Seam) {
         val job = scope.launch {
@@ -252,7 +250,7 @@ internal class ManagedSeam(
         val seam = lock.withLock {
             val s = current
             current = null
-            _peers.value = setOf(selfId)
+            _peers.value = Roster(selfId)
             _capability.value = NO_LINK
             s
         }

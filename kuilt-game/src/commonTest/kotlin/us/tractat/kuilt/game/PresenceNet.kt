@@ -11,6 +11,7 @@ import kotlinx.coroutines.launch
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
@@ -59,11 +60,11 @@ internal class PresenceNet(
     private fun linked(a: PeerId, b: PeerId) = a != b && setOf(a, b) !in cut
 
     private fun publishPeers() = live.values.forEach { seam ->
-        seam.peers.value = live.keys.filter { it == seam.selfId || linked(seam.selfId, it) }.toSet()
+        seam.peers.value = Roster(seam.selfId, live.keys.filter { linked(seam.selfId, it) }.toSet())
     }
 
     inner class NetSeam(override val selfId: PeerId) : Seam {
-        override val peers = MutableStateFlow(setOf(selfId))
+        override val peers = MutableStateFlow(Roster(selfId))
         override val state = MutableStateFlow<SeamState>(SeamState.Woven)
         override val capability = testCapabilityFlow()
         private val inbox = Channel<Swatch>(MORE_THAN_EVER_WAITS)
@@ -79,7 +80,7 @@ internal class PresenceNet(
         }
 
         override suspend fun broadcast(payload: ByteArray) =
-            (peers.value - selfId).sortedBy { it.value }.forEach { carry(it, payload) }
+            peers.value.others.sortedBy { it.value }.forEach { carry(it, payload) }
 
         override suspend fun sendTo(peer: PeerId, payload: ByteArray) = carry(peer, payload)
 

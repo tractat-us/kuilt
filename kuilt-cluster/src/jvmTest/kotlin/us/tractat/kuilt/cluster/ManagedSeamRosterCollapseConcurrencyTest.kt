@@ -18,6 +18,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
@@ -378,9 +379,9 @@ class ManagedSeamRosterCollapseConcurrencyTest {
         override val selfId: PeerId,
         initialRemotes: Set<PeerId>,
     ) : Seam {
-        private val _peers = MutableStateFlow(setOf(selfId) + initialRemotes)
+        private val _peers = MutableStateFlow(Roster(selfId, initialRemotes))
         override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
-        override val peers: StateFlow<Set<PeerId>> = _peers.asStateFlow()
+        override val peers: StateFlow<Roster> = _peers.asStateFlow()
 
         // ALLOW-bareSeamState: test double with a single writer, behind the `torn` CAS below.
         private val _state = MutableStateFlow<SeamState>(SeamState.Woven)
@@ -393,14 +394,14 @@ class ManagedSeamRosterCollapseConcurrencyTest {
         private val torn = AtomicBoolean(false)
 
         /**
-         * Publish [roster] — which must already contain [selfId] — as this seam's live roster.
+         * Publish [roster] as this seam's live roster.
          * Returns `false` once torn, publishing nothing.
          *
-         * It takes the finished set rather than the remotes precisely so the call is a single
+         * It takes the finished roster rather than the remotes precisely so the call is a single
          * volatile store; see `churn` for why the producer's cost is what decides this probe's
          * sensitivity.
          */
-        fun publish(roster: Set<PeerId>): Boolean {
+        fun publish(roster: Roster): Boolean {
             if (torn.get()) return false
             _peers.value = roster
             return true
@@ -413,7 +414,7 @@ class ManagedSeamRosterCollapseConcurrencyTest {
         override suspend fun close(reason: CloseReason) {
             if (!torn.compareAndSet(false, true)) return
             // Collapse before latching, per `Seam.peers` / #1816.
-            _peers.value = setOf(selfId)
+            _peers.value = Roster(selfId)
             _state.value = SeamState.Torn(reason)
         }
 
@@ -448,7 +449,7 @@ class ManagedSeamRosterCollapseConcurrencyTest {
 
         /**
          * Remotes per published roster. Wider than one deliberately: `reattributed` is
-         * `roster - backingSelfId + selfId`, two set allocations whose cost scales with this, and
+         * `Roster(selfId, roster - backingSelfId)`, two set copies whose cost scales with this, and
          * that cost IS the window between the tracker's read and its write.
          */
         const val ROSTER_WIDTH = 256
@@ -463,11 +464,10 @@ class ManagedSeamRosterCollapseConcurrencyTest {
         val BACKING_SELF = PeerId("fabric-minted-id")
 
         /**
-         * The producer's rosters, built once for the whole class. Each already contains
-         * [BACKING_SELF], so publishing one is a single volatile store — see `churn`.
+         * The producer's rosters, built once for the whole class, so publishing one is a single volatile store — see `churn`.
          */
-        val CHURN_ROSTERS: List<Set<PeerId>> = (0 until CHURN_GENERATIONS).map { gen ->
-            (0 until ROSTER_WIDTH).mapTo(mutableSetOf(BACKING_SELF)) { PeerId("$CHURN_PREFIX$gen-$it") }
+        val CHURN_ROSTERS: List<Roster> = (0 until CHURN_GENERATIONS).map { gen ->
+            Roster(BACKING_SELF, (0 until ROSTER_WIDTH).mapTo(mutableSetOf()) { PeerId("$CHURN_PREFIX$gen-$it") })
         }
 
         /**
