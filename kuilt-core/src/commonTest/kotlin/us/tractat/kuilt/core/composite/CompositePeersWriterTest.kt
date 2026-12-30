@@ -76,11 +76,14 @@ class CompositePeersWriterTest {
      */
     @Test
     fun onlyTheWriterPublishesPeers() = runTest {
-        val ply = DrivenPeersSeam(A_LOCAL, setOf(A_REMOTE))
+        val ply = DrivenPeersSeam(A_LOCAL, setOf(A_LOCAL))
         val composite = CompositeLoom(
             plies = listOf(PlyId(PLY_A) to OnePlyLoom(ply)),
             dispatcher = StandardTestDispatcher(testScheduler),
         ).host(Pattern("host"))
+        runCurrent()
+        ply.set(setOf(A_REMOTE))
+        ply.runPump()
         runCurrent()
         ply.delegate.greet(A_REMOTE, VIA_A)
         val both = setOf(composite.selfId, VIA_A)
