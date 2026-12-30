@@ -51,6 +51,7 @@ Going back is not possible for most of these: what 0.8 has written, 0.7 may not 
 
 `Seam.peers`, `GossipSeam.peers`, `ElectionLobby.peers` and `FaultySeam.peers` are flows of `Roster`, where they were flows of `Set<PeerId>`. A
 `Roster` is such a set, so code that only reads one nearly always compiles as before.
+Code that makes one, a fake `Seam` for example, writes `Roster(self, others)`. The device itself is always in it.
 
 On the JVM, a `Seam` that was built against 0.7 still links. Then it fails with a `ClassCastException` when somebody reads its roster, or, under a `MuxSeam`, shows up as a channel
 that is torn at once.
@@ -147,6 +148,8 @@ This compiles as before, and does something else.
 - **A dial that the far end does not let in throws `LinkNotOpenedException`.** A mesh used to hand back a `Seam` that ended at once.
 - **`KtorClientLoom.join` returns once the server's app has woven for it,** and throws after 10 s without that. A WebRTC `weave` returns once the two ends have met, or throws, so nobody sees
   such a `Seam` in the state `Weaving`.
+- **`KtorClientLoom` refuses a server that is not the one advertised,** with `HelloUnexpectedPeerException`. Nothing compared the two ids before. So give `KtorServerLoom` a `selfPeerId`,
+  and the client the same one as `WebSocketAdvertisement.serverPeerId`. Without `selfPeerId` a server has a random id.
 - **A host's `weave` over TCP throws after 10 s** if somebody connects and says nothing.
 - **A slow reader is kept, and one that has stopped is let go after 10 s,** on every link but `InMemoryLoom`'s. If it stops again within two minutes, a mesh keeps it out for a while.
 - **A hub never gives a peer id that is in use to another principal.** So what your server says a client's principal is has to stay the same when that client reconnects. If it names a session or a token,
@@ -177,6 +180,7 @@ This compiles as before, and does something else.
 ### Keys, telemetry and Warp
 
 - **`PersonaStore.open` throws `PersonaKeyStoreUnavailableException`** if the key store cannot be reached at all, on a locked iPhone for example. It used to open with every persona hidden.
+  It is a `RuntimeException` and no `IllegalStateException`, so catch it by name.
 - **A browser key that is stored but cannot be read throws** an `IllegalStateException`. It used to count as no key.
 - **The SDK exporters fail** what is still queued if their scope is cancelled, and `shutdown` says so.
 - **`Draft` refuses node ids** that are not 0, 1, 2 and so on, in order. Warp is outside what later releases keep stable.
