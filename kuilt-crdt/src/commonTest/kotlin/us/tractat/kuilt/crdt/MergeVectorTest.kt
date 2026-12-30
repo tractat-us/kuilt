@@ -28,12 +28,15 @@ class MergeVectorTest {
         assertAll(*mergeCases().map { case -> { assertMerges(case) } }.toTypedArray())
 
     /**
-     * Elsewhere each state has something to add, so a merge that returned one of them would be found out. In two of
-     * these types one write wins whole, and the delta of the third is an old one. There [everyMergeGivesItsCommittedBytesInBothOrders] sees which.
+     * Elsewhere each state has something to add, so a merge that returned one of them would be found out. In a register
+     * one write wins whole, and the two deltas here are old ones. There [everyMergeGivesItsCommittedBytesInBothOrders] sees which.
      */
     @Test
     fun onlyARegisterMergesToOneOfTheTwoStates() = assertEquals(
-        listOf("HyperLogLog with a delta it holds", "LWWRegister", "Gauge"),
+        listOf(
+            "CountMinSketch with an old delta", "HyperLogLog with a delta it holds",
+            "LWWRegister", "LWWRegister, a later write", "LWWRegister, names out of the usual", "Gauge",
+        ),
         mergeCases().map { it.name }.filter { bytes(it, MERGED) in listOf(bytes(it, ONE), bytes(it, OTHER)) },
     )
 

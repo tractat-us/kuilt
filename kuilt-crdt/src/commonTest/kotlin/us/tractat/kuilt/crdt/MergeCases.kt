@@ -23,6 +23,10 @@ internal class MergeCase<S : Quilted<S>>(
 
 private val alpha = ReplicaId("alpha")
 private val zulu = ReplicaId("zulu")
+
+/** By UTF-16 the emoji comes first, and by code points the wide `A` would. */
+private val wide = ReplicaId("\uFF21")
+private val emoji = ReplicaId("\uD83D\uDE00")
 private val strings = String.serializer()
 
 private fun <T : Comparable<T>> Iterable<T>.inOrder(): String = sorted().toString()
@@ -97,6 +101,13 @@ private fun sketches(): List<MergeCase<*>> {
             CountMinSketch.empty(width = 8, depth = 3).add("eve").delta,
             { counts -> listOf("ada", "bob", "eve").map(counts::estimate).toString() },
         ),
+        // It arrives late, when the count is higher already.
+        MergeCase(
+            "CountMinSketch with an old delta", CountMinSketch.serializer(),
+            CountMinSketch.empty(width = 8, depth = 3).many(listOf("ada", "ada", "bob")) { add(it) },
+            CountMinSketch.empty(width = 8, depth = 3).add("ada").delta,
+            { counts -> listOf("ada", "bob", "eve").map(counts::estimate).toString() },
+        ),
         // "ada" and "leo" share the cell of two rows, so the merge takes the larger of two counts there.
         MergeCase(
             "CountMinSketch, two deltas", CountMinSketch.serializer(),
@@ -153,6 +164,7 @@ private fun sets(): List<MergeCase<*>> {
             DotContext.of(Dot(alpha, 1L), Dot(alpha, 3L)), DotContext.of(Dot(alpha, 2L), Dot(zulu, 4L)),
             { "$it" },
         ),
+        MergeCase("DotContext, names out of the usual", DotContext.serializer(), DotContext.of(Dot(wide, 1L)), DotContext.of(Dot(emoji, 1L)), { context -> context.vv.keys.sorted().map { it.value }.toString() }),
     )
 }
 
@@ -162,6 +174,9 @@ private fun registers(): List<MergeCase<*>> {
     val seen = MVRegister.empty<String>().set(alpha, "first")
     return listOf(
         MergeCase("LWWRegister", LWWRegister.serializer(strings), empty.set(zulu, 7L, "z"), empty.set(alpha, 7L, "a"), { "${it.value}" }),
+        // The later write wins, whoever wrote it.
+        MergeCase("LWWRegister, a later write", LWWRegister.serializer(strings), empty.set(zulu, 7L, "z"), empty.set(alpha, 8L, "a"), { "${it.value}" }),
+        MergeCase("LWWRegister, names out of the usual", LWWRegister.serializer(strings), empty.set(wide, 7L, "wide"), empty.set(emoji, 7L, "emoji"), { "${it.value}" }),
         MergeCase("Gauge", Gauge.serializer(), Gauge.empty().observe(zulu, 7L, 1.5), Gauge.empty().observe(alpha, 7L, 2.5), { "${it.value}" }),
         // Two that nobody overwrote are both kept.
         MergeCase("MVRegister", MVRegister.serializer(strings), seen.set(alpha, "a"), seen.set(zulu, "z"), { it.values.inOrder() }),
@@ -190,6 +205,18 @@ private fun maps(): List<MergeCase<*>> {
             cells.with({ it.set(zulu, 7L, "tie", "z") }, { it.remove(zulu, 7L, "gone") }),
             cells.with({ it.set(alpha, 7L, "tie", "a") }, { it.set(alpha, 7L, "gone", "a") }, { it.set(alpha, 1L, "own", "a") }),
             { map -> listOf("gone", "own", "tie").map { map[it] }.toString() },
+        ),
+        // The other way round than "gone": here the value has the later author. And the keys go by their number in the bytes.
+        MergeCase(
+            "LWWMap, a removal that loses", LWWMap.serializer(Long.serializer(), strings),
+            LWWMap.empty<Long, String>().with({ it.remove(alpha, 7L, 10L) }, { it.set(alpha, 7L, 9L, "nine") }),
+            LWWMap.empty<Long, String>().with({ it.set(zulu, 7L, 10L, "ten") }),
+            { map -> listOf(9L, 10L).map { map[it] }.toString() },
+        ),
+        MergeCase(
+            "LWWMap, keys out of the usual", LWWMap.serializer(strings, strings),
+            cells.with({ it.set(alpha, 7L, wide.value, "wide") }), cells.with({ it.set(alpha, 7L, emoji.value, "emoji") }),
+            { map -> listOf(emoji, wide).map { map[it.value] }.toString() },
         ),
         // At one clock a value wins over the departure of the same replica.
         MergeCase(
@@ -259,6 +286,39 @@ private fun lists(): List<MergeCase<*>> {
             xy.insertAt(alpha, 1, "a").first, xwy.insertAt(zulu, 1, "z").first,
             { it.toList().toString() },
         ),
+        // At one place, highest first: by the time, then the author, then the number. Nobody writes two at one time and by one author.
+        MergeCase(
+            "Rga, every tie", Rga.wireSerializer(strings),
+            rgaOf(rgaAt(1, zulu, 9, "z9"), rgaAt(2, alpha, 9, "a9 at 2"), rgaAt(2, wide, 1, "wide")),
+            rgaOf(rgaAt(2, alpha, 10, "a10 at 2"), rgaAt(2, zulu, 1, "z1 at 2"), rgaAt(2, emoji, 1, "emoji")),
+            { it.toList().toString() },
+        ),
+        // On the right of an element highest first, and on its left lowest first. Before both of these, by what came next when it was put there: what had nothing after it comes first.
+        MergeCase(
+            "Fugue, every tie", Fugue.wireSerializer(strings),
+            fugueOf(*fugueTies.filterIndexed { index, _ -> index < 2 || index % 2 == 0 }.toTypedArray()),
+            fugueOf(*fugueTies.filterIndexed { index, _ -> index < 2 || index % 2 == 1 }.toTypedArray()),
+            { it.toList().toString() },
+        ),
+        // What came next stands on the left of "x", on its right first, and on its right second. The later that is, the earlier its element.
+        MergeCase(
+            "Fugue, right origins beside one element", Fugue.wireSerializer(strings),
+            fugueOf(*besideX.toTypedArray(), fugueBefore(20, 3), fugueBefore(11, 5)), fugueOf(*besideX.toTypedArray(), fugueBefore(12, 4)),
+            { it.toList().toString() },
+        ),
+        // Two that name one compacted element disagree on where it was. What hangs on it tells which was believed.
+        MergeCase(
+            "Rga, one compacted id at two places", Rga.wireSerializer(strings),
+            rgaOf(rgaInsert(1, "a"), rgaInsert(2, "b", after = 1), rgaInsert(4, "d", after = 3), RgaOp.Compact(mapOf(rgaId(3) to rgaId(1)))),
+            rgaOf(rgaInsert(1, "a"), rgaInsert(2, "b", after = 1), RgaOp.Compact(mapOf(rgaId(3) to rgaId(2)))),
+            { it.toList().toString() },
+        ),
+        MergeCase(
+            "Fugue, one compacted id on two sides", Fugue.wireSerializer(strings),
+            fugueOf(*fuguePlaces.toTypedArray(), fugueGone(10, FugueSide.Left, null), fugueGone(11, FugueSide.Right, 4)),
+            fugueOf(*fuguePlaces.toTypedArray(), fugueGone(10, FugueSide.Right, null), fugueGone(11, FugueSide.Right, 3)),
+            { it.toList().toString() },
+        ),
         // No honest replica writes these two. Each reader still has to settle them alike.
         MergeCase(
             "Rga, one id at two places", Rga.wireSerializer(strings),
@@ -279,10 +339,37 @@ private fun rgaId(n: Int) = if (n == 0) RgaId.HEAD else RgaId(n.toLong(), alpha,
 private fun rgaInsert(n: Int, value: String, after: Int = 0) = RgaOp.Insert(rgaId(n), value, rgaId(after))
 private fun rgaOf(vararg ops: RgaOp<String>) = ops.fold(Rga.empty<String>()) { list, op -> list.apply(op) }
 
+private fun rgaAt(time: Long, author: ReplicaId, number: Long, value: String) = RgaOp.Insert(RgaId(time, author, number), value, RgaId.HEAD)
+
 private fun fugueId(n: Int) = if (n == 0) FugueId.HEAD else FugueId(n.toLong(), alpha, n.toLong())
 private fun fugueInsert(n: Int, value: String, under: Int = 0) =
     FugueOp.Insert(fugueId(n), value, fugueId(under), FugueSide.Right, rightOrigin = null)
 private fun fugueOf(vararg ops: FugueOp<String>) = ops.fold(Fugue.empty<String>()) { list, op -> list.apply(op) }
+
+private fun fugueAt(time: Long, author: ReplicaId, number: Long, value: String, side: FugueSide, rightOrigin: FugueId?) =
+    FugueOp.Insert(FugueId(time, author, number), value, fugueId(1), side, rightOrigin)
+
+/** "a" with "z" behind it, and between them and before "a" one for each tie. */
+private val fugueTies: List<FugueOp<String>> = listOf(fugueInsert(1, "a"), fugueInsert(2, "z", under = 1)) +
+    listOf(FugueSide.Left, FugueSide.Right).flatMap { side ->
+        listOf(
+            fugueAt(4, zulu, 9, "z9", side, null), fugueAt(5, alpha, 9, "a9 at 5", side, null), fugueAt(5, alpha, 10, "a10 at 5", side, null),
+            fugueAt(5, zulu, 1, "z1 at 5", side, null), fugueAt(5, wide, 1, "wide", side, null), fugueAt(5, emoji, 1, "emoji", side, null),
+        ).map { if (side == FugueSide.Left) it else it.copy(id = it.id.copy(lamport = it.id.lamport + 4), value = it.value + ", right") }
+    } + fugueAt(20, alpha, 20, "next was z", FugueSide.Right, fugueId(2)) + fugueAt(3, alpha, 30, "next was nothing", FugueSide.Right, null)
+
+/** "a", behind it "x", and beside "x" one on its left and two on its right, of which 5 stands first. */
+private val besideX: List<FugueOp<String>> = listOf(
+    fugueInsert(1, "a"), fugueInsert(2, "x", under = 1), fugueInsert(3, "left").copy(parent = fugueId(2), side = FugueSide.Left),
+    fugueInsert(4, "4", under = 2), fugueInsert(5, "5", under = 2),
+)
+private fun fugueBefore(n: Int, next: Int) = fugueInsert(n, "next was $next", under = 1).copy(rightOrigin = fugueId(next))
+
+/** "a", with "b" and "c" on its right. Something hangs on each of the two that are compacted. */
+private val fuguePlaces: List<FugueOp<String>> = listOf(
+    fugueInsert(1, "a"), fugueInsert(3, "c", under = 1), fugueInsert(4, "d", under = 1), fugueInsert(20, "on 10", under = 10), fugueInsert(21, "on 11", under = 11),
+)
+private fun fugueGone(n: Int, side: FugueSide, rightOrigin: Int?) = FugueOp.Compact(mapOf(fugueId(n) to FuguePlace(fugueId(1), side, rightOrigin?.let(::fugueId))))
 
 private fun documents(): List<MergeCase<*>> {
     // As it is read, and nothing sorted here: which element, candidate or field comes first is a rule of the document, and in no byte.
@@ -299,6 +386,7 @@ private fun documents(): List<MergeCase<*>> {
     val (withA, a) = MovableTree.empty<String>().addNode(alpha, 1L, MovableTree.ROOT_ID, "a")
     val (tree, b) = withA.addNode(alpha, 2L, MovableTree.ROOT_ID, "b")
     val everything = VersionVector.of(mapOf(alpha to 9L, zulu to 9L))
+    val tidy = tree.move(alpha, 3L, b, a).first.move(alpha, 4L, b, MovableTree.ROOT_ID).first
     return listOf(
         // At one timestamp each side puts one node below the other. Only the first of the two moves counts.
         MergeCase(
@@ -306,6 +394,33 @@ private fun documents(): List<MergeCase<*>> {
             tree.move(alpha, 3L, a, b).first.move(alpha, 4L, a, MovableTree.ROOT_ID).first, tree.move(zulu, 3L, b, a).first,
             { merged -> listOf(a, b).map { "$it<${merged.parentOf(it)}" }.toString() },
             { checkNotNull(it.compact(everything, everything, everything)).first },
+        ),
+        // Two authors move one node at one time, and one of them also moves the root, which counts for nothing.
+        MergeCase(
+            "MovableTree, names out of the usual", MovableTree.serializer(strings),
+            tree.move(alpha, 3L, MovableTree.ROOT_ID, "nowhere").first.move(wide, 5L, b, MovableTree.ROOT_ID).first, tree.move(emoji, 5L, b, a).first,
+            { merged -> listOf(MovableTree.ROOT_ID, a, b).map { merged.parentOf(it) }.toString() },
+        ),
+        // One side has cleaned up a move that the other still has. The last move of all would make a circle. It counts for nothing, and
+        // a clean-up keeps it, as the next move takes its time from it.
+        MergeCase(
+            "MovableTree with a clean-up", MovableTree.serializer(strings),
+            checkNotNull(tidy.compact(everything, everything, everything)).first, tidy.move(zulu, 9L, a, b).first.move(zulu, 10L, a, b).first.move(zulu, 11L, b, a).first,
+            { merged -> listOf(a, b).map { merged.parentOf(it) }.toString() },
+            { checkNotNull(it.compact(everything, everything, everything)).first },
+        ),
+        // Alpha wrote both of these under the same times, which it must not. At 3 the new parent decides, at 4 the node, and at 6 the number.
+        MergeCase(
+            "MovableTree, one name for two moves", MovableTree.serializer(strings),
+            tree.move(alpha, 3L, "x", a).first.move(alpha, 4L, "y", "z").first.move(alpha, 5L, "w", a).first.move(alpha, 6L, "v", a).first,
+            tree.move(alpha, 3L, "x", b).first.move(alpha, 4L, "z", "y").first.move(zulu, 5L, "w", b).first.move(alpha, 6L, "v", b).first,
+            { merged -> listOf("v", "w", "x", "y", "z").map { merged.parentOf(it) }.toString() },
+        ),
+        // One makes a node, and the other moves that node to where it is, under the same name. Only the first has a value.
+        MergeCase(
+            "MovableTree, a new node and a move of it", MovableTree.serializer(strings),
+            tree.move(alpha, 3L, "c:alpha:3", a).first.addNode(alpha, 4L, b, "d").tree, tree.addNode(alpha, 3L, a, "c").tree,
+            { merged -> listOf("c:alpha:3", "d:alpha:4").map { merged.parentOf(it) }.toString() },
         ),
         // Both type two elements behind the first one and one before it. One removes the second, and the other the third, in which
         // the first of them writes. Each makes another kind of thing at `kind`: an object is seen before a list.
@@ -321,6 +436,12 @@ private fun documents(): List<MergeCase<*>> {
                 { it.remove(zulu, list / third) },
                 { it.set(zulu, JsonPath("name"), text("z")) }, { it.set(zulu, JsonPath("kind") / "z", text("z")) }, { it.set(zulu, JsonPath("kind") / "b", text("b")) },
             ),
+            { show(it.content) },
+        ),
+        MergeCase(
+            "JsonCrdt, names out of the usual", JsonCrdt.serializer(),
+            common.with({ it.insert(wide, list, first, text("wide")) }, { it.set(wide, JsonPath("name"), text("wide")) }),
+            common.with({ it.insert(emoji, list, first, text("emoji")) }, { it.set(emoji, JsonPath("name"), text("emoji")) }),
             { show(it.content) },
         ),
         // Every tie in the order of a list, and the kinds that the case above leaves out. It is written by hand: few edits lead to these
