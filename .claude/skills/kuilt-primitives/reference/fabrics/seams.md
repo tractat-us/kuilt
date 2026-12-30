@@ -8,7 +8,7 @@ Rows pair `;`-separated groups in order.
 |You're about to write…|Use instead|Jump to|
 |---|---|---|
 |a peer-supplied id straight into a `Set<PeerId>`|`fabricMesh`/`peerMesh`, which greets and judges it|`fabrics.md#a-peer-id-off-the-wire-straight-into-a-setpeerid`|
-|a 4-byte length prefix, a reassembly loop over a socket|`framed()` → `greeted()`|`fabrics.md#your-own-transport`|
+|a `Seam` by hand for a transport of your own; a 4-byte length prefix, a reassembly loop over a socket|a `Connection` → `greeted()`; `framed()` → `greeted()`|`fabrics.md#your-own-transport`|
 |that, over plain TCP|`TcpLoom.host`/`.join`|`fabrics.md#plain-tcp-is-already-assembled`|
 |looping a frame back to yourself, a `peers.forEach { sendTo(it, …) }` fan-out|`broadcast`; `sendTo(selfId, …)` throws|`fabrics.md#sending-to-yourself`|
 |a hard-coded chunk size, a `FrameTooLargeException`|64 KiB, or `Room`/`Seam.maxPayloadBytes` if less, then `PayloadTooLarge`/`WriteTooLarge`|`fabrics.md#payload-limits`|

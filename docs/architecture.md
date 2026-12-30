@@ -118,8 +118,10 @@ consumes and produces** — they line up on the `Connection`↔`Seam` axis:
 | Type | Direction | Role |
 |------|-----------|------|
 | `Connection` | — | The point-to-point SPI a transport implements: a duplex, message-framed link between *exactly two* peers. Not a `Seam`. |
-| `identified()` → `LinkSeam` | **Connection → Seam** | One link, both identities known, presented as a 2-peer `Seam` (`broadcast == sendTo(remote)`). |
+| `greeted()` → `LinkSeam` | **Connection → Seam** | One link as a 2-peer `Seam` (`broadcast == sendTo(remote)`). The two ends greet first, so each learns who the other is and what both can do. |
+| `identified()` → `LinkSeam` | **Connection → Seam** | The same without a greeting, for a link whose two ids you already know. It has none of the shared features: a peer that stops reading is never let go, and a frame is no larger than one message of the transport. |
 | `peerMesh()` → `Mesh` | **Connections → Seam** | *Topology builder.* N point-to-point links woven into one fully-connected N-peer `Seam`; greets each link to learn the remote id. When two links join the same two peers, both ends keep the same one: the later one if either end had let the other go, and otherwise the one with the smaller nonce. A deduplicated loser is **drained, not dropped**: it is read until the remote's in-band goodbye, and the surviving link's frames are held behind that tail, so a simultaneous dial costs no frames and no reordering. A peer that reads slowly stays, and one that has stopped is let go. Each peer has a queue, so a `broadcast` returns once the frame is queued, and a slow peer holds up nobody until its 4 MiB are full. Admits later joiners via `Mesh.addLink`. |
+| `hubMesh()`, `fabricMesh()` → `Mesh` | **Connections → Seam** | The same mesh, for a server that may be empty between its clients, and for a radio that finds and connects its peers by itself. |
 | `CompositeLoom` → `CompositeSeam` | **Seams → Seam** | *Transport multiplexer.* Several `Seam`s (plies) for the **same** logical session bonded into one multipath `Seam` (see [Multipath](#multipath-one-peer-several-transports)). |
 | `MuxSeam` | **Seam → Seams** | *Channel splitter (byte-tagged).* One `Seam` fanned into up to 256 byte-tagged logical-channel `Seam` views over a single collection. |
 | `NamedMux` | **Seam → Seams** | *Channel splitter (string-keyed).* Unbounded-namespace sibling of `MuxSeam` — frames carry a UTF-8 name prefix (1–255 bytes) instead of a 1-byte tag. Compose by nesting: a `MuxSeam` tag can carry a whole `NamedMux` subtree. |
@@ -330,7 +332,7 @@ the type system won't catch:
 
 ## Conformance: one suite, every fabric
 
-`kuilt-core` ships `SeamConformanceSuite`, an abstract test class. Every fabric
+`:kuilt-conformance` ships `SeamConformanceSuite`, an abstract test class. Every fabric
 proves it satisfies the contract by subclassing it and implementing `newLoomPair()`.
 In-process radio fabrics return the same Loom instance twice (shared mesh); role-split
 fabrics (websocket, mdns, webrtc) return distinct host/joiner Looms wired to
@@ -349,10 +351,9 @@ against it. Real-radio / real-network behavior is verified by separate tests tha
 stay `-P`-gated (e.g. `-Pmdns.multicast.tests`) so the standard build never
 depends on physical network conditions.
 
-To implement a new fabric — message-based or stream-based — see
-[`docs/extending-fabrics.md`](extending-fabrics.md) for a step-by-step tutorial
-with copy-pasteable Track A (message RPC) and Track B (stream RPC / TCP) paths,
-the cold-`Connection` pump gotcha, and a `SeamConformanceSuite` subclass template.
+To write a fabric of your own, over messages or over a byte stream, start with
+[`docs/extending-fabrics.md`](extending-fabrics.md). It takes one example from a raw link to a
+green suite. [`link-layer.md`](architecture/link-layer.md) has the design under it.
 
 ## Capability gaps by design
 
