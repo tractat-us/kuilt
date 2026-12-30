@@ -5,6 +5,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -16,6 +17,7 @@ import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PlyId
 import us.tractat.kuilt.core.Rendezvous
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.TransportRole
@@ -39,7 +41,7 @@ import us.tractat.kuilt.test.testCapability
  * snapshots were totally ordered and publishes were not. Two things had to change, and either alone leaves
  * the wedge reachable — hence one test each:
  *
- *  1. **[aStalePeersSnapshotCannotLandAfterANewerOne]** — the publish must be serialised onto one writer, or
+ *  1. **[onlyTheWriterPublishesPeers]** — snapshot and publish must both be the one writer's, or
  *     a caller preempted between its lock release and its write lands an older snapshot **last**. There is no
  *     periodic backstop (the fold fires only on a hello, a ply membership change, or a detach), so that
  *     one inverted publish wedges `peers` for the life of the seam.
@@ -57,105 +59,48 @@ import us.tractat.kuilt.test.testCapability
  * `false` legitimate evidence rather than an invented dropped notification.
  *
  * `runPump` delivers by driving the pump's continuation **inline on the calling thread** (`startCoroutine`
- * with no interceptor in the completion's context), so it can be called from a non-suspending callback in the
- * middle of a fold. Any dispatcher — unconfined included — would queue the resumption instead and run it
- * *after* the fold that must be interrupted, which is precisely the interleaving under test. The driver
- * asserts the body completed rather than suspending, so a change that made a pump suspend cannot turn this
- * into a silent no-op.
- *
- * One consequence worth naming: driving a pump from inside a fold re-enters `CompositeSeam`'s lock on the
- * same thread, which the underlying `reentrantLock` permits on every target (a no-op on wasmJs). That is a
- * property of the *harness*, standing in for two real threads; production still never re-enters, and the
- * class's "treat the lock as non-reentrant" rule — no `StateFlow` emission and no foreign call under it — is
- * unchanged.
+ * with no interceptor in the completion's context). So when it returns, the pump has done all it does itself, and
+ * whatever it left to another coroutine is still to come. The driver asserts the body completed rather than
+ * suspending, so a change that made a pump suspend cannot turn this into a silent no-op.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class CompositePeersWriterTest {
 
     /**
-     * A newer peers snapshot published while an older one is still in flight must win.
+     * Whoever asks for a recompute neither takes the snapshot nor publishes it: the writer does both. Otherwise two callers could
+     * take their snapshots in one order and have them published in the other, and then an older one stands for good.
      *
-     * The interleaving is driven through the one callback the fold makes into a value it does not own: the
-     * `transportId in <ply peer set>` membership test. The fold reads ply A, then reads ply B — and B's set
-     * is instrumented so that, at that instant, ply A loses a transport peer and completes an **entire**
-     * recompute of its own. Pre-fix that inner recompute publishes the correct `{self, via-B}` and the outer
-     * one then overwrites it with the `{self, via-A, via-B}` it snapshotted before A's loss, leaving `peers`
-     * advertising a peer that is gone with no trigger left to correct it — `sendTo` throwing
-     * `PeerNotConnected` for a peer `peers` calls reachable, forever.
+     * The ply's pump runs here on this very thread, while the writer waits in its dispatcher's queue. Nothing may have
+     * changed when the pump returns.
      *
-     * The instant differs from the production race (a real preemption lands between the lock release and the
-     * `_peers` write, not mid-fold) but the property is identical and is the whole of the defect: **publish
-     * order need not follow snapshot order when the publish is not serialised.** A single writer owns the
-     * whole read-modify-write, so the inner request becomes a queued fold that runs strictly after this one —
-     * and the last publish reflects the last snapshot at *every* such instant, not merely at this one.
+     * **This catches a caller that publishes, and not one that takes the snapshot and leaves the publish to the writer.** No code
+     * of a test's runs between a snapshot and its publish, so nothing here can force that order. Only the stress test
+     * `CompositeWovenConcurrencyTest` has caught it, and not in every run. It needs `-Pconcurrency.stress.tests=true`.
      */
     @Test
-    fun aStalePeersSnapshotCannotLandAfterANewerOne() = runTest {
-        val reads = mutableListOf<String>()
-        var onPlyBRead: (() -> Unit)? = null
-        fun instrumented(label: String, peers: Set<PeerId>): Set<PeerId> = HookedPeerSet(peers) {
-            reads += label
-            val hook = onPlyBRead
-            if (label == PLY_B && hook != null) {
-                onPlyBRead = null
-                hook()
-            }
-        }
-
-        val plyA = DrivenPeersSeam(A_LOCAL, setOf(A_LOCAL))
-        val plyB = DrivenPeersSeam(B_LOCAL, setOf(B_LOCAL))
+    fun onlyTheWriterPublishesPeers() = runTest {
+        val ply = DrivenPeersSeam(A_LOCAL, setOf(A_LOCAL))
         val composite = CompositeLoom(
-            plies = listOf(PlyId(PLY_A) to OnePlyLoom(plyA), PlyId(PLY_B) to OnePlyLoom(plyB)),
-            dispatcher = UnconfinedTestDispatcher(testScheduler),
+            plies = listOf(PlyId(PLY_A) to OnePlyLoom(ply)),
+            dispatcher = StandardTestDispatcher(testScheduler),
         ).host(Pattern("host"))
+        runCurrent()
+        ply.set(setOf(A_REMOTE))
+        ply.runPump()
+        runCurrent()
+        ply.delegate.greet(A_REMOTE, VIA_A)
+        val both = setOf(composite.selfId, VIA_A)
+        assertEquals(both, await(composite) { it == both }, "precondition: the ply's remote is known")
 
-        // Both remotes join their transports, so both composite peers are reachable.
-        plyA.set(instrumented(PLY_A, setOf(A_LOCAL, A_REMOTE)))
-        plyA.runPump()
-        plyB.set(instrumented(PLY_B, setOf(B_LOCAL, B_REMOTE)))
-        plyB.runPump()
-        plyA.delegate.greet(A_REMOTE, VIA_A)
-        plyB.delegate.greet(B_REMOTE, VIA_B)
-        val both = setOf(composite.selfId, VIA_A, VIA_B)
-        assertEquals(
-            both,
-            await(composite) { it == both },
-            "precondition: both composite peers are reachable, one through each ply",
-        )
-
-        // Arm the interleaving: while the next fold is between its read of ply A and its read of ply B, ply A
-        // loses its remote and completes a recompute of its own.
-        reads.clear()
-        onPlyBRead = {
-            plyA.set(instrumented(PLY_A, setOf(A_LOCAL)))
-            assertTrue(plyA.runPump(), "the inner recompute must actually be driven, or nothing is interleaved")
-        }
-        // Another hello is the surviving trigger.
-        plyB.delegate.greet(B_REMOTE, VIA_B)
+        ply.set(emptySet())
+        val delivered = ply.runPump()
+        val whileTheWriterWaits = composite.peers.value
         runCurrent()
 
-        val reachable = setOf(composite.selfId, VIA_B)
-        val observed = await(composite) { it == reachable }
         assertAll(
-            {
-                assertEquals(
-                    listOf(PLY_A, PLY_B),
-                    reads.take(2),
-                    "precondition: the interrupted fold must read ply A before ply B, or it is not holding a " +
-                        "stale value for A when the interleaving lands and this test proves nothing",
-                )
-            },
-            { assertTrue(onPlyBRead == null, "precondition: the interleaving hook must have fired") },
-            {
-                assertEquals(
-                    reachable,
-                    observed,
-                    "a peers snapshot taken BEFORE ply A lost its remote was published AFTER the recompute " +
-                        "that observed the loss. Nothing recomputes peers again — the fold has no periodic " +
-                        "backstop — so peers advertises an unreachable peer for the life of the seam. Every " +
-                        "snapshot→publish pair must run on the single peers writer.",
-                )
-            },
+            { assertTrue(delivered, "precondition: the pump must deliver the loss, or nobody asks for a recompute") },
+            { assertEquals(both, whileTheWriterWaits, "the ply's pump published peers itself, beside the one writer") },
+            { assertEquals(setOf(composite.selfId), composite.peers.value, "the writer must publish the loss once it runs") },
         )
         composite.close(CloseReason.Normal)
     }
@@ -182,7 +127,7 @@ class CompositePeersWriterTest {
         ).host(Pattern("host"))
 
         // The lagging ply's remote comes, says who it is, and goes. Neither remote is on its transport now.
-        lagging.set(setOf(A_LOCAL, A_REMOTE))
+        lagging.set(setOf(A_REMOTE))
         lagging.runPump()
         lagging.delegate.greet(A_REMOTE, VIA_A)
         val withA = setOf(composite.selfId, VIA_A)
@@ -193,10 +138,10 @@ class CompositePeersWriterTest {
         assertEquals(alone, await(composite) { it == alone }, "precondition: no remote is on its transport yet")
 
         // The lagging ply's remote arrives — but its pump has not been dispatched, so nothing is delivered.
-        lagging.set(setOf(A_LOCAL, A_REMOTE))
+        lagging.set(setOf(A_REMOTE))
         // The prompt ply's remote arrives and its pump runs. This edge is the ONLY trigger in flight, and a
         // fold that re-reads the plies still sees the lagging ply's remote here: it has not left yet.
-        prompt.set(setOf(B_LOCAL, B_REMOTE))
+        prompt.set(setOf(B_REMOTE))
         prompt.runPump()
         prompt.delegate.greet(B_REMOTE, VIA_B)
 
@@ -335,25 +280,25 @@ class CompositePeersWriterTest {
      *  - [set] moves the ply's transport peer set (and therefore `peers.value`) with **no** delivery;
      *  - [runPump] runs one iteration of `StateFlowImpl.collect` — re-read the latest value and deliver it
      *    **only if it differs from the value this collector last delivered** — and does so *inline on the
-     *    calling thread*, so it can be driven from inside a fold.
+     *    calling thread*.
      */
     private class DrivenPeersSeam(
         selfId: PeerId,
         initial: Set<PeerId>,
-        val delegate: FakeSeam = FakeSeam(selfId = selfId, initialPeers = initial),
+        val delegate: FakeSeam = FakeSeam(selfId = selfId, initialPeers = initial + selfId),
     ) : Seam by delegate {
-        private var current = initial
-        private var lastDelivered: Set<PeerId>? = null
+        private var current = Roster(selfId, initial)
+        private var lastDelivered: Roster? = null
 
         // `peers` is a StateFlow, so the composite may legitimately collect it more than once — it attaches a
         // mirror pump. [runPump] drives every subscriber in lockstep; conflation is still tracked against the last value
         // DELIVERED, which is the property these tests turn on.
-        private val pumps = mutableListOf<FlowCollector<Set<PeerId>>>()
+        private val pumps = mutableListOf<FlowCollector<Roster>>()
 
-        override val peers: StateFlow<Set<PeerId>> = object : StateFlow<Set<PeerId>> {
-            override val value: Set<PeerId> get() = current
-            override val replayCache: List<Set<PeerId>> get() = listOf(current)
-            override suspend fun collect(collector: FlowCollector<Set<PeerId>>): Nothing {
+        override val peers: StateFlow<Roster> = object : StateFlow<Roster> {
+            override val value: Roster get() = current
+            override val replayCache: List<Roster> get() = listOf(current)
+            override suspend fun collect(collector: FlowCollector<Roster>): Nothing {
                 pumps += collector
                 // A real collector always delivers its first value (`oldState == null`).
                 lastDelivered = current
@@ -364,11 +309,10 @@ class CompositePeersWriterTest {
 
         /** Move the ply's transport peer set without delivering — models a pump that has not been dispatched. */
         fun set(peers: Set<PeerId>) {
-            current = peers
-            // A copy, so that a hooked set is not asked anything here. The delegate sends only to a peer it lists.
-            val listed = peers.toList()
-            (delegate.peers.value - delegate.selfId).filter { it !in listed }.forEach(delegate::removePeer)
-            listed.forEach(delegate::addPeer)
+            current = Roster(delegate.selfId, peers)
+            // The delegate sends only to a peer it lists.
+            (delegate.peers.value.others - current).forEach(delegate::removePeer)
+            current.others.forEach(delegate::addPeer)
         }
 
         /** Run one collect-loop iteration for every subscriber; returns whether a value was delivered. */
@@ -387,27 +331,6 @@ class CompositePeersWriterTest {
                 .getOrThrow()
             return true
         }
-    }
-
-    /**
-     * A peer set that reports every membership test to [onContains] — the composite's only callback into a
-     * value it does not own, and therefore the one place a test can interleave inside a peers fold.
-     *
-     * `equals`/`hashCode` delegate so this compares equal to the plain set it wraps: `runPump`'s
-     * conflation check and the tests' assertions must see set equality, not instance identity.
-     */
-    private class HookedPeerSet(
-        private val delegate: Set<PeerId>,
-        private val onContains: () -> Unit,
-    ) : Set<PeerId> by delegate {
-        override fun contains(element: PeerId): Boolean {
-            onContains()
-            return delegate.contains(element)
-        }
-
-        override fun equals(other: Any?): Boolean = delegate == other
-        override fun hashCode(): Int = delegate.hashCode()
-        override fun toString(): String = delegate.toString()
     }
 
     private companion object {

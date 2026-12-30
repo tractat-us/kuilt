@@ -22,11 +22,10 @@ import kotlin.test.assertTrue
  * remote, or no one at all. Both are states no conforming seam reaches, and both read *backwards* in
  * the direction a consumer test cares about:
  *
- * - **The sentinel inverts.** `peers.value.size > 1` is the contract's documented sentinel for "at
- *   least one remote is connected" (see [Seam.peers]' initial-value invariant). Drop `selfId` and the
- *   whole roster under-counts by one: a seam with one live remote reports `1` and reads as *alone*,
- *   a seam that really is alone reports `0`. A consumer keying on the sentinel passes against this
- *   fake while describing the opposite of what production produces.
+ * - **The count is one short.** Much code asks `peers.value.size > 1` to learn whether anybody else is
+ *   there. Drop `selfId`, and a seam with one live remote reports `1` and reads as *alone*, while a seam
+ *   that really is alone reports `0`. Such code passes against this fake while describing the opposite of
+ *   what production produces.
  * - **The fake disagrees with itself about who `selfId` is.** [FakeSeam.sendTo] refuses a self-send
  *   via `require(peer != selfId)` *before* consulting the roster (#2428), so a roster without
  *   `selfId` makes the refusal and the membership set name two different peers.
@@ -112,7 +111,7 @@ class FakeSeamRosterAlwaysHoldsSelfIdTest {
             {
                 assertTrue(
                     seam.peers.value.size > 1,
-                    "the sentinel this guard protects: one remote plus self is size 2, so `size > 1` holds " +
+                    "what this guard protects: one remote plus self is size 2, so `size > 1` holds " +
                         "— which is exactly what a roster missing selfId got wrong",
                 )
             },

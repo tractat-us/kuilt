@@ -47,9 +47,8 @@ import us.tractat.kuilt.core.SeamTorn
  * change capacity or overflow behaviour.
  *
  * **`initialPeers` must contain [selfId]** — in every state, as [Seam.peers] requires from
- * construction onward. `peers.value.size > 1` is the contract's sentinel for "at least one remote is
- * connected", so a roster without [selfId] under-counts by one and a seam holding one remote reads as
- * alone. Passing one throws [IllegalArgumentException].
+ * construction onward. A set without it was most likely meant for another seam, so it throws
+ * [IllegalArgumentException].
  *
  * An internal roster type owns the mutable flow and validates a copy before publishing any roster.
  * This fake receives only its read-only flow and invariant-preserving operations: [removePeer]
@@ -166,10 +165,7 @@ public class FakeSeam(
      *
      * **Refuses [selfId]**, throwing [IllegalArgumentException]. [Seam.peers] holds `selfId` in every
      * state, so `removePeer(selfId)` reaches the roster the constructor already refuses (#2536) — one
-     * transition later, and from a consumer's test *body* rather than its fixture. The inversion that
-     * guard exists to prevent fires exactly as it describes: a `Woven` seam with one live remote whose
-     * `peers.value.size > 1` — the contract's sentinel for "at least one remote is connected" — reads
-     * `false`, so the seam reads *alone*. It also brings this helper into line with [sendTo], which has
+     * transition later, and from a consumer's test *body* rather than its fixture. It also brings this helper into line with [sendTo], which has
      * refused `selfId` since #2428; without it the fake disagreed with itself on the same axis in two
      * places, refusing to *address* self while accepting *forgetting* self (#2546).
      *

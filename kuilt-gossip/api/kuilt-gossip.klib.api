@@ -50,7 +50,7 @@ final class us.tractat.kuilt.gossip/GossipSeam : us.tractat.kuilt.core/Principal
     final val maxPayloadBytes // us.tractat.kuilt.gossip/GossipSeam.maxPayloadBytes|{}maxPayloadBytes[0]
         final fun <get-maxPayloadBytes>(): kotlin/Int? // us.tractat.kuilt.gossip/GossipSeam.maxPayloadBytes.<get-maxPayloadBytes>|<get-maxPayloadBytes>(){}[0]
     final val peers // us.tractat.kuilt.gossip/GossipSeam.peers|{}peers[0]
-        final fun <get-peers>(): kotlinx.coroutines.flow/StateFlow<kotlin.collections/Set<us.tractat.kuilt.core/PeerId>> // us.tractat.kuilt.gossip/GossipSeam.peers.<get-peers>|<get-peers>(){}[0]
+        final fun <get-peers>(): kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.core/Roster> // us.tractat.kuilt.gossip/GossipSeam.peers.<get-peers>|<get-peers>(){}[0]
     final val selfId // us.tractat.kuilt.gossip/GossipSeam.selfId|{}selfId[0]
         final fun <get-selfId>(): us.tractat.kuilt.core/PeerId // us.tractat.kuilt.gossip/GossipSeam.selfId.<get-selfId>|<get-selfId>(){}[0]
     final val spares // us.tractat.kuilt.gossip/GossipSeam.spares|{}spares[0]

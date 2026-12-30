@@ -10,7 +10,7 @@ existing one. Both return a `Seam`.
 `Seam` is one peer's symmetric view of a session. There is no client or server:
 a two-peer connection is the degenerate `peers.size == 2` case. Key properties:
 
-- `peers: StateFlow<Set<PeerId>>` — the live peer set, including self.
+- `peers: StateFlow<Roster>` — who is there now: this peer, which a `Roster` cannot lack, and the `others`.
 - `state: StateFlow<SeamState>` — `Weaving`, `Woven`, or `Torn`. `Torn` is
   terminal — reached only by closing the seam or a fabric's own transport dying
   outright — and a seam never leaves it. A degraded-but-recoverable seam (e.g. a

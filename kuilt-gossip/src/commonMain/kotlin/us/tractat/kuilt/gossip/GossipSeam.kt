@@ -26,6 +26,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Principal
 import us.tractat.kuilt.core.PrincipalRoster
 import us.tractat.kuilt.core.Reach
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Spool
@@ -244,7 +245,7 @@ public class GossipSeam(
      * relay but is not listed here, and a [sendTo] to it fails with
      * [us.tractat.kuilt.core.PeerNotConnected].
      */
-    override val peers: StateFlow<Set<PeerId>> get() = base.peers
+    override val peers: StateFlow<Roster> get() = base.peers
 
     /**
      * Host-verified principals of the base seam's linked peers, delegated to [base] when it is a
