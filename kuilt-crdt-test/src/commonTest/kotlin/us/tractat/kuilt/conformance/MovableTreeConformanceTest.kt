@@ -4,8 +4,8 @@ import us.tractat.kuilt.crdt.MovableTree
 import us.tractat.kuilt.crdt.ReplicaId
 
 /**
- * MovableTree's state is its total-order move-log; piece merges the logs
- * (dedup by `(ts, replica)` identity) and replays deterministically — it obeys
+ * MovableTree's state is its total-order move-log; piece merges the logs,
+ * keeps each op once and replays deterministically — it obeys
  * every lattice law. Divergent branches use distinct replicas so `(replica, ts)`
  * stays globally unique, as the [MovableTree.addNode] contract requires.
  */

@@ -39,8 +39,8 @@ import kotlinx.serialization.Transient
  * ## A name used twice
  *
  * An author that breaks the terms of [ReplicaId] can give two moves one time and number. Both then count, in one order for
- * all, so everybody still has one tree. But a clean-up goes by the number, and can take both: a node then
- * goes back to an earlier place, or is gone, for everybody.
+ * all, so everybody still has one tree. But a clean-up goes by the number, and can take both. A node can then go back to an
+ * earlier place, go to one that it was refused because of a cycle, or be gone, for everybody.
  *
  * ## Move-log GC
  *
@@ -54,7 +54,8 @@ import kotlinx.serialization.Transient
  *
  * @param N the type of node identifier — must be a stable, globally unique string
  *   (e.g. a UUID). The special [ROOT_ID] is reserved for the root node.
- * @param V the value stored at each node.
+ * @param V the value stored at each node. Its `toString` goes into the node's id, so it must tell two values apart. Otherwise
+ *   an author that uses a name twice can leave two members with different values for good.
  *
  * @sample us.tractat.kuilt.crdt.sampleMovableTree
  */
@@ -82,7 +83,7 @@ public class MovableTree<V> private constructor(
     private val compactedDots: Set<Dot>,
     /**
      * Pre-computed effective parent map, or `null` if this instance was constructed
-     * without one (deserialization, [empty]). In that case [effectiveParents] computes
+     * without one (deserialization, [empty], a clean-up). In that case [effectiveParents] computes
      * it lazily on first access.
      *
      * `@Transient`: kotlinx.serialization skips fields not in the primary constructor's
@@ -105,7 +106,7 @@ public class MovableTree<V> private constructor(
     /**
      * The effective parent map. Computed from [cachedParents] when available (the common
      * path — avoids a full replay on every [piece] call), or lazily replayed from [log]
-     * on first access (deserialization and [empty] paths).
+     * on first access (deserialization, [empty] and clean-up paths).
      */
     private val effectiveParents: Map<String, String> by lazy { cachedParents ?: replayLog(log) }
 
@@ -293,7 +294,7 @@ public class MovableTree<V> private constructor(
      * @param frontierMax `F` — elementwise max over live peers' delivered VVs: what they have told of.
      * @param delivered this replica's own contiguous delivered VV.
      * @return the compacted tree and what was dropped, or `null` if nothing can go. Every node of the
-     *   compacted tree has the parent that it had before.
+     *   compacted tree has the parent that it had before, unless an author has used a name twice (see the class).
      */
     public fun compact(
         stableCut: VersionVector,
@@ -307,10 +308,8 @@ public class MovableTree<V> private constructor(
         if (droppedDots.isEmpty()) return null
 
         val newLog = log.filter { op -> op.dot !in droppedDots }
-        // The last move of each node stays and still takes effect, so the parent map is unchanged. Unless its number was used
-        // twice (#4968): then it can go with the other, and the parents have to be worked out again.
-        val parents = effectiveParents.takeIf { newLog.size == log.size - droppedDots.size }
-        return MovableTree(newLog, seqByReplica, compactedDots + droppedDots, parents) to MoveTreeCompact(droppedDots)
+        // No cached parents: where a number was used twice, a dropped dot takes both ops, and a node can move (#4968).
+        return MovableTree(newLog, seqByReplica, compactedDots + droppedDots) to MoveTreeCompact(droppedDots)
     }
 
     /**
@@ -484,9 +483,8 @@ public data class AddNodeResult<V>(
  * never changes.
  *
  * The `(ts, replica)` pair is the logical timestamp that determines the
- * operation's position in the total replay order. Two ops with the same pair are
- * treated as identical (idempotency). [MovableTree.move] and [MovableTree.addNode] never
- * use a time again.
+ * operation's position in the total replay order. [MovableTree.move] and
+ * [MovableTree.addNode] never use a time again.
  *
  * [seq] is a dense per-replica delivery counter (1, 2, 3, …) used by the
  * causal-stability GC machinery. It is assigned at op-creation time by the
@@ -495,7 +493,8 @@ public data class AddNodeResult<V>(
  * consumed by `Quilter`.
  *
  * **An op is all of its fields.** `(ts, replica)` names it as long as its author keeps to the terms of [ReplicaId].
- * Where a name was used twice, the two are different ops, and a tree keeps both (#4968).
+ * Where a name was used twice, the two are different ops, and a tree keeps both (#4968). Of the [value] only whether
+ * there is one counts, here and in `==`: a `V` has no order, and need not compare by content.
  *
  * **Wire-format note:** adding [seq] is a breaking change. This is intentional
  * and cheap pre-1.0 (see docs/op-log-crdt-compaction.md, #725).
@@ -523,7 +522,7 @@ public class MoveOp<V>(
 
     override fun equals(other: Any?): Boolean =
         other is MoveOp<*> && ts == other.ts && replica == other.replica && seq == other.seq &&
-            node == other.node && newParent == other.newParent && value == other.value
+            node == other.node && newParent == other.newParent && (value == null) == (other.value == null)
 
     override fun hashCode(): Int = 31 * ts.hashCode() + replica.hashCode()
 
@@ -568,6 +567,8 @@ public data class MoveTreeCompact(
  *
  * Two different ops of one `(ts, replica)` both stay (#4968). To keep only the higher would depend on the order of
  * merging once a clean-up has dropped it somewhere: then the lower one is there or not, by when it was heard.
+ *
+ * Of two that differ in the value alone, the one that has a value stays: a new node, against a move of it to where it is.
  */
 internal fun <V> mergeDistinctLogs(a: List<MoveOp<V>>, b: List<MoveOp<V>>): List<MoveOp<V>> {
     val merged = mutableListOf<MoveOp<V>>()
@@ -579,7 +580,7 @@ internal fun <V> mergeDistinctLogs(a: List<MoveOp<V>>, b: List<MoveOp<V>>): List
             cmp < 0 -> { merged += opA; i++ }
             cmp > 0 -> { merged += opB; j++ }
             else    -> {
-                merged += opA
+                merged += if (opA.value != null) opA else opB
                 i++; j++
             }
         }
@@ -661,8 +662,9 @@ internal fun ancestorPath(nodeId: String, parents: Map<String, String>): List<St
 
 /**
  * The one order of all ops: ascending `ts`, then `replica.value`. Whoever keeps to [ReplicaId]'s terms never makes two ops
- * that are alike in both. The rest decides between ops of one name (#4968). The value has no order,
- * so two ops that differ in it alone are taken for one. [MovableTree.addNode] puts the value's text in the node's id, so its ops differ there.
+ * that are alike in both. The rest decides between ops of one name (#4968). The value is left out, so two ops that differ in
+ * it alone are one op here, and [mergeDistinctLogs] picks. With both in the log, a clean-up that drops the replaced one would
+ * take the op that made the node with it: they have one dot.
  */
 private fun compareOps(a: MoveOp<*>, b: MoveOp<*>): Int {
     val byTime = a.ts.compareTo(b.ts)

@@ -25,7 +25,7 @@ At each step of the replay, the algorithm asks: *would applying this op create a
 
 Because every replica replays the same union in the same order and applies the same cycle check, every replica arrives at the same tree. The three semilattice laws hold:
 
-- **Idempotent** — absorbing the same delta twice changes nothing; the same `(ts, replicaId)` op is deduplicated before replay.
+- **Idempotent** — absorbing the same delta twice changes nothing; the log keeps each op once.
 - **Commutative** — it doesn't matter whether Alice absorbs Bob's patch or Bob absorbs Alice's first; the union is the union.
 - **Associative** — follows from set-union and deterministic replay.
 
