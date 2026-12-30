@@ -21,6 +21,9 @@ design fifo AtRest holds
 design fifoTwo AtRest holds
 design fifoChurn AtRest holds
 design fifoRestart AtRest holds
+# The host answers each Hello twice (#4917).
+design attackerCopies Safe holds
+design fifoCopies AtRest holds
 # The design with one part taken out.
 noNoticeNumbers attacker NoStaleNotice VIOLATED
 noRun attackerRestart NoGhost VIOLATED
