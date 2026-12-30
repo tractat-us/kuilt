@@ -251,12 +251,42 @@ class SymmetricLifecycleObligationRigTest {
         reference().runWovenSeamSaysNoLessThanItsLoom(this)
     }
 
-    /** A harness whose loom promises everything, and whose seams keep it as [host] and [joiner] change it. */
+    // ── (4c) loomSaysEveryFeatureItsSeamHas ─────────────────────────────────
+
+    /** The feature is hidden at one end at a time, and once as a lesser one, so each end and each step has its own red. */
+    @Test
+    fun aLoomThatHidesAFeatureOfItsSeamFails(): TestResult = runTest {
+        val hidden = mapOf("lacks" to LinkFeatures.none("not offered"), "shares" to LinkFeatures.of { FeatureSupport.Shared })
+        for ((name, features) in hidden) {
+            for (end in listOf("HOST", "JOINER")) {
+                val says = testCapability(features = features)
+                val has = testCapability(features = LinkFeatures.of { FeatureSupport.Native })
+                val failure = assertFailsWith<AssertionError>("the $end's loom says it $name what its seam has natively") {
+                    promising(all = says, host = { if (end == "HOST") has else it }, joiner = { if (end == "JOINER") has else it })
+                        .runLoomSaysEveryFeatureItsSeamHas(this)
+                }
+                assertAll(
+                    { assertRedOn("the $end's seam has", failure) },
+                    { assertRedOn("PACED as Native", failure) },
+                    { assertArmCount(1, failure) },
+                )
+            }
+        }
+    }
+
+    @Test
+    fun aLoomThatSaysWhatItsSeamHasOrMorePasses(): TestResult = runTest {
+        promising().runLoomSaysEveryFeatureItsSeamHas(this)
+        promising(joiner = { it.copy(features = LinkFeatures.none("not offered")) }).runLoomSaysEveryFeatureItsSeamHas(this)
+    }
+
+    /** A harness whose loom promises [all], and whose seams keep it as [host] and [joiner] change it. */
     private fun promising(
+        all: TransportCapability =
+            testCapability(encrypted = Claim.Yes, confirmsFlush = Claim.Yes, watchesPath = Claim.Yes, features = LinkFeatures.of { FeatureSupport.Native }),
         host: (TransportCapability) -> TransportCapability = { it },
         joiner: (TransportCapability) -> TransportCapability = { it },
     ): SeamConformanceSuite {
-        val all = testCapability(encrypted = Claim.Yes, confirmsFlush = Claim.Yes, watchesPath = Claim.Yes, features = LinkFeatures.of { FeatureSupport.Native })
         val inner = InMemoryLoom()
         return harnessOver(object : Loom {
             override fun capability(): TransportCapability = all

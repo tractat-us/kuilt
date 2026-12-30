@@ -95,6 +95,8 @@ import kotlin.test.fail
  * **What the fabric itself says**, in the [us.tractat.kuilt.core.TransportCapability] that its [Loom] and its [Seam]
  * give an app. A harness has no say in it:
  *  - [wovenSeamSaysNoLessThanItsLoom] holds each seam to what its loom promised.
+ *  - [loomSaysEveryFeatureItsSeamHas] holds each loom to the features its seam has, because the cases of a feature
+ *    run only where the loom says it.
  *  - [wovenSeamCapabilityIsHonest] reads `watchesPath` and picks the assertion that goes with it.
  *  - [flushDeclarationIsHonest] compares `confirmsFlush` with what a flush answers.
  *  - `encrypted` has no case. The suite holds two seams and cannot tap the wire between them, so what proves it is
@@ -1188,6 +1190,30 @@ public abstract class SeamConformanceSuite {
                 { assertKeepsPromises("JOINER", looms.second.capability(), joiner.capability.value) },
             )
         }
+    }
+
+    /**
+     * Each loom says every feature that its seam turns out to have. This suite runs the cases of a feature only where the loom says it, so
+     * a loom that says too little would pass with those cases left out. An app that picks a fabric by its features would pass it over.
+     */
+    @Test
+    public fun loomSaysEveryFeatureItsSeamHas(): TestResult =
+        runTest { runLoomSaysEveryFeatureItsSeamHas(this) }
+
+    internal suspend fun runLoomSaysEveryFeatureItsSeamHas(scope: TestScope) {
+        val looms = newLoomPair(scope)
+        scope.wovenPair(Rendezvous.New(Pattern("host")), Rendezvous.Existing(joinTag()), looms) { host, joiner ->
+            assertAll(
+                { assertSaysEveryFeature("HOST", looms.first.capability(), host.capability.value) },
+                { assertSaysEveryFeature("JOINER", looms.second.capability(), joiner.capability.value) },
+            )
+        }
+    }
+
+    private fun assertSaysEveryFeature(end: String, loom: TransportCapability, seam: TransportCapability) {
+        val more = seam.features.support.filter { (feature, has) -> has.rank > loom.features[feature].rank }
+            .map { (feature, has) -> "$feature as $has, and its loom says ${loom.features[feature]}" }
+        assertTrue(more.isEmpty(), "the $end's seam has ${more.joinToString()}")
     }
 
     /** How much a fabric says with this. A native feature is there whatever the far end runs, and a shared one is not. */
