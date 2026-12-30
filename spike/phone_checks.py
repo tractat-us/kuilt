@@ -299,8 +299,8 @@ class Log:
     def rosters(self, since=0):
         return [(at, int(re.match(r"peers=(\d+)", text)[1])) for at, text in self.lines("peers=", since)]
 
-    def numbers(self, start):
-        return [int(re.search(r"\d+", text[len(start):])[0]) for _, text in self.lines(start)]
+    def numbers(self, start, since=0):
+        return [int(re.search(r"\d+", text[len(start):])[0]) for _, text in self.lines(start, since)]
 
     def heard(self):
         found = [re.match(r"HEARD (\d+) frames of (\d+) bytes in (\d+)ms", text) for _, text in self.lines("HEARD ")]
@@ -346,7 +346,9 @@ def stopped(rig, check, way, swap=False, away=25, after=30):
         talker.start("send", "gap=100", lasts if by_hand else f"seconds={5 + away + after}")
         if not talker.wait("READY", 90):
             return verdict(check, False, "the three never met")
+        met_at = now()
         pause(5, "all have met")
+        asked_at = now()
         if by_hand:
             wait_for_enter(f"There is no hurry. PRESS THE SIDE BUTTON of phone {reader.label} so that it goes dark.", "at once")
         stop_at = now()
@@ -361,20 +363,30 @@ def stopped(rig, check, way, swap=False, away=25, after=30):
         else:
             reader.resume(way)
             talker.wait("PROBE-END", after + 60)
+        ended_at = now()
     finally:
         for peer in (talker, reader, mac):
             peer.end()
     log, mac_log = Log(talker), Log(mac)
     Log(reader)
-    gone = first(log.rosters(stop_at), lambda size: size < 3)
-    # By hand, the phone may be back before Enter is pressed.
-    home = first(log.rosters(gone if by_hand else max(back_at, gone)), lambda size: size == 3) if gone else None
-    again = [at for at, size in log.rosters(home) if size < 3] if home else []
-    jumps, silence = mac_log.lines("JUMP"), max(mac_log.numbers("SILENCE"), default=0)
+    verdict(check, *judged(log, mac_log, met_at, asked_at if by_hand else stop_at, stop_at, back_at, ended_at, by_hand))
+
+
+def judged(log, mac_log, met_at, asked_at, stop_at, back_at, ended_at, by_hand):
+    """Whether one phone left once and came back once. What was before they met, or after the check ended them, does not count."""
+    rosters = [(at, size) for at, size in log.rosters(asked_at) if at < ended_at]
+    # By hand, the phone may be dark, or back, before Enter is pressed.
+    gone = first(rosters, lambda size: size < 3)
+    since = gone if by_hand else max(back_at, gone or 0)
+    home = first([(at, size) for at, size in rosters if at >= since], lambda size: size == 3) if gone else None
+    again = [at for at, size in rosters if home and at > home and size < 3]
+    # A jump to 0 is a new talker: the Mac had first heard one that an earlier check left running.
+    jumps = [at for at, text in mac_log.lines("JUMP", met_at) if at < ended_at and not text.endswith(" to 0")]
+    silence = max(mac_log.numbers("SILENCE", met_at), default=0)
     dials = len([1 for at, text in stamped(log.text) if "nw.api.connect.dial" in text and stop_at <= at <= back_at])
-    detail = (f"it left {seconds(gone and gone - stop_at)} after it stopped, and was back {seconds(home and max(0, home - back_at))} after it woke. "
+    detail = (f"it left {seconds(gone and max(0, gone - stop_at))} after it stopped, and was back {seconds(home and max(0, home - back_at))} after it woke. "
               f"It left again {len(again)} times. {dials} dials meanwhile. The Mac missed {len(jumps)} frames, and its longest silence was {seconds(silence)}")
-    verdict(check, bool(gone and home and gone - stop_at <= 15_000 and home - back_at <= 15_000 and not again and not jumps and silence <= 11_000), detail)
+    return bool(gone and home and gone - stop_at <= 15_000 and home - back_at <= 15_000 and not again and not jumps and silence <= 11_000), detail
 
 
 def stamped(text):
