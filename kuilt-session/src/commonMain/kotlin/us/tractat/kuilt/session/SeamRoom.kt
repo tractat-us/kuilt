@@ -8113,7 +8113,7 @@ internal class PerPeerSeam(
     private val rawIncoming: MutableSharedFlow<Swatch>,
 ) : Seam {
     override val selfId: PeerId get() = delegate.selfId
-    override val peers: StateFlow<Set<PeerId>> get() = delegate.peers
+    override val peers: StateFlow<Roster> get() = delegate.peers
     override val state: StateFlow<SeamState> get() = delegate.state
     override val capability: StateFlow<TransportCapability> get() = delegate.capability
     override val maxPayloadBytes: Int? get() = delegate.maxPayloadBytes

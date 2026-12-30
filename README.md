@@ -202,7 +202,7 @@ The contract is quilt-themed. Eight types carry the whole surface:
 | Type | Role |
 |------|------|
 | `Loom` | Factory — `host(Pattern): Seam`, `join(Tag): Seam`, `weave(Rendezvous): Seam`, `availability(): FabricAvailability` |
-| `Seam` | One peer's symmetric view of a live session — `selfId`, `peers: StateFlow<Set<PeerId>>`, `incoming: Flow<Swatch>`, `broadcast`, `sendTo`, `close` |
+| `Seam` | One peer's symmetric view of a live session — `selfId`, `peers: StateFlow<Roster>`, `incoming: Flow<Swatch>`, `broadcast`, `sendTo`, `close` |
 | `Swatch` | Opaque, binary-only frame — `payload: ByteArray`, plus `sender`/`sequence` stamped on receipt |
 | `Pattern` | Config for opening a session (display name, max peers) |
 | `Tag` | Discovery handle for joining one (mDNS record / MC peer / WS URL) |

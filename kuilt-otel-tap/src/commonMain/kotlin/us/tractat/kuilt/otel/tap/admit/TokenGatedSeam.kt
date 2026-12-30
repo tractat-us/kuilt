@@ -70,7 +70,7 @@ internal class TokenGatedSeam(
     // Verifier-only: peers we have challenged and are awaiting a proof from → the nonce we sent.
     private val pendingNonces = mutableMapOf<PeerId, ByteString>()
 
-    // Verifier-only: peers that have proven the code. Always includes selfId (peers invariant).
+    // Verifier-only: peers that have proven the code.
     private val verified = MutableStateFlow(Roster(inner.selfId))
 
     // Prover-only: the peer we bound to on the first challenge we answered. We answer only
@@ -85,7 +85,7 @@ internal class TokenGatedSeam(
     // When full it suspends the relay collector, which backs up into the inner seam's own inbox.
     private val relayed = Spool<Swatch>(DeliveryPolicy.Reliable)
 
-    override val peers: StateFlow<Set<PeerId>>
+    override val peers: StateFlow<Roster>
         get() = when (role) {
             is GateRole.Verifier -> verified.asStateFlow()
             is GateRole.Prover -> inner.peers
