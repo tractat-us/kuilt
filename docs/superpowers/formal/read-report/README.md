@@ -182,7 +182,7 @@ What each failure is:
   out behind them, so it reaches this end late, and the far end's clock for that frame runs out.
 - **`piecesRepeat liar`.** This is the price. A peer that takes one frame every nine seconds can hold a sender as long.
 
-**A report timer that fires late, or never** (2026-12-30, #4978). In the rules above a report goes out as soon as one was owed. In these rules it
+**A report timer that fires late, or never** (2026-12-30, #4978). In the rules above a report goes out as soon as one is owed. In these rules it
 goes out at once only for a reason that an event shows, and otherwise waits for a timer that nothing holds to a time.
 A whole window unreported is always such a reason, and so is a repeat that is due.
 
