@@ -15,7 +15,8 @@ import kotlin.time.Instant
  * nonce it chose — until the joiner's Proof comes back. This table is that memory, and it is kept small
  * on purpose:
  *
- * - **One entry per fabric sender.** A newer Hello from the same sender overwrites the older entry.
+ * - **One entry per fabric sender.** A newer Hello from the same sender overwrites the older entry, unless
+ *   it is a copy of the Hello whose proof the host is deciding on ([repeats]).
  *   The key is the sender the fabric reports, never an id a frame claims, so a bystander can only ever
  *   overwrite its own entry and cannot lock a member out by flooding Hellos in that member's name.
  * - **Each entry expires at its deadline** (the room sets it from `admitTimeout`, and [extend]s it while the link
@@ -66,6 +67,9 @@ internal class PendingChallenges(private val clock: () -> Instant) {
     private class Entry(val pending: Pending) {
         var taken: Boolean = false
 
+        /** The number of the latest Hello this entry stands for: its [Pending.generation], or that of a later copy ([repeats]). */
+        var heard: Long = pending.generation
+
         /** Completed once no proof is waited for any more: it came, or the entry is gone. */
         val settled = CompletableDeferred<Unit>()
     }
@@ -112,6 +116,29 @@ internal class PendingChallenges(private val clock: () -> Instant) {
             generation
         }
     }
+
+    /**
+     * Whether [keyed], just read from [sender], is a copy of the Hello whose proof the host is deciding on: the same key
+     * and joiner nonce, on a link attested as the same [principal]. The caller then leaves the entry alone and sends
+     * nothing. [open] would throw away an answer the app's policy may have spent a one-use code on (#4917).
+     *
+     * `false` while the challenge waits for its proof. That challenge may have gone with a link, so a copy needs another.
+     * A copy moves no deadline.
+     *
+     * It does show that the sender was here just now. A [dropOpenedBy] for a departure read before it leaves the entry
+     * standing, as it would one that the copy had opened.
+     */
+    fun repeats(sender: PeerId, keyed: KeyedHello, principal: Principal?): Boolean {
+        val now = clock()
+        return settling {
+            val entry = liveEntry(sender, now)?.takeIf { it.taken && it.pending.isFor(keyed, principal) } ?: return@settling false
+            entry.heard = ++nextGeneration
+            true
+        }
+    }
+
+    private fun Pending.isFor(hello: KeyedHello, principal: Principal?): Boolean =
+        keyed.key == hello.key && keyed.joinerNonce.contentEquals(hello.joinerNonce) && this.principal == principal
 
     /**
      * The challenge pending for [sender], or `null` when there is none, it has expired, or it was
@@ -184,8 +211,8 @@ internal class PendingChallenges(private val clock: () -> Instant) {
     }
 
     /**
-     * The newest generation any [open] has minted so far, or `0` before the first. Every entry opened
-     * before this call has a generation at or below it, and every entry opened after it one above, so
+     * The newest number any [open] or [repeats] has given a Hello so far, or `0` before the first. Every
+     * Hello read before this call has a number at or below it, and every one read after it one above, so
      * a caller can name "the entries that existed when I looked" without holding the table's lock.
      */
     fun mark(): Long = lock.withLock { nextGeneration }
@@ -202,8 +229,8 @@ internal class PendingChallenges(private val clock: () -> Instant) {
     }
 
     /**
-     * Removes [sender]'s entry only if it was opened at or before [mark] (see [mark]); a newer entry is
-     * kept.
+     * Removes [sender]'s entry only if it was opened at or before [mark] (see [mark]), and no copy of its Hello
+     * came since ([repeats]); any other is kept.
      *
      * For a drop decided from something read at [mark] time that may be stale by the time the drop
      * runs: the route watcher reads the peer list, finds a sender gone, and acts on it later. A sender
@@ -213,7 +240,7 @@ internal class PendingChallenges(private val clock: () -> Instant) {
     fun dropOpenedBy(sender: PeerId, mark: Long) {
         settling {
             val entry = entries[sender] ?: return@settling
-            if (entry.pending.generation <= mark) remove(sender)
+            if (entry.heard <= mark) remove(sender)
         }
     }
 

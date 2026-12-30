@@ -5,7 +5,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Principal
+import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.session.TEST_KEY_A
+import us.tractat.kuilt.session.TEST_KEY_B
 import us.tractat.kuilt.session.admit.AdmitMessage.Hello
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
@@ -370,5 +373,59 @@ class PendingChallengesTest {
             runCurrent()
             assertTrue(waiting.isCompleted, way)
         }
+    }
+
+    private fun helloOf(key: DidKey = TEST_KEY_A, nonce: Byte = 1) = ByteArray(Hello.JOINER_NONCE_SIZE) { nonce }.let {
+        KeyedHello(Hello(displayName = "alice", sessionId = "s", key = key, joinerNonce = it), key, it, ProtocolVersion.SUPPORTED)
+    }
+
+    @Test
+    fun aHelloRepeatsOneWhoseProofWasTaken() {
+        val link = Principal("account-alice")
+        table.open(alice, helloOf(), byteArrayOf(1), now + 30.seconds, link)
+        assertFalse(table.repeats(alice, helloOf(), link), "a challenge that waits for its proof may have been lost")
+
+        assertNotNull(table.take(alice, answering = null))
+        assertAll(
+            { assertTrue(table.repeats(alice, helloOf(), link), "the same Hello") },
+            { assertFalse(table.repeats(alice, helloOf(nonce = 2), link), "another nonce") },
+            { assertFalse(table.repeats(alice, helloOf(key = TEST_KEY_B), link), "another key") },
+            { assertFalse(table.repeats(alice, helloOf(), Principal("account-mallory")), "a link of somebody else's") },
+            { assertFalse(table.repeats(alice, helloOf(), null), "a link nothing attests") },
+            { assertFalse(table.repeats(bob, helloOf(), link), "another sender") },
+        )
+    }
+
+    /** The decision in flight goes on as if the copy had not come: same generation, same deadline. */
+    @Test
+    fun aRepeatChangesNothingForTheDecision() {
+        val deadline = now + 30.seconds
+        val generation = table.open(alice, helloOf(), byteArrayOf(1), deadline, principal = null)
+        table.take(alice, answering = null)
+        now = deadline - 1.milliseconds
+        assertTrue(table.repeats(alice, helloOf(), principal = null))
+        assertTrue(table.isCurrent(alice, generation))
+        now = deadline
+        assertAll(
+            { assertFalse(table.repeats(alice, helloOf(), principal = null), "nothing is being decided any more") },
+            { assertFalse(table.retire(alice, generation)) },
+        )
+    }
+
+    /**
+     * The route watcher read a list without alice, she came back and repeated her Hello, and only then does the watcher act.
+     * The copy was not challenged, so the entry is all she has (#3610). A departure read after the copy does end it.
+     */
+    @Test
+    fun aRepeatOutlivesADepartureReadBeforeIt() {
+        val generation = table.open(alice, helloOf(), byteArrayOf(1), now + 30.seconds, principal = null)
+        table.take(alice, answering = null)
+        val before = table.mark()
+        assertTrue(table.repeats(alice, helloOf(), principal = null), "rig: a copy")
+        table.dropOpenedBy(alice, before)
+        assertTrue(table.isCurrent(alice, generation))
+
+        table.dropOpenedBy(alice, table.mark())
+        assertFalse(table.isCurrent(alice, generation))
     }
 }
