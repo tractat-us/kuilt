@@ -83,6 +83,7 @@ This file is generated from the repository by `.github/scripts/llms-txt.py` — 
 - [Replication](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/replication.md)
 - [Replicated data](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/replication.md#replicated-data)
 - [A shared document people edit](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/replication.md#a-shared-document-people-edit)
+- [A new version of your app in a shared room](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/replication.md#a-new-version-of-your-app-in-a-shared-room)
 - [Scaling to many peers](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/replication.md#scaling-to-many-peers)
 - [Dealing cards nobody can peek at](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/replication.md#dealing-cards-nobody-can-peek-at)
 - [Sealed boxes](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/replication.md#sealed-boxes)
