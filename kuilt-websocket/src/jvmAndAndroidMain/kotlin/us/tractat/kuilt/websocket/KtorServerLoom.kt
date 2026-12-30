@@ -272,6 +272,9 @@ public class KtorServerLoom internal constructor(
      * handler is over at once, and its end closes the socket. Netty writes the Close on the socket's own thread. If the
      * handler runs on that thread too and never lets go of it, the socket is closed first, and the client is not told why
      * (#4945). [flush] waits until the Close is handed to Netty, and [yield] goes to the back of the queue, behind it.
+     *
+     * A client that reads nothing holds [flush] up. After a handler that returns, Ktor flushes anyway and is held up as
+     * long, so its socket goes no later for this: when Netty's write timeout is over, 10 s unless the app sets another.
      */
     private suspend fun DefaultWebSocketServerSession.letTheCloseOut() {
         flush()
