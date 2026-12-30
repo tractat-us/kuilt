@@ -2165,6 +2165,10 @@ through `:kuilt-raft`. The spend path (`schedule`/`reserve`/`complete`) never to
   control plane a Raft node of its own, with nothing else proposing into it, on the default
   `ClientIdentity.Auto` (the plane replays from index 1 and restarts its serials every boot). A
   durable log from v0.7.3 stops at its first `Mint` or `Prepare`: start it fresh.
+- **`GateClosed.Reason.NeedsUpdate` means "ask the user for an update".** This peer's Raft is too
+  old for the log (`RaftNode.needsUpdate`), so it gets nothing more from it: control calls are
+  refused, and those in flight answer `Indeterminate`. The gate opens again by itself only if
+  another leader replaces the entry. Match on `GateClosed.Reason.LogStopped` for both stops.
 - **A `timeout` or cancel stops only the wait.** The act can still apply, and an
   `enroll`/`depart` that does moves the gate then, so read before resubmitting and never re-issue
   one to repair the gate.

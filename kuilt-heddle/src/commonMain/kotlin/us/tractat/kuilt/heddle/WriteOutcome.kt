@@ -212,8 +212,7 @@ public sealed interface ScheduleOutcome {
  * Closed is not always a bug. Every governed node boots closed and opens only when its own
  * post-boot `enroll(self)` has applied, so the gate is legitimately shut for a short window on every
  * start. What used to be the bug is that nothing *said* so (`docs/heddle-ledger-relocation-design.md`
- * §13.2, §14 item 7). Closed for [Reason.UnreadableControlEntry] is the opposite case: it does not
- * clear by itself, and it needs an operator.
+ * §13.2, §14 item 7). Closed for a [Reason.LogStopped] is the opposite case: it needs an operator, or an update of the app.
  *
  * @property replica the peer whose gate is closed.
  * @property reason why it is closed.
@@ -240,6 +239,23 @@ public data class GateClosed(
         public data object Departed : Reason
 
         /**
+         * This peer gets nothing more from the control log, so it no longer knows who holds what, and may not write. Every control call is refused.
+         * One that was in flight answers [ControlOutcome.Indeterminate].
+         */
+        public sealed interface LogStopped : Reason
+
+        /**
+         * This peer's Raft is too old for its log ([us.tractat.kuilt.raft.RaftNode.needsUpdate]): a newer kuilt wrote an entry that it cannot
+         * read, and it gives heddle nothing from there on. **Ask the user for an update.** A restart alone comes back to the same entry.
+         *
+         * The gate can open again without an update. If the entry was never committed, another leader replaces it, and Raft goes on from where it
+         * stopped. This peer has then missed nothing, so the gate is again what the log says: open, if this run's `enroll(self)` has applied. A
+         * [ControlOutcome.Indeterminate] answer stays as it is, and its act may still apply here, a `depart()` included. A fence that this peer
+         * could not ack meanwhile waits until `quiesce` is called again for its edge.
+         */
+        public data object NeedsUpdate : LogStopped
+
+        /**
          * This peer met a log entry it cannot read, at log [index], and has stopped applying the
          * log there. It no longer knows the true control state, so writing from what it does know
          * could break conservation (issue #1738).
@@ -253,7 +269,7 @@ public data class GateClosed(
          *   both an act from before the control log carried one and bytes heddle never wrote, or `null`
          *   if it was cut off before its version byte.
          */
-        public data class UnreadableControlEntry(public val index: Long, public val version: Int?) : Reason
+        public data class UnreadableControlEntry(public val index: Long, public val version: Int?) : LogStopped
     }
 }
 

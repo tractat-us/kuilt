@@ -37,5 +37,6 @@ states a property the code relies on that a test cannot see until someone writes
 - **The write gate moves in the apply loop, never in a caller's continuation.** It moves when the
   apply loop applies this run's own `Enroll(self)` or `Depart(self)`, recognised by the in-memory
   set of keys this instance issued, not by the key's text (#3047). A caller that timed out or was
-  cancelled never resumes, so a gate it moved would stay wrong. See `HeddleControlPlane`'s
+  cancelled never resumes, so a gate it moved would stay wrong. The one exception lies over the log's
+  gate and never changes it: Raft being too old for its log (`needsUpdate`). See `HeddleControlPlane`'s
   *The write gate moves here* section before touching either.

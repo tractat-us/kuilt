@@ -3033,7 +3033,7 @@ has applied its own post-boot enroll has replayed every barrier committed before
 so a restart cannot lose a quiesce mark and then charge a fenced edge. Applying this
 run's `Depart(self)` closes it again. While it is closed, `reserve` and `schedule`
 answer `GateClosed` with a `Reason` (`AwaitingEnrollment`, `Departed`,
-`UnreadableControlEntry`) — never the `NoHoldings` / `NothingToDelegate` an idle peer
+`UnreadableControlEntry`, `NeedsUpdate`) — never the `NoHoldings` / `NothingToDelegate` an idle peer
 gives. The gate moves **in the apply loop**, in the same locked step as the entry,
 not in the proposing caller's continuation: a call that timed out or was cancelled
 after its entry applied never resumes, so a gate it moved would stay wrong for good.
@@ -3068,7 +3068,11 @@ the apply loop there. Nothing past it applies; the reason latches as
 `GateClosed.Reason.UnreadableControlEntry(index, version)`; a call made after the
 halt is refused without proposing (`Conflict` at `NOT_COMMITTED`), and one in flight
 at the halt answers `ControlOutcome.Indeterminate`, because it may still commit. A
-restart replays to the same entry and halts again. Nothing is skipped, and that has
+restart replays to the same entry and halts again. Raft can stop the log as well, at an
+entry that this build's Raft is too old for (`RaftNode.needsUpdate`). The gate then
+closes with `NeedsUpdate` and callers are answered in the same way, but it is laid over
+the gate that the log moves: if another leader replaces the entry, Raft goes on with the
+next index, and the peer was only behind. Nothing is skipped, and that has
 two accepted costs. The same bytes stop every peer on a build, so one peer on a
 newer build stops the older ones until they upgrade. And bytes heddle never wrote
 stop it too, since a peer cannot tell them from an act it has lost the means to
