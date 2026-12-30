@@ -11,7 +11,7 @@ A dated log of how large this repo's instruction files have grown and how many w
 - [`session.md`](session.md): who reads a connection while a lobby hands it to a room, so no message is lost.
 - [`floor-changes.md`](floor-changes.md): three real changes tried against the rules for old and new phones in one room, and what the rules left open.
 - [`link-stall.md`](link-stall.md): how a link tells a slow reader from one that has stopped. Accepted, partly built.
-- [`link-layer.md`](link-layer.md): what a fabric says its link can do, and the one layer that supplies the rest. Accepted, partly built.
+- [`link-layer.md`](link-layer.md): what a fabric says its link can do, and the one layer that supplies the rest. Built for 0.8, with the list of what 0.8 breaks.
 - [`nw-send.md`](nw-send.md): how a seam over `:kuilt-nw` sends, and what happens when one peer stops reading.
 - [`nw-rejoin.md`](nw-rejoin.md): how a phone gets back in when it still believes in a dead connection.
 - [`list-compaction.md`](list-compaction.md): what a deleted element of a shared list leaves behind, so that the others never move. Accepted and built for 0.8.
