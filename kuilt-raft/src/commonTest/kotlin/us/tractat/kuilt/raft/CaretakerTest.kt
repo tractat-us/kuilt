@@ -431,7 +431,7 @@ class CaretakerTest {
     }
 
     private suspend fun TestScope.assertN1LeadsSoonAfterItsNextTurn(g: Group) {
-        delay(10.seconds)
+        delay(3.seconds)
         val had = g.turns.size
         g.sim.awaitTrue("n1 has one more turn", within = 20.seconds) { g.turns.size > had }
         delay(50)
@@ -596,6 +596,29 @@ class CaretakerTest {
         assertEquals(n1, g.idOf(g.sim.awaitLeader()))
         g.sim.awaitTrue("nobody says so any more") { g.sim.nodes.values.none { it.groupWaitsForUpdate.value } }
         g.sim.checkInvariants()
+    }
+
+    /** People may leave their phones like that for days. So it must not cost more of the battery than a game that runs. */
+    @Test
+    fun aGroupThatWaitsSendsNoMoreThanOneThatIsLed() = raftRunTest {
+        val gone = NodeId("gone")
+        /** What two voters and a learner send in half a second. The third voter is not there. */
+        suspend fun sentBy(first: NodeId, second: NodeId, waits: Boolean): Int {
+            val there = listOf(first, second, n3)
+            val voters = ClusterConfig(setOf(first, second, gone), learners = setOf(n3))
+            val g = group(there + gone, up = there.toSet(), logs = mapOf(first to withX, second to withX), voters = voters)
+            delay(200)
+            var sent = 0
+            g.onSend = { sent++ }
+            delay(500)
+            assertEquals(List(3) { waits }, there.map { g.sim.nodes.getValue(it).groupWaitsForUpdate.value }, "rig")
+            assertEquals(waits, g.sim.leader() == null, "rig")
+            return sent
+        }
+        val led = sentBy(n1, n2, waits = false)
+        val waiting = sentBy(o, o2, waits = true)
+
+        assertTrue(waiting in 1..led * 11 / 10, "a group that waits sends $waiting messages in half a second, and one that is led $led")
     }
 
     // ── What a later kuilt can do about a group that stands still ─────────────

@@ -225,7 +225,7 @@ class TooOldForTheGameTest {
         val node = waiting(ClusterConfig(voters = setOf(NodeId("host"), NodeId("ada")), learners = setOf(NodeId("yan"))), self = "yan")
 
         val yan = table.peers.start("yan", table.peers.watch(placement = ConsensusPlacement.preBuilt(node)))
-        table.peers.advance(LONGER_THAN_THE_CALL_WAITS)
+        table.peers.awaitAnswer(yan)
 
         assertAll(
             { assertNull(node.leader.value, "rig") },
@@ -238,7 +238,7 @@ class TooOldForTheGameTest {
         val node = waiting(ClusterConfig(voters = setOf(NodeId("host"), NodeId("bob"))), self = "bob")
 
         val bob = table.peers.start("bob", table.peers.join(placement = ConsensusPlacement.preBuilt(node)))
-        table.peers.advance(LONGER_THAN_THE_CALL_WAITS)
+        table.peers.awaitAnswer(bob)
 
         assertEquals(IN_GAME, bob.outcome())
     }
@@ -269,8 +269,9 @@ class TooOldForTheGameTest {
             assertTrue(node.compactionFloor.value > 0L, "rig: the log is a snapshot")
         }
 
-        suspend fun spectator(id: String, storage: RaftStorage = InMemoryRaftStorage(), waits: Duration = LONGER_THAN_THE_CALL_WAITS): Life =
-            peers.start(id, peers.watch(storage)).also { peers.advance(waits) }
+        /** Without [waits], it is until he has his answer. */
+        suspend fun spectator(id: String, storage: RaftStorage = InMemoryRaftStorage(), waits: Duration? = null): Life =
+            peers.start(id, peers.watch(storage)).also { if (waits == null) peers.awaitAnswer(it) else peers.advance(waits) }
     }
 
     private class FromANewerKuilt(private val store: InMemoryRaftStorage = InMemoryRaftStorage()) : RaftStorage by store {
@@ -288,9 +289,5 @@ class TooOldForTheGameTest {
     /** The store as a newer kuilt sees it, which can read all of it. */
     private class ReadByANewerKuilt(private val store: RaftStorage) : RaftStorage by store {
         override suspend fun entries(fromIndex: Long): List<LogEntry> = store.entries(fromIndex).map { it.copy(needs = 0) }
-    }
-
-    private companion object {
-        val LONGER_THAN_THE_CALL_WAITS = 11.seconds
     }
 }

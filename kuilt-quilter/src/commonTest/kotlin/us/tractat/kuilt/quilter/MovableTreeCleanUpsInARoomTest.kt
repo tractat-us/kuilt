@@ -73,8 +73,14 @@ class MovableTreeCleanUpsInARoomTest {
 
     /** Whole [Quilter]s. Each hears the others late, and each differently late, so each cleans up at its own cut. */
     @Test
-    fun `no node moves in a room whose members all clean up`() = runTest {
-        val rooms = rooms { scope, seed -> room(scope, Random(seed), "seed $seed") }
+    fun `no node moves in a room whose members all clean up`() = runTest { allCleanUp(seeds = 0 until ROOMS) }
+
+    /** As before. All hundred rooms in one test take longer than a test may on a slow machine. */
+    @Test
+    fun `no node moves in fifty more rooms whose members all clean up`() = runTest { allCleanUp(seeds = ROOMS until 2 * ROOMS) }
+
+    private suspend fun TestScope.allCleanUp(seeds: IntRange) {
+        val rooms = rooms(seeds) { scope, seed -> room(scope, Random(seed), "seed $seed") }
         val together = rooms.count { cleanUps -> cleanUps.count { it > 0 } > 1 }
         assertTrue(together > ROOMS / 2, "only $together rooms where more than one member cleaned up")
     }
@@ -84,14 +90,19 @@ class MovableTreeCleanUpsInARoomTest {
      * the parts of the others are there and some are not.
      */
     @Test
-    fun `no node moves in a room where a clean-up goes in parts`() = runTest {
-        val rooms = rooms { scope, seed -> room(scope, Random(seed), "seed $seed", limit = 500, cleanUpLate = true) }
+    fun `no node moves in a room where a clean-up goes in parts`() = runTest { cleanUpGoesInParts(seeds = 0 until ROOMS) }
+
+    @Test
+    fun `no node moves in fifty more rooms where a clean-up goes in parts`() = runTest { cleanUpGoesInParts(seeds = ROOMS until 2 * ROOMS) }
+
+    private suspend fun TestScope.cleanUpGoesInParts(seeds: IntRange) {
+        val rooms = rooms(seeds) { scope, seed -> room(scope, Random(seed), "seed $seed", limit = 500, cleanUpLate = true) }
         val inParts = rooms.count { it.max() > 2 }
         assertTrue(inParts > ROOMS / 2, "only $inParts rooms where a clean-up went in parts")
     }
 
     /** Each room has a scope of its own, which ends with it. */
-    private suspend fun TestScope.rooms(room: suspend (CoroutineScope, Int) -> List<Int>): List<List<Int>> = List(ROOMS) { seed ->
+    private suspend fun TestScope.rooms(seeds: IntRange, room: suspend (CoroutineScope, Int) -> List<Int>): List<List<Int>> = seeds.map { seed ->
         val scope = CoroutineScope(backgroundScope.coroutineContext + Job(backgroundScope.coroutineContext.job))
         room(scope, seed).also { scope.cancel() }
     }
@@ -196,7 +207,7 @@ class MovableTreeCleanUpsInARoomTest {
     }
 
     private companion object {
-        const val ROOMS = 100
+        const val ROOMS = 50
         const val MEMBERS = 3
         const val NODES = 4
         const val MOVES = 40
