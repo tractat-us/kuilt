@@ -9,6 +9,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import us.tractat.kuilt.core.CoreInternalApi
+import us.tractat.kuilt.core.keepingTime
 import kotlin.time.Duration
 
 /** How often within one stall bound a far end whose frame waits hears that the app goes on, at most. */
@@ -35,6 +37,10 @@ internal class AppProgress(private val scope: CoroutineScope, private val signEv
     /** How many frames wait for the app to make room. */
     private val waiting = MutableStateFlow(0)
     private val taken = MutableStateFlow(0L)
+
+    // A sign that is late costs this end the link (#4978).
+    @OptIn(CoreInternalApi::class)
+    private val timed = scope.coroutineContext.keepingTime()
 
     private val lock = reentrantLock()
 
@@ -68,7 +74,7 @@ internal class AppProgress(private val scope: CoroutineScope, private val signEv
             waiters += waiter
             !timerRuns.also { timerRuns = true }
         }
-        if (first) scope.launch { giveSigns() }
+        if (first) scope.launch(timed) { giveSigns() }
         try {
             return wait()
         } finally {

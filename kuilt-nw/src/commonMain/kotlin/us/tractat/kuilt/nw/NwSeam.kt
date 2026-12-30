@@ -45,6 +45,7 @@ import us.tractat.kuilt.core.fabric.MeshEvent
 import us.tractat.kuilt.core.fabric.MeshLimits
 import us.tractat.kuilt.core.fabric.fabricMesh
 import us.tractat.kuilt.core.fabric.forLog
+import us.tractat.kuilt.core.keepingTime
 import us.tractat.kuilt.core.pumpIn
 import us.tractat.kuilt.stream.DEFAULT_MAX_FRAME_SIZE
 import kotlin.random.Random
@@ -71,7 +72,7 @@ private val log = KotlinLogging.logger("us.tractat.kuilt.nw.NwSeam")
  * @param wovenPathGrace how long one outage of a connection's path may last before the connection is given up.
  * @param staticRoles what this fabric can do on any device. The live path adds the kind of radio ([interfaceRoles]).
  */
-@OptIn(CoreInternalApi::class) // For [forLog] alone: a far end chose its id.
+@OptIn(CoreInternalApi::class) // [forLog], since a far end chose its id, and [keepingTime].
 internal class NwSeam private constructor(
     private val mesh: Mesh,
     override val selfId: PeerId,
@@ -484,13 +485,16 @@ internal class NwSeam private constructor(
         return PumpVerdict.STOP
     }
 
+    // The clock of each link keeps time (#4978), so what brings its reports has to as well. [received] neither waits nor calls the app.
+    private val reading = CoroutineScope(scope.coroutineContext.keepingTime())
+
     // This block stays last. A coroutine that is started above a property could run before that property is there (#2462), and
     // `NwSeamConstructionOrderTest` has the case.
     //
     // All that listens to the binding is undispatched, so it is listening before this constructor returns: nothing there is told twice.
     init {
         scope.launch(start = CoroutineStart.UNDISPATCHED) { api.connectionOpened.collect { opened(it) } }
-        api.bytesReceived.pumpIn(scope, ::onBytesFailure, "nw-seam-bytes[${selfId.value}]", CoroutineStart.UNDISPATCHED) { received(it) }
+        api.bytesReceived.pumpIn(reading, ::onBytesFailure, "nw-seam-bytes[${selfId.value}]", CoroutineStart.UNDISPATCHED) { received(it) }
         scope.launch(start = CoroutineStart.UNDISPATCHED) { api.connectionClosed.collect { closed(it) } }
         scope.launch(start = CoroutineStart.UNDISPATCHED) { connectionStates.collect { hearStates() } }
         scope.launch(start = CoroutineStart.UNDISPATCHED) { mesh.peers.collect { lock.withLock { refresh() } } }

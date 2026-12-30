@@ -20,6 +20,7 @@ import us.tractat.kuilt.core.CoreInternalApi
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Principal
 import us.tractat.kuilt.core.PrincipalAttested
+import us.tractat.kuilt.core.keepingTime
 import us.tractat.kuilt.core.runCatchingCancellable
 import kotlin.coroutines.CoroutineContext
 import kotlin.random.Random
@@ -162,7 +163,10 @@ internal class FormedLink private constructor(
             expected: PeerId? = null,
             standing: (PeerId) -> LinkStanding = { LinkStanding.NEW },
         ): FormedLink {
-            val single = conn.singleCollection(dispatcher)
+            // A paced link's clock keeps time (#4978), so what reads the link has to as well. Else a report could lie here unread until that clock has let
+            // the far end go. On a queue of its own: a transport whose read blocks its thread, which it should not, then holds up only itself.
+            @OptIn(CoreInternalApi::class)
+            val single = conn.singleCollection(dispatcher.keepingTime())
             val greeting = Greeting(single, selfId, settings, conn.attested(), admission, expected) { remoteId ->
                 val nonce = random.nextBytes(ReplaceableSettings.NONCE_BYTES)
                 OwnEnd(settings.window, conn.traits.largestPacedFrame, ReplaceableSettings(nonce, standing(remoteId)))

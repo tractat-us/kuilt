@@ -10,6 +10,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import us.tractat.kuilt.core.fabric.Connection
+import us.tractat.kuilt.core.fabric.Flush
+import us.tractat.kuilt.core.fabric.LinkSettings
+import us.tractat.kuilt.core.fabric.LinkTraits
 import us.tractat.kuilt.core.fabric.greeted
 import us.tractat.kuilt.test.BusyWork
 import us.tractat.kuilt.test.RealThreadTestScope
@@ -18,7 +22,6 @@ import us.tractat.kuilt.test.whileAppIsBusy
 import kotlin.coroutines.CoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -29,8 +32,8 @@ import kotlin.time.TimeSource
  * [keepingTime] while an app computes on every core (#4978).
  *
  * It takes the whole machine for some seconds, so it runs only under `-Papple.load.tests=true` (see this module's build). `apple-nightly.yml` runs it.
- * Each test has a control beside it: a plain `delay` on [Dispatchers.Default], which must not end meanwhile. If it does, the machine was not busy enough
- * to show anything.
+ * Each test has a control beside it: a plain `delay` on [Dispatchers.Default], which must not end in time. If it does, the machine was not busy enough to show
+ * anything. It mostly does not end at all, and once in a while it does after a second or so.
  */
 class KeepingTimeAppLoadTest {
     @Test
@@ -48,7 +51,7 @@ class KeepingTimeAppLoadTest {
     /** A flush of a paced link ends once the far end has reported the last frame, and that report waits for a timer. */
     @Test
     fun aPacedLinkReportsWhileTheAppComputes() {
-        val (left, right) = connectionPair()
+        val (left, right) = connectionPair().let { (left, right) -> CannotFlush(left) to CannotFlush(right) }
         RealThreadTestScope(Dispatchers.Default).use { scope ->
             val (near, far) = runBlocking {
                 val near = async { greeted(left, PeerId("near"), Dispatchers.Default, emptySet()) }
@@ -61,6 +64,34 @@ class KeepingTimeAppLoadTest {
                 assertEquals(FlushOutcome.Drained, near.flush(LOAD))
             }
             runBlocking {
+                near.close()
+                far.close()
+            }
+        }
+    }
+
+    /**
+     * The far end is another device, and it reports in time. The busy one must read that, or its clock would let go a peer that did nothing wrong. The clock
+     * keeps time, so what reads the link has to as well.
+     */
+    @Test
+    fun aPeerThatReportsIsKeptWhileTheAppNeverYields() {
+        val (left, right) = connectionPair()
+        val elsewhere = Dispatchers.Default.keepingTime()
+        val patience = LinkSettings().withStallBound(1.seconds)
+        RealThreadTestScope(Dispatchers.Default).use { scope ->
+            val (near, far) = runBlocking {
+                val near = async { greeted(left, PeerId("near"), Dispatchers.Default, emptySet(), settings = patience) }
+                val far = async { greeted(right, PeerId("far"), elsewhere, emptySet(), settings = patience) }
+                near.await() to far.await()
+            }
+            scope.launch(elsewhere) { far.incoming.collect { } }
+            runBlocking { near.broadcast(ByteArray(1)) }
+            whileAppIsBusy(BusyWork.NEVER_YIELDS) { delay(LOAD) }
+            runBlocking {
+                delay(IN_TIME)
+                println("KEEPING-TIME kept=${near.state.value} far=${far.state.value}")
+                assertEquals(SeamState.Woven, near.state.value)
                 near.close()
                 far.close()
             }
@@ -89,9 +120,14 @@ class KeepingTimeAppLoadTest {
                 plain = withTimeoutOrNull(LOAD - began.elapsedNow()) { control.await() }
             }
             println("KEEPING-TIME work=$work plain=$plain took=$took")
-            assertNull(plain, "a plain delay ended, so the app did not keep every core busy")
+            assertTrue((plain ?: Duration.INFINITE) > IN_TIME, "a plain delay ended after $plain, so the app did not keep every core busy")
             assertTrue((took ?: Duration.INFINITE) < IN_TIME, "a wait of $WAIT ended after $took")
         }
+    }
+
+    /** A transport that cannot tell whether a frame has arrived. So a flush waits for the far end's report. */
+    private class CannotFlush(private val raw: Connection) : Connection by raw {
+        override val traits: LinkTraits = raw.traits.copy(flush = Flush.No("the test wants the far end's report"))
     }
 
     private companion object {

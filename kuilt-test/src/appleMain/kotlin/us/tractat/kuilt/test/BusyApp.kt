@@ -33,15 +33,28 @@ public enum class BusyWork {
 }
 
 /**
- * Runs [body] while an app computes on every core (#4978): twice as many coroutines on [Dispatchers.Default] as there are cores, started from a thread with the
- * priority that an app's main thread hands on. A plain `delay` on that dispatcher does not end meanwhile.
+ * Runs [body] while an app computes on every core (#4978): twice as many coroutines on [Dispatchers.Default] as there are cores. A plain `delay` on that
+ * dispatcher does not end meanwhile.
  *
- * [body] runs on the calling thread, in an event loop of its own. So its own waits end in time, and it can watch what happens elsewhere.
+ * All of it starts from one thread, which stands in for the app's main thread and has the priority that a main thread hands on. [body] runs there too, in an
+ * event loop of its own. So its own waits end in time, and it can watch what happens elsewhere.
  *
- * **It takes the whole machine for as long as [body] runs.** So a test with it is gated, and [body] takes a few seconds at most.
- * The app stops by itself after ten, and then this fails, as it does if the app got no work done.
+ * **It takes the whole machine for as long as [body] runs.** So a test with it is gated, and [body] takes a few seconds at most. The app stops by itself
+ * after ten, and then this fails, as it does if the app got no work done.
  */
-public fun whileAppIsBusy(work: BusyWork, body: suspend CoroutineScope.() -> Unit): Unit = runBlocking {
+public fun whileAppIsBusy(work: BusyWork, body: suspend CoroutineScope.() -> Unit) {
+    val main = Worker.start(name = "an app's main thread")
+    try {
+        main.execute(TransferMode.SAFE, { { busyApp(work, body) } }) { run ->
+            pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0)
+            runCatching(run)
+        }.result.getOrThrow()
+    } finally {
+        main.requestTermination().result
+    }
+}
+
+private fun busyApp(work: BusyWork, body: suspend CoroutineScope.() -> Unit): Unit = runBlocking {
     val app = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val stopped = atomic(false)
     val began = TimeSource.Monotonic.markNow()
@@ -49,12 +62,8 @@ public fun whileAppIsBusy(work: BusyWork, body: suspend CoroutineScope.() -> Uni
     val over = { stopped.value || began.elapsedNow() > LONGEST }
     val turns = atomic(0L)
     val cores = NSProcessInfo.processInfo.activeProcessorCount.toInt()
-    val main = Worker.start(name = "an app's main thread")
     try {
-        main.execute(TransferMode.SAFE, { { repeat(2 * cores) { app.launch { compute(work, over, onTurn = { turns.incrementAndGet() }) } } } }) { start ->
-            pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0)
-            start()
-        }.result
+        repeat(2 * cores) { app.launch { compute(work, over, onTurn = { turns.incrementAndGet() }) } }
         delay(HEAD_START)
         body()
         check(turns.value >= cores) { "the app had ${turns.value} turns on $cores cores, so it was not busy" }
@@ -62,7 +71,6 @@ public fun whileAppIsBusy(work: BusyWork, body: suspend CoroutineScope.() -> Uni
     } finally {
         stopped.value = true
         app.coroutineContext.job.cancelAndJoin()
-        main.requestTermination().result
     }
 }
 
