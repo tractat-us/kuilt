@@ -47,6 +47,7 @@ public fun whileAppIsBusy(work: BusyWork, body: suspend CoroutineScope.() -> Uni
     try {
         main.execute(TransferMode.SAFE, { { busyApp(work, body) } }) { run ->
             pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0)
+            // ALLOW-runCatching: a worker's own thread, not a coroutine. The caller's thread throws it again just below.
             runCatching(run)
         }.result.getOrThrow()
     } finally {

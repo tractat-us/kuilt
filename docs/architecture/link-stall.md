@@ -515,9 +515,9 @@ out, and the far end lets go a phone whose app reads everything (#4978).
 So on Apple a link does not wait there. Its reading loop, writer and clock run on a serial dispatch queue of their own
 (`keepingTime` in `:kuilt-core`), which gets a thread even when every core is taken. The reading loop has to be there with the
 clock. If only the clock kept time, a busy device would let go a peer whose reports it had not read. The bytes that `:kuilt-nw`
-takes from its sockets come in on such a queue too, for the same reason. So do both timers that tell a far end that the app goes on: `AppProgress.giveSigns` and
-`PeerArrivals.awaitRoom`. A room's pings
-and the Raft leader's heartbeats only wait there, and go on where they always ran. No code of the app's runs on such a queue.
+takes from its sockets come in on such a queue too, for the same reason. Both timers that tell a far end that the app goes on run
+there as well: `AppProgress.giveSigns` and `PeerArrivals.awaitRoom`. A room's pings and the Raft leader's heartbeats only wait
+there, and go on where they always ran. No code of the app's runs on such a queue.
 
 The rule for work that waits:
 
@@ -528,9 +528,9 @@ The rule for work that waits:
 A view of the default dispatcher, such as `Dispatchers.Default.limitedParallelism(n)`, counts as your own and gets no help.
 
 Measured on a Mac with 36 cores, with twice as many coroutines computing: `delay(100)` on `Dispatchers.Default` mostly did not end
-in 2 s, and on such a queue it ended after 113 to 142 ms. When the app's work never yields, a link still reports and still keeps its peer, but
-pings and Raft heartbeats do not go out. They need a turn on the app's dispatcher as well. The
-`*AppLoadTest` classes hold this. They take the whole machine, so only `apple-nightly` runs them.
+in 2 s, and on such a queue it ended after 103 to 144 ms. When the app's work never yields, a link still reports and still keeps
+its peer. Pings and Raft heartbeats need a turn on the app's dispatcher as well, so they do not go out then. The `*AppLoadTest`
+classes hold all but that last point. They take the whole machine, so only `apple-nightly` runs them.
 
 ### From model to code
 

@@ -209,7 +209,7 @@ jobs:
       # about two seconds, so they run here and not among the others, and one at a time. The step asserts that each class
       # reported its rows: without the flag the task filter leaves them out, and a filter that matches nothing passes.
       # As above, the full step's results are first copied to `macosArm64Test-full`.
-      - name: Time kept while an app computes (macosArm64, #4978)
+      - name: Time kept while an app computes (#4978, macosArm64)
         if: ${{ !cancelled() && matrix.target == 'macosArm64' }}
         timeout-minutes: 10
         run: |
