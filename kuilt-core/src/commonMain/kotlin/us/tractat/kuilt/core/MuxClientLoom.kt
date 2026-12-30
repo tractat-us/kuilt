@@ -141,8 +141,8 @@ import us.tractat.kuilt.core.internal.MappedStateFlow
  * follow would break its "completes on `Torn`" termination contract, which downstream `onCompletion`
  * cleanup relies on.
  *
- * @param base the underlying transport [Loom] (any fabric — WebSocket, TCP, in-memory). Each resume weaves it again, so it has
- *   to be one loom that lives as long as this one: a hub client's loom remembers what some hubs need to let it back in past a dead link.
+ * @param base the underlying transport [Loom] (any fabric — WebSocket, TCP, in-memory). Each resume weaves it again, and it has to
+ *   present the same id each time. A loom that makes up its id once, when it is built, does that.
  * @param baseRendezvous how to weave the single base fabric (host a new session or join one).
  * @param scope a [CoroutineScope] owning the per-generation [NamedMux] collectors. **Required** —
  *   no real-dispatcher default, so tests drive the mux under virtual time.

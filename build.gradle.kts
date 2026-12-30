@@ -3196,7 +3196,7 @@ val forbidUncitedDocCodeBlock by tasks.registering {
         "docs/op-log-crdt-compaction.md" to 2,
         "docs/testing-coroutine-determinism.md" to 1,
         "docs/testing.md" to 2,
-        "docs/usage.md" to 23,
+        "docs/usage.md" to 22,
         "docs/warp-op-autoregistration.md" to 4,
         "docs/warp-vision.md" to 4,
         "Writerside/topics/cluster-server-client.md" to 2,

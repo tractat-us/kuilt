@@ -79,8 +79,8 @@ public fun webSocketLoomJoin(
  * [webSocketLoomJoin] at one instead throws: the hub refuses a link that offers no more than a session
  * of two needs.
  *
- * **Keep the loom, and call this once.** It remembers what tells a new link from a dead one. Some hubs need that to let
- * you back in, though a `MuxServerLoom` does not; see [KtorMeshClientLoom].
+ * **Keep the loom, or give the next one the same [selfId].** Without it each new loom makes up an id, and the others see a second person
+ * until the hub lets go of the old link. The loom remembers nothing else; see [KtorMeshClientLoom].
  *
  * The same argument order, the same deliberate omission of `weaveTimeout`, and the same
  * `httpClient` lifecycle rule as [webSocketLoomJoin]; see its documentation.
