@@ -211,11 +211,14 @@ class MeshUnreadBytesTest {
         )
     }
 
-    /** Twenty others send all the time, and the app takes a frame every 8 s. So a frame waits until the app has read the 256 before it, and a turn of each link after that. */
+    /**
+     * Twenty others send a hundred frames each, far more than the app gets to, since it takes one every 8 s. So a frame waits until the app has read the 256 before it,
+     * and a turn of each link after that.
+     */
     @Test
     fun aFrameThatWaitsForHalfAnHourBehindManyOthersCostsNobodyItsPlace(): TestResult = test {
         val table = table()
-        val others = List(20) { table.floods("other$it", 100) }
+        val others = List(20) { table.floods("other$it", 100, frames = 100) }
         delay(1.seconds)
         val one = table.says("one", every = Duration.ZERO, words = 1)
         delay(1.seconds)
