@@ -7,7 +7,7 @@ similar because they all "combine" something. The practical way to choose is:
 | Type | Direction | Role |
 |------|-----------|------|
 | `Connection` | — | The point-to-point SPI a transport implements: a duplex, message-framed link between *exactly two* peers. **Not** a `Seam`. |
-| [`identified()`](fabric-kit.md#identified-a-2-peer-link) → `LinkSeam` | **Connection → Seam** | One link whose two identities are known, presented as a 2-peer `Seam` (`broadcast == sendTo(remote)`). |
+| [`greeted()`](fabric-kit.md#greeted-a-2-peer-link) | **Connection → Seam** | One link as a 2-peer `Seam` (`broadcast == sendTo(remote)`). The two ends say who they are first. |
 | [`peerMesh()`](fabric-kit.md#peermesh-an-n-peer-mesh) → `Mesh` | **Connections → Seam** | *Topology builder.* N point-to-point links woven into one fully-connected N-peer `Seam`. |
 | [`CompositeLoom`](multipath.md) → `CompositeSeam` | **Seams → Seam** | *Transport multiplexer.* Several `Seam`s (plies) for the **same** logical session, bonded into one multipath `Seam`. |
 | `MuxSeam` | **Seam → Seams** | *Channel splitter (byte-tagged).* One `Seam` fanned into several `Seam` views, each keyed by a 1-byte tag (hard ceiling: 256 channels). Fixed internal channels; single upstream collection. |
@@ -33,7 +33,7 @@ abstraction, not a tweak to either.
 
 ## Where each one is documented
 
-- `Connection`, `identified()`, and `peerMesh()` — the [Fabric kit](fabric-kit.md).
+- `Connection`, `greeted()`, and `peerMesh()` — the [Fabric kit](fabric-kit.md).
 - `CompositeLoom` and bonding several transports — [Multipath](multipath.md).
 - `MuxSeam` channel multiplexing — see
   [Quilter](crdt-quilter.md), which uses it to let several
