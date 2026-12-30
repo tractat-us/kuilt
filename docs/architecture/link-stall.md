@@ -507,6 +507,31 @@ frame that the far end takes in.
 hardly moves, so a clock that read it alone would never run out, and a report due in 100 ms would be due
 for ever.
 
+**Where a wait ends in time.** An app may compute on every core. On Apple, with `Dispatchers.Default`, a coroutine that has
+waited then gets no turn until the app is done. libdispatch gives its default queue only as many threads as there are cores, and
+the wake-up has a lower priority than work that the app started from its main thread. A report that waits for a timer does not go
+out, and the far end lets go a phone whose app reads everything (#4978).
+
+So on Apple a link does not wait there. Its reading loop, writer and clock run on a serial dispatch queue of their own
+(`keepingTime` in `:kuilt-core`), which gets a thread even when every core is taken. The reading loop has to be there with the
+clock. If only the clock kept time, a busy device would let go a peer whose reports it had not read. The bytes that `:kuilt-nw`
+takes from its sockets come in on such a queue too, for the same reason. So do both timers that tell a far end that the app goes on: `AppProgress.giveSigns` and
+`PeerArrivals.awaitRoom`. A room's pings
+and the Raft leader's heartbeats only wait there, and go on where they always ran. No code of the app's runs on such a queue.
+
+The rule for work that waits:
+
+- **No report that keeps a peer waits on a timer alone.**
+- **Other timed work assumes that a wait ends within a tenth of `stallBound`.** On Apple, with `Dispatchers.Default`, kuilt ensures
+  this. With your own dispatcher, check that `delay(100)` on it resumes within 1.1 s under your heaviest load.
+
+A view of the default dispatcher, such as `Dispatchers.Default.limitedParallelism(n)`, counts as your own and gets no help.
+
+Measured on a Mac with 36 cores, with twice as many coroutines computing: `delay(100)` on `Dispatchers.Default` mostly did not end
+in 2 s, and on such a queue it ended after 113 to 142 ms. When the app's work never yields, a link still reports and still keeps its peer, but
+pings and Raft heartbeats do not go out. They need a turn on the app's dispatcher as well. The
+`*AppLoadTest` classes hold this. They take the whole machine, so only `apple-nightly` runs them.
+
 ### From model to code
 
 [The model](../superpowers/formal/read-report/README.md) gives each end these values and events. This is where the code has each.

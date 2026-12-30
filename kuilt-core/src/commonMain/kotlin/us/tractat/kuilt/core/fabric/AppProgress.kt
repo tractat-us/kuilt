@@ -3,12 +3,14 @@ package us.tractat.kuilt.core.fabric
 import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import us.tractat.kuilt.core.CoreInternalApi
 import us.tractat.kuilt.core.keepingTime
 import kotlin.time.Duration
@@ -81,6 +83,11 @@ internal class AppProgress(private val scope: CoroutineScope, private val signEv
             lock.withLock { waiters -= waiter }
         }
     }
+
+    /**
+     * Runs [wait] where a wait ends in time on Apple too (#4978). For a wait that gives signs by itself. No code of the app's may run in it.
+     */
+    suspend fun <T> inTime(wait: suspend () -> T): T = withContext(timed.minusKey(Job)) { wait() }
 
     private suspend fun giveSigns() {
         while (true) {

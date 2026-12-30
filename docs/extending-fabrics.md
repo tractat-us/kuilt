@@ -63,7 +63,8 @@ class RpcConnection(private val session: RpcSession) : Connection {
 
 What each member owes:
 
-- **`send` suspends while the transport is full,** and does not block its thread. Put a blocking write on an IO dispatcher.
+- **`send` suspends while the transport is full,** and does not block its thread. Put a blocking write on an IO dispatcher. On Apple a blocked thread also
+  stops the link's own clock.
 - **`send` never reports a dead link as a cancellation.** Many libraries do just that, Ktor's WebSocket session among them. kuilt would take it for the
   caller's own, and nobody would hear that the link is gone. So the `send` above looks whether its caller was cancelled, and throws an ordinary exception if not.
 - **`incoming` gives whole messages in order, and loses none.** kuilt collects it once. When the link is over, the flow ends, and it throws if the stream was cut in the middle of
