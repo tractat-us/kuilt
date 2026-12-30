@@ -41,6 +41,9 @@ internal class RawClient(port: Int, target: String) : AutoCloseable {
     /** The header of a binary frame of [length] bytes, and none of the bytes. */
     fun onlyTheHeaderOf(length: Long) = output.write(headerOf(length))
 
+    /** An empty frame of a type that no WebSocket has. */
+    fun ofNoKnownType() = output.write(byteArrayOf((FIN or UNKNOWN).toByte(), MASKED.toByte(), 0, 0, 0, 0))
+
     /** Returns once the server has answered a ping. Its handler is running by then: Ktor starts it as soon as it reads frames. */
     fun awaitPong() {
         // A control frame has to give its length the short way.
@@ -114,6 +117,7 @@ internal class RawClient(port: Int, target: String) : AutoCloseable {
         const val FIN = 0x80
         const val MASKED = 0x80
         const val BINARY = 0x2
+        const val UNKNOWN = 0x3
         const val CLOSE = 0x8
         const val PING = 0x9
         const val PONG = 0xA
