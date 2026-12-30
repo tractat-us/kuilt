@@ -273,7 +273,8 @@ Of what is counted, the timer is left with one case: a piece counted soon after 
 piece it takes later calls for the report. If it does not, the far end is right to let it go.
 
 One sign still goes by a timer: the last report once more, while a frame waits behind those of other peers (#4903). It is sent every few
-seconds, and on such a phone it may come too late.
+seconds. On Apple it is in time with `Dispatchers.Default`, and with a dispatcher of the app's own it may come too late (*Where a wait
+ends in time*).
 
 A report can now be due after every piece. So a piece of this end's own data has its turn after each report. Otherwise that data would wait for as
 long as the far end sends.
