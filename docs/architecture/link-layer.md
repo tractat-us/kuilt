@@ -320,7 +320,8 @@ A room writes to one link for each id, the one it last heard the peer on (`RoomH
 link takes over with its first frame, whatever its rank. A frame the old link had sent may be read after
 that: it takes the place back only if that link is still alive (#4721). When that link then ends, the room
 moves the peer to a link that joined later and is alive, and the peer never leaves (#4739). A link whose far end
-has closed is read to its last frame before that, however far behind the hub is, so a goodbye is heard (#4993). The room can do all this because the hub alone decides, while the two ends of a mesh have to choose alike. So its rooms and
+has closed is read to its last frame before that, so a goodbye is heard also when the hub is behind (#4993). What is unread is lost if a send of the hub's
+finds the link dead first (#3086), or if the hub reads nothing for the stall bound. The room can do all this because the hub alone decides, while the two ends of a mesh have to choose alike. So its rooms and
 the loom say `None` for `REPLACEABLE`. The rank decides
 where links share a mesh: `hostedMesh`, `hostedOverlay`, and a mesh that an app makes itself. A client gets back in at its first dial at either, but for the
 two cases above, where the next dial does it.

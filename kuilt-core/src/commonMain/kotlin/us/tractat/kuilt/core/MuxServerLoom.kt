@@ -139,7 +139,7 @@ import kotlin.time.Duration.Companion.seconds
  *
  * @param source accept source for incoming client connections.
  * @param scope parent scope for the loom. The owned pump scope (accept loop + per-connection read
- *   loops + tracking coroutines) is a child of it, so cancelling [scope] — or calling [close] —
+ *   loops) is a child of it, so cancelling [scope] — or calling [close] —
  *   stops every pump.
  * @param selfId this server's own [PeerId].
  * @param authorizer required authorization policy for per-room membership. Invoked on the
@@ -447,7 +447,7 @@ public class MuxServerLoom(
      *
      * The seam ends once its client has gone, and then the connection is deregistered from every room it joined. If the far end
      * closed, what it sent is read first, however far behind this loop is, so a goodbye is heard (#4993). The seam does not wait
-     * for that if the link was found dead, nor once this loop has taken nothing for [MeshLimits.stallBound].
+     * for that if the link was found dead first, by a send of the hub's too (#3086), nor once this loop has taken nothing for [MeshLimits.stallBound].
      *
      * Until then the rooms do not wait for the deregistration: a returning client's new link takes over with its first frame, and a
      * send that finds the old link dead lets the member go ([RoomHubSeam]).
