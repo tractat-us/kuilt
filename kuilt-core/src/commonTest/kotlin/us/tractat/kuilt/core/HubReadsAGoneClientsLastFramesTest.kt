@@ -142,9 +142,12 @@ class HubReadsAGoneClientsLastFramesTest {
         val broken = CompletableDeferred<Unit>()
 
         override val incoming: Flow<ByteArray> = channelFlow {
-            launch { delegate.incoming.collect { send(it) } }
-            broken.await()
-            error("the link broke")
+            val breaking = launch {
+                broken.await()
+                error("the link broke")
+            }
+            delegate.incoming.collect { send(it) }
+            breaking.cancel()
         }
     }
 
