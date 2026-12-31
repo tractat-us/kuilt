@@ -319,7 +319,8 @@ same of two peers that meet for the first time.
 A room writes to one link for each id, the one it last heard the peer on (`RoomHubSeam`). So a new
 link takes over with its first frame, whatever its rank. A frame the old link had sent may be read after
 that: it takes the place back only if that link is still alive (#4721). When that link then ends, the room
-moves the peer to a link that joined later and is alive, and the peer never leaves (#4739). The room can do all this because the hub alone decides, while the two ends of a mesh have to choose alike. So its rooms and
+moves the peer to a link that joined later and is alive, and the peer never leaves (#4739). A link whose far end
+has closed is read to its last frame before that, however far behind the hub is, so a goodbye is heard (#4993). The room can do all this because the hub alone decides, while the two ends of a mesh have to choose alike. So its rooms and
 the loom say `None` for `REPLACEABLE`. The rank decides
 where links share a mesh: `hostedMesh`, `hostedOverlay`, and a mesh that an app makes itself. A client gets back in at its first dial at either, but for the
 two cases above, where the next dial does it.
@@ -337,7 +338,7 @@ roster empty. Its setting, `EmptyRoster`, is what an empty roster means:
 | Setting | When nobody else is there | Used by |
 |---|---|---|
 | `SaysNothing` | nothing changes | a hub's mesh, `RoomHubSeam` |
-| `Ends(reason)` | the seam is over when its last peer leaves, and not before anybody came | a peer mesh, which first [waits for frames that the app has still to read](nw-send.md#what-had-arrived-on-an-older-link-comes-first) |
+| `Ends(reason)` | the seam is over when its last peer leaves, and not before anybody came | a peer mesh, and the mesh a `MuxServerLoom` gives each link. It first [waits for frames that the app has still to read](nw-send.md#what-had-arrived-on-an-older-link-comes-first) |
 | `Waits` | `Weaving` until somebody comes, and again when the last one leaves | `:kuilt-nw` |
 | `WaitsThenEnds(reason)` | `Weaving` until somebody comes, and over when the last one leaves | `:kuilt-nearby`, where a host takes one joiner |
 

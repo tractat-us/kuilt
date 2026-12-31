@@ -73,22 +73,31 @@ class RoomHubSeamSendToTest {
         )
     }
 
-    /** Only the room that sent has noticed. Her other room lists her until it sends too, or the loom tears her link down. */
+    /**
+     * Only the room that sent has noticed. Her other room lists her until it sends too, or the loom tears her link down. The loom
+     * is quick to, so a third room holds up its reader here.
+     */
     @Test
     fun aMemberIsLetGoByOneRoomAtATime(): TestResult = test {
-        val room = loomRoom()
+        val gate = CompletableDeferred<Boolean>()
+        val room = loomRoom(RoomAuthorizer { _, name -> if (name == SLOW_ROOM) gate.await() else true })
         val other = room.loom.host(Pattern(OTHER_ROOM))
+        room.loom.host(Pattern(SLOW_ROOM))
         val alice = join(room, ALICE)
         alice.says(OTHER_ROOM, frame(0))
         runCurrent()
         assertTrue(ALICE in other.peers.value, "rig: she is in both rooms")
+        alice.says(SLOW_ROOM, frame(0))
+        runCurrent()
         alice.link.onSend = { error("the link is dead") }
 
         assertFailsWith<PeerNotConnected> { room.hub.sendTo(ALICE, frame(1)) }
         val listedAfterOneSend = other.peers.value
+        val connectedAfterOneSend = room.loom.connectedPeers.value
         assertFailsWith<PeerNotConnected> { other.sendTo(ALICE, frame(2)) }
 
         assertAll(
+            { assertEquals(setOf(ALICE), connectedAfterOneSend, "rig: the loom has not torn her link down") },
             { assertEquals(setOf(SERVER, ALICE), listedAfterOneSend) },
             { assertEquals(1, alice.link.refused, "rig: the second room's frame found no link to go to") },
             { assertEquals(setOf(SERVER), other.peers.value) },
@@ -430,6 +439,7 @@ class RoomHubSeamSendToTest {
     private companion object {
         const val ROOM = "table-7"
         const val OTHER_ROOM = "table-9"
+        const val SLOW_ROOM = "slow"
         const val LINK_LIMIT = 256
         val SERVER = PeerId("server")
         val ALICE = PeerId("alice")

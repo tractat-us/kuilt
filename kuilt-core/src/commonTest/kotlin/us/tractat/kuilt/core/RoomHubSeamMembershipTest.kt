@@ -179,7 +179,7 @@ class RoomHubSeamMembershipTest {
 
         assertAll(
             { assertEquals(2, framesRead, "rig: the hub read a frame from each link") },
-            { assertEquals(pumpsWithBothLive - 2, pumpsAfterOldEnded, "rig: the old link's read and watch pumps ended, so its teardown ran") },
+            { assertEquals(pumpsWithBothLive - 1, pumpsAfterOldEnded, "rig: the old link's read pump ended, so its teardown ran") },
             { assertEquals(setOf(peer), connectedAfterOldEnded, "the old link's end does not disconnect the peer") },
             { assertEquals(setOf(hub, peer), rosterAfterOldEnded, "nor take it out of the room") },
             { assertEquals(listOf("to all"), heard, "and the room still reaches it on the new link") },
