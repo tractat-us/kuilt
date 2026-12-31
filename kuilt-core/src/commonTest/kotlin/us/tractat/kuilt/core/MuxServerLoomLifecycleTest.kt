@@ -1,7 +1,7 @@
 /**
  * Lifecycle contract for [MuxServerLoom] (#1366).
  *
- * [MuxServerLoom] launches an accept loop plus a read/watch pump per accepted connection. Before
+ * [MuxServerLoom] launches an accept loop plus a read pump per accepted connection. Before
  * #1366 those pumps ran in a **parentless** `SupervisorJob`, so cancelling the caller's scope
  * never stopped them and the loom had no `close()` at all — a lifecycle leak. It now adopts
  * [ScopedCloseable], so:
@@ -57,7 +57,7 @@ class MuxServerLoomLifecycleTest {
 
     /**
      * Register one client connection into [roomName] on [loom] and return the client's raw seam so
-     * the caller can close it. On return the per-connection read/watch pumps are live and the room's
+     * the caller can close it. On return the per-connection read pumps are live and the room's
      * membership contains [peer].
      */
     private suspend fun CoroutineScope.admitClient(
@@ -128,7 +128,7 @@ class MuxServerLoomLifecycleTest {
     /**
      * Cancelling the **injected** scope's job stops every loom pump — the pump job is a child of it,
      * not a parentless `SupervisorJob`. This is the core #1366 regression: before the fix, parent
-     * cancellation left the accept/read/watch loops running forever.
+     * cancellation left the accept/read loops running forever.
      */
     @Test
     fun parentScopeCancellationStopsAllPumps() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {

@@ -13,7 +13,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -25,7 +24,7 @@ import us.tractat.kuilt.core.fabric.ConnectionSource
 import us.tractat.kuilt.core.fabric.Mesh
 import us.tractat.kuilt.core.fabric.MeshLimits
 import us.tractat.kuilt.core.fabric.acceptPump
-import us.tractat.kuilt.core.fabric.hubMesh
+import us.tractat.kuilt.core.fabric.peerMesh
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.CoroutineContext
 import kotlin.random.Random
@@ -116,7 +115,7 @@ import kotlin.time.Duration.Companion.seconds
  *
  * ## Lifecycle
  *
- * A [ScopedCloseable]: the accept loop and every per-connection read/watch pump run in an owned
+ * A [ScopedCloseable]: the accept loop and every per-connection read pump run in an owned
  * child scope whose job is a **child** of [scope]'s job. Cancelling [scope] therefore stops every
  * pump, and [close] tears the loom down explicitly — it halts the accept loop, cancels all
  * per-connection pumps, and (via each read loop's teardown) deregisters the connection from the
@@ -140,7 +139,7 @@ import kotlin.time.Duration.Companion.seconds
  *
  * @param source accept source for incoming client connections.
  * @param scope parent scope for the loom. The owned pump scope (accept loop + per-connection read
- *   loops + tracking coroutines) is a child of it, so cancelling [scope] — or calling [close] —
+ *   loops) is a child of it, so cancelling [scope] — or calling [close] —
  *   stops every pump.
  * @param selfId this server's own [PeerId].
  * @param authorizer required authorization policy for per-room membership. Invoked on the
@@ -210,7 +209,7 @@ public class MuxServerLoom(
 
     /**
      * Every coroutine launched into the owned [scope]: the accept loop plus the per-connection
-     * read/watch pumps. Tracked only so lifecycle tests can observe pumps stop on [close] /
+     * read pumps. Tracked only so lifecycle tests can observe pumps stop on [close] /
      * parent-scope cancellation; guarded by [lock].
      */
     private val launchedJobs = mutableListOf<Job>()
@@ -387,7 +386,8 @@ public class MuxServerLoom(
         var rawSeam: Mesh? = null
         var registered = false
         try {
-            val seam = hubMesh(
+            // It ends with its one client, behind the last frame that client sent (#4993). That ends the [readLoop].
+            val seam = peerMesh(
                 selfId = selfId,
                 connections = emptyList(),
                 dispatcher = dispatcher,
@@ -411,11 +411,7 @@ public class MuxServerLoom(
             // Enter readLoop's teardown guard even if the loom is cancelled before dispatch.
             // Once registered, the existing provider-owned seam lifecycle applies.
             val readJob = scope.launch(start = CoroutineStart.UNDISPATCHED) { readLoop(connPeerId, record) }
-            val watchJob = scope.launch { watchDrop(connPeerId, record) }
-            lock.withLock {
-                launchedJobs += readJob
-                launchedJobs += watchJob
-            }
+            lock.withLock { launchedJobs += readJob }
         } finally {
             val built = rawSeam
             if (!registered) withContext(NonCancellable) {
@@ -447,8 +443,14 @@ public class MuxServerLoom(
     /**
      * The single collection of one connection's inbound stream. Each frame is demuxed by its
      * [NamedFrame] name header and pushed into the matching live room (if any), unless the link's id is
-     * held under another principal ([claimLocked]): then the frame is dropped here. When the seam
-     * tears, the connection is deregistered from every room it joined.
+     * held under another principal ([claimLocked]): then the frame is dropped here.
+     *
+     * The seam ends once its client has gone, and then the connection is deregistered from every room it joined. If the far end
+     * closed, what it sent is read first, however far behind this loop is, so a goodbye is heard (#4993). The seam does not wait
+     * for that if the link was found dead first, by a send of the hub's too (#3086), nor once this loop has taken nothing for [MeshLimits.stallBound].
+     *
+     * Until then the rooms do not wait for the deregistration: a returning client's new link takes over with its first frame, and a
+     * send that finds the old link dead lets the member go ([RoomHubSeam]).
      */
     private suspend fun readLoop(connPeerId: PeerId, record: ConnRecord) {
         try {
@@ -475,18 +477,6 @@ public class MuxServerLoom(
         } finally {
             teardownConnection(connPeerId, record)
         }
-    }
-
-    /**
-     * Detect a dropped connection. A single-peer mesh that loses its only remote peer (the link
-     * tore) does not by itself complete [Seam.incoming], so the [readLoop] would linger. Close
-     * the seam on peer-loss to complete the read loop and drive [teardownConnection], so the
-     * connection's stale membership is deregistered promptly — and a reconnect's re-association
-     * is never masked by a lingering dead registration.
-     */
-    private suspend fun watchDrop(connPeerId: PeerId, record: ConnRecord) {
-        record.rawSeam.peers.first { connPeerId !in it }
-        runCatchingCancellable { record.rawSeam.close() }
     }
 
     /**
