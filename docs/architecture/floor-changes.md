@@ -82,7 +82,7 @@ that has to be updated, for an entry that nobody needs in a hurry. `closeSession
 
 ## Where the rules gave no clear answer
 
-The coordinator of #4572 decided these on 2026-12-29, and @keddie has not ruled on them.
+@keddie accepted these answers on 2026-12-31.
 
 | # | Question | Decided |
 |---|---|---|
